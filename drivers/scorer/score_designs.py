@@ -284,6 +284,58 @@ def save_structure(output, path: Path, save_dir: Path) -> str | None:
         return None
 
 
+def interface_pae_path(structure_path: Path) -> Path:
+    """The PAE sidecar that belongs to a pose: `<pose>.pae.npz`, beside it.
+
+    A SIBLING of the pose, not a path of its own, for two reasons. The runner
+    bind-mounts `row.structure.resolve().parent` into a function's container
+    (`functions/runner.py`), so a file next to the pose is already visible there
+    and needs no new bind. And a pose and its PAE are only meaningful together
+    -- the PAE block is indexed by residue and says nothing without the
+    coordinates -- so one path derives the other and they cannot drift apart.
+
+    `drivers/functions/epitope_metrics.py` reconstructs this same name. The two
+    drivers run in different containers and share no module, so the convention
+    is written twice on purpose; change it in both or not at all.
+    """
+    return structure_path.with_name(structure_path.stem + ".pae.npz")
+
+
+def save_interface_pae(output, structure_path: Path, save_dir: Path,
+                       binder_length: int) -> str | None:
+    """Write the binder-by-target PAE block beside the pose.
+
+    Poses are saved so that a later epitope, contact or clash pass is a read
+    rather than a refold -- `build_features` says exactly that. PAE was the one
+    input such a pass could not recover, because a PDB has nowhere to put it,
+    which made an epitope-anchored pDAE the single measurement of that family
+    still requiring the GPU. This closes that gap.
+
+    Only the cross-chain block is kept. Every interface quantity reads that
+    quadrant and nothing reads the intra-chain parts, which for a 75-residue
+    binder on a 200-residue target are ~7x the bytes.
+
+    Like `save_structure`, a failure here returns None rather than losing the
+    fold: the numbers are the run's purpose and this is an addition to them.
+    """
+    import numpy as np
+
+    path = interface_pae_path(structure_path)
+    try:
+        cross = np.asarray(output.pae, dtype=np.float32)[:binder_length, binder_length:]
+        if cross.size == 0:
+            return None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            path, interface_pae=cross, binder_length=np.int32(binder_length)
+        )
+        return str(path.relative_to(save_dir))
+    except Exception as exc:  # noqa: BLE001 - a missing sidecar must not fail a fold
+        print(f"    could not write interface PAE {path.name}: "
+              f"{type(exc).__name__}: {str(exc)[:160]}", flush=True)
+        return None
+
+
 def interface_plddt(out, binder_length):
     """Mean pLDDT over binder residues in contact with the target.
 
@@ -300,6 +352,71 @@ def interface_plddt(out, binder_length):
     if not contact.any():
         return float("nan")
     return float(np.asarray(out.plddt[:binder_length])[contact].mean())
+
+
+def ipdae_tracks(out, binder_length, cutoff=IFACE_CUTOFF):
+    """Per-residue anchored pDAE for both chains, or None when nothing touches.
+
+    BindCraft 2's i_pDAE (`bindcraft/filters.py:121-167`), transcribed. For each
+    residue: a TM-like term over its cross-chain PAE row, kept to the partners
+    within `cutoff`, normalized by a d0 derived from how many partners that
+    residue has.
+
+    The pair set is fixed by GEOMETRY, which is what distinguishes this from
+    `ipsae` -- that selects pairs by PAE < 10A, so a model can raise its score
+    by being confident about fewer pairs, while here it cannot.
+
+    Reads only `pae` and `atom37_coords`, both mandatory on
+    StructureModelOutput, so this is the same code for every backend.
+    """
+    import numpy as np
+
+    ca = np.asarray(out.atom37_coords[:, CA])
+    binder, target = ca[:binder_length], ca[binder_length:]
+    contact = np.linalg.norm(binder[:, None, :] - target[None, :, :], axis=-1) <= cutoff
+    if not contact.any():
+        return None
+    cross = np.asarray(out.pae)[:binder_length, binder_length:]
+    tracks = []
+    for directed_pae, directed_contact in ((cross, contact), (cross.T, contact.T)):
+        n = directed_contact.sum(-1).astype(np.float64)
+        d0 = np.maximum(1.24 * (np.maximum(n, 19.0) - 15.0) ** (1 / 3) - 1.8, 1.0)
+        tm = 1.0 / (1.0 + (directed_pae / d0[:, None]) ** 2)
+        scored = np.where(directed_contact, tm, 0.0).sum(-1) / np.maximum(n, 1.0)
+        tracks.append(np.where(n > 0, scored, np.nan))
+    return tracks
+
+
+def ipdae_metrics(out, binder_length):
+    """The i_pDAE family. NaN throughout when no residue pair is in contact.
+
+    A failed dock has no interface, so there is nothing to reduce -- reporting
+    zero would read as a measured bad interface rather than an absent one.
+    """
+    import numpy as np
+
+    tracks = ipdae_tracks(out, binder_length)
+    if tracks is None:
+        return dict.fromkeys(
+            ("bt_ipdae", "tb_ipdae", "ipdae_max", "ipdae_mean"), float("nan")
+        )
+    binder_track, target_track = tracks
+    bt, tb = float(np.nanmax(binder_track)), float(np.nanmax(target_track))
+    return {
+        "bt_ipdae": bt,
+        "tb_ipdae": tb,
+        # BindCraft 2's own reduction, stored so that this column and a column
+        # in a BindCraft 2 table are the same number and compare directly.
+        "ipdae_max": max(bt, tb),
+        # The mean over every contacting residue. `ipdae_max` is an
+        # extreme-value statistic over the whole interface, so it moves with the
+        # single luckiest residue: measured against Chai-1 on the DIO3 pilot it
+        # tracked WORSE than i_pTM inside the top i_pTM decile (rho 0.22 vs
+        # 0.50) while still spanning 46% of its range against i_pTM's 6%, which
+        # is spread without signal. The mean is here to be the stable reduction
+        # that claim can be checked against on a model nobody has looked at yet.
+        "ipdae_mean": float(np.nanmean(np.concatenate([binder_track, target_track]))),
+    }
 
 
 def metrics(pssm, out, *, condition, binder_length, key):
@@ -345,6 +462,7 @@ def metrics(pssm, out, *, condition, binder_length, key):
         "bt_pae": aux(sp.BinderTargetPAE(), "bt_pae"),
         "tb_pae": aux(sp.TargetBinderPAE(), "tb_pae"),
         "ptm_energy": aux(sp.pTMEnergy(), "pTMEnergy"),
+        **ipdae_metrics(out, binder_length),
     }
 
 
@@ -555,14 +673,23 @@ def main() -> int:
                                 k: (None if v is None or not math.isfinite(v) else v)
                                 for k, v in values.items()
                             }
-                            structure = None
+                            structure = interface_pae = None
                             if a.save_structures:
-                                structure = save_structure(
-                                    output,
+                                structure_path = (
                                     structures_dir / condition
-                                    / f"design-{index:06d}_s{sample}.pdb",
-                                    save_dir,
+                                    / f"design-{index:06d}_s{sample}.pdb"
                                 )
+                                structure = save_structure(
+                                    output, structure_path, save_dir,
+                                )
+                                # Only for a complex: a monomer fold has no
+                                # second chain, so there is no cross-chain
+                                # block to keep. Tied to the pose because the
+                                # PAE is useless without its coordinates.
+                                if structure is not None and condition == "complex":
+                                    interface_pae = save_interface_pae(
+                                        output, structure_path, save_dir, len(seq),
+                                    )
                             record = {
                                 "index": index,
                                 "condition": condition,
@@ -575,6 +702,10 @@ def main() -> int:
                                 # a later epitope or clash pass can read the pose
                                 # instead of folding it again.
                                 "structure": structure,
+                                # The pose's PAE sidecar, which is what lets
+                                # that pass measure confidence as well as
+                                # geometry. None for a monomer fold.
+                                "interface_pae": interface_pae,
                             }
                             out_file.write(json.dumps(record) + "\n")
                             out_file.flush()

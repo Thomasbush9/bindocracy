@@ -33,11 +33,13 @@ trajectories, 248 refolded candidates, 11 accepted designs on four H100s in
   truncated table marking the wrong design as delivered.
 
 * **Which passing candidate a trajectory promotes is not derivable from these
-  tables.** It is not the first and it is not the best `i_pDAE`: on the observed
-  run the lowest-`i_pDAE` passing candidate was the accepted one in only 2 of 11
-  trajectories. So the promotion is recorded as an observed fact via the
-  sequence match, and no selection rule is asserted. Inventing one would put a
-  guess in the database.
+  tables.** It is not the first, and the one check made against `i_pDAE` tested
+  the wrong tail -- it counted the LOWEST-`i_pDAE` candidate (2 of 11
+  trajectories) back when the direction here was declared MIN, and i_pDAE is
+  higher-is-better, so that number is evidence of nothing. The promotion is
+  recorded as an observed fact via the sequence match and no selection rule is
+  asserted, which is what this paragraph was always for. Inventing one would put
+  a guess in the database.
 
 * **A task overshoots its design budget rather than hitting it.** 20 workers
   accept independently, so a budget of 10 returned 11. That is recorded as an
@@ -102,9 +104,14 @@ from bindocracy.tools.bindcraft2.launch import (
 # so. Counts and compositions that are neither good nor bad are NONE rather than
 # omitted: they are what a later filter reads.
 METRICS: dict[str, MetricDirection] = {
-    # Confidence. i_pDAE is the campaign's own ranking metric and is normalized
-    # predicted alignment error, so lower is better.
-    "i_pDAE": MetricDirection.MIN,
+    # Confidence. i_pDAE is the campaign's own ranking metric. Despite the name
+    # it is NOT an error: `bindcraft/filters.py:164-167` reduces the interface
+    # PAE to a TM-like score in [0, 1], so HIGHER is better. Declared MIN until
+    # 2026-10-30, which sorted it backwards. Three checks agree: it is absent
+    # from BindCraft 2's own LOWER_IS_BETTER_METRICS (`bindcraft/rank.py`) while
+    # i_pAE is in it, it ranks +0.949 against i_pTM and -0.925 against i_pAE on
+    # 1,796 pilot designs, and its observed range is [0.00, 0.45].
+    "i_pDAE": MetricDirection.MAX,
     "i_pTM": MetricDirection.MAX,
     "i_pAE": MetricDirection.MIN,
     "pLDDT": MetricDirection.MAX,

@@ -243,7 +243,7 @@ BUILTIN_FUNCTIONS: dict[str, dict] = {
         "prefix": "source_model",
         "metric_keys": (
             "epitope_coverage", "n_epitope_contacts", "n_interface_residues",
-            "epitope_offset",
+            "epitope_offset", "ipdae_epitope",
         ),
     },
 }

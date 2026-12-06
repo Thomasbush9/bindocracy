@@ -503,9 +503,12 @@ def test_the_epitope_function_is_given_the_campaign_hotspots(tmp_path):
     assert function.args == ("--hotspots", "110,112,131")
     assert function.prefix == "source_model"
     # A built-in declares no metrics of its own; they come from the registry.
+    # `ipdae_epitope` is confidence rather than geometry -- it reads the pose's
+    # PAE sidecar -- but it is measured off the same pose for the same hotspots,
+    # so it is this function's to report and carries the same model prefix.
     assert set(function.specs) == {
         "epitope_coverage", "n_epitope_contacts", "n_interface_residues",
-        "epitope_offset",
+        "epitope_offset", "ipdae_epitope",
     }
 
     # Author numbering that is not FASTA position is refused, not clamped.

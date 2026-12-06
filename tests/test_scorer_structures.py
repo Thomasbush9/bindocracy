@@ -66,6 +66,36 @@ def test_a_fold_that_saved_no_pose_contributes_nothing(tmp_path) -> None:
     assert counts["structures"] == []
 
 
+def test_a_pae_sidecar_becomes_its_own_pointer(tmp_path) -> None:
+    """The pose answers where the binder sits; the sidecar answers how sure the
+    model is. A pass that needs both has to be able to find both."""
+    path = tmp_path / "metrics.jsonl"
+    path.write_text(
+        _row(0, interface_pae="structures/complex/design-000000_s0.pae.npz") + "\n"
+    )
+    _, counts = _read_metrics(
+        path, index_to_design={0: "d-a"}, prefix="boltz2",
+        run_id="r1", fallback_time=WHEN,
+    )
+    assert counts["interface_paes"] == [
+        ("structures/complex/design-000000_s0.pae.npz", "d-a", "complex", 0),
+    ]
+
+
+def test_a_pose_saved_before_sidecars_existed_still_collects(tmp_path) -> None:
+    """Every pose on disk predates this sidecar. Those runs keep their pose and
+    their metrics and simply have no PAE to point at -- which is an absent
+    measurement, not a collection failure."""
+    path = tmp_path / "metrics.jsonl"
+    path.write_text(_row(0) + "\n")
+    _, counts = _read_metrics(
+        path, index_to_design={0: "d-a"}, prefix="boltz2",
+        run_id="r1", fallback_time=WHEN,
+    )
+    assert len(counts["structures"]) == 1
+    assert counts["interface_paes"] == []
+
+
 def test_the_condition_travels_with_the_pose(tmp_path) -> None:
     """A complex pose and the monomer pose of the same design are different
     structures; an artifact row that lost the condition could not say which."""

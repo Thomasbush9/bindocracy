@@ -72,6 +72,18 @@ COMPLEX_METRICS: tuple[MetricSpec, ...] = (
     _max("ipsae_min", "the lower of the two directional ipSAE values"),
     _max("bt_ipsae", "binder-to-target ipSAE"),
     _max("tb_ipsae", "target-to-binder ipSAE"),
+    # i_pDAE is NOT ipSAE under another name. Both reduce cross-chain PAE to a
+    # TM-like score, but ipSAE keeps the pairs with PAE < 10A while i_pDAE keeps
+    # the pairs within 8A CA-CA -- a set fixed by geometry, which a model cannot
+    # shrink by being confident about less. Stored as a MAX, as BindCraft 2
+    # defines it, plus the mean, because the max is an extreme-value statistic
+    # over the interface and the two reductions disagree about which design is
+    # better. Both are higher-is-better: i_pDAE is a score in [0, 1], not an
+    # error in angstrom, whatever the name suggests.
+    _max("ipdae_max", "i_pDAE as BindCraft 2 reduces it: max over residues and both directions"),
+    _max("ipdae_mean", "anchored pDAE averaged over every contacting residue"),
+    _max("bt_ipdae", "binder-to-target anchored pDAE, max over binder residues"),
+    _max("tb_ipdae", "target-to-binder anchored pDAE, max over target residues"),
     _max("iptm", "interface pTM over both chains"),
     _max("bt_iptm", "binder-to-target ipTM"),
     _max("binder_ptm", "pTM of the binder chain alone"),
@@ -115,6 +127,11 @@ EPITOPE_METRICS: tuple[MetricSpec, ...] = (
     _max("n_epitope_contacts", "hotspot residues contacted at the distance cutoff"),
     _max("n_interface_residues", "target residues contacted at the distance cutoff"),
     _min("epitope_offset", "mean distance from the binder to the nearest hotspot", "angstrom"),
+    # Confidence rather than geometry, but it belongs here: it is read off one
+    # model's pose and its PAE sidecar, so it carries that model's prefix for
+    # the same reason `epitope_coverage` does. Higher is better, like every
+    # other member of the i_pDAE family.
+    _max("ipdae_epitope", "anchored pDAE averaged over the campaign's hotspots"),
 )
 
 # Sequence-only, no structure and no model. These are also the negative

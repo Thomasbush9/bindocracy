@@ -55,6 +55,7 @@ class ScorerOutputAdapter(OutputAdapter):
         per_task: dict[str, Any] = {}
         n_attempted = 0
         n_structures = 0
+        n_interface_paes = 0
         seen_indices: set[int] = set()
         failures: dict[str, int] = {}
 
@@ -94,6 +95,24 @@ class ScorerOutputAdapter(OutputAdapter):
                         }})
                     )
                     n_structures += 1
+
+            for relative, design_id, condition, replicate in counts["interface_paes"]:
+                record = artifact(
+                    run_dir,
+                    run.run_id,
+                    f"{task.directory}/{relative}",
+                    "interface_pae",
+                    design_id=design_id,
+                )
+                if record is not None:
+                    artifacts.append(
+                        record.model_copy(update={"metadata": {
+                            "model": prefix,
+                            "condition": condition,
+                            "replicate": replicate,
+                        }})
+                    )
+                    n_interface_paes += 1
 
             per_task[f"task-{task.task_id:04d}"] = {
                 "status": status.status if status else None,
@@ -142,6 +161,7 @@ class ScorerOutputAdapter(OutputAdapter):
                     "n_designs_seen": len(seen_indices),
                     "n_metric_rows": len(metrics),
                     "n_structures": n_structures,
+                    "n_interface_paes": n_interface_paes,
                     "fold_failures": failures,
                     "metric_prefix": prefix,
                     "protocol_sha256": manifest.workflow.get("protocol_sha256"),
@@ -204,12 +224,14 @@ def _read_metrics(
     failures: dict[str, int] = {}
     # (task-relative path, design_id, condition, replicate) per saved pose.
     structures: list[tuple[str, str, str | None, int]] = []
+    # The same, for each pose's PAE sidecar.
+    interface_paes: list[tuple[str, str, str | None, int]] = []
     n_lines = 0
 
     if not path.is_file():
         return records, {
             "n_lines": 0, "indices": indices, "failures": failures,
-            "structures": structures,
+            "structures": structures, "interface_paes": interface_paes,
         }
 
     for line in path.read_text().splitlines():
@@ -246,6 +268,18 @@ def _read_metrics(
                 row.get("condition"),
                 int(row.get("replicate", 0)),
             ))
+        # The pose's PAE sidecar, recorded as its own artifact so that
+        # `kind = 'interface_pae'` answers which poses a confidence-aware pass
+        # can run on. It lives beside the pose, but a sibling nothing points at
+        # is a file nobody can find from the database.
+        relative_pae = row.get("interface_pae")
+        if relative_pae:
+            interface_paes.append((
+                str(relative_pae),
+                index_to_design[index],
+                row.get("condition"),
+                int(row.get("replicate", 0)),
+            ))
 
         values = row.get("metrics") or {}
         if not values:
@@ -265,5 +299,5 @@ def _read_metrics(
 
     return records, {
         "n_lines": n_lines, "indices": indices, "failures": failures,
-        "structures": structures,
+        "structures": structures, "interface_paes": interface_paes,
     }

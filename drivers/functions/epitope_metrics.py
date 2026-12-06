@@ -21,6 +21,10 @@ import math
 import sys
 
 DEFAULT_CUTOFF = 5.0
+# i_pDAE's own pair rule: CA-CA within 8 A, as BindCraft 2 defines it
+# (`bindcraft/filters.py:165`). Separate from DEFAULT_CUTOFF because the two
+# cutoffs answer different questions -- see `ipdae_at_epitope`.
+IPDAE_CUTOFF = 8.0
 
 
 def parse_hotspots(raw: str) -> set[int]:
@@ -59,6 +63,87 @@ def parse_hotspots(raw: str) -> set[int]:
             raise ValueError(f"hotspot {value} is not a 1-based position")
         positions.add(value - 1)
     return positions
+
+
+def interface_pae_path(structure_path: str):
+    """The PAE sidecar for a pose: `<pose>.pae.npz`, beside it.
+
+    Written by `drivers/scorer/score_designs.py::interface_pae_path`. The two
+    drivers run in different containers and share no module, so this name is
+    spelled out twice on purpose; change it in both or not at all. The sidecar
+    is in the pose's own directory, which the runner already bind-mounts, so
+    nothing extra has to be made visible for this to be readable.
+    """
+    from pathlib import Path
+
+    pose = Path(structure_path)
+    return pose.with_name(pose.stem + ".pae.npz")
+
+
+def ipdae_at_epitope(structure_path: str, binder_length: int,
+                     hotspots: set[int], cutoff: float) -> float:
+    """Anchored pDAE averaged over the epitope, or NaN when it cannot be had.
+
+    BindCraft 2's i_pDAE (`bindcraft/filters.py:121-167`) reduced over the
+    residues the campaign named instead of over the best one anywhere on the
+    interface. That reduction is the point: `ipdae_max` is a maximum over ~50
+    interface residues, so it rewards a design that predicts ONE patch crisply
+    -- including a decoy patch -- while this asks whether the two chains agree
+    about the pose where it was supposed to bind.
+
+    NaN, never zero, whenever the question cannot be asked: no sidecar, no
+    hotspots, or no hotspot in contact. A design that was never measured is not
+    a design that measured badly.
+    """
+    import numpy as np
+
+    path = interface_pae_path(structure_path)
+    if not path.is_file() or not hotspots:
+        return float("nan")
+
+    with np.load(path) as data:
+        pae = data["interface_pae"]            # (binder, target)
+        saved_binder_length = int(data["binder_length"])
+
+    if saved_binder_length != binder_length:
+        raise ValueError(
+            f"{path.name} was written for a {saved_binder_length}-residue binder "
+            f"but this design has {binder_length}; the sidecar belongs to another pose"
+        )
+
+    atoms = load_structure(structure_path)
+    chains = sorted(set(atoms.chain_id))
+    counts = {c: len(set(atoms[atoms.chain_id == c].res_id)) for c in chains}
+    binder_chain = min(counts, key=lambda c: abs(counts[c] - binder_length))
+    binder = atoms[atoms.chain_id == binder_chain]
+    target = atoms[np.isin(atoms.chain_id, [c for c in chains if c != binder_chain])]
+
+    # CA-CA, matching how i_pDAE selects its pairs. Deliberately NOT the
+    # heavy-atom cutoff the coverage metrics use: that one asks whether atoms
+    # touch, this one has to reproduce BindCraft 2's pair set to be the same
+    # quantity, and BindCraft 2 masks on CA within 8 A.
+    binder_ca = binder[binder.atom_name == "CA"].coord
+    target_ca = target[target.atom_name == "CA"].coord
+    if len(binder_ca) != pae.shape[0] or len(target_ca) != pae.shape[1]:
+        raise ValueError(
+            f"{path.name} is {pae.shape} but the pose has "
+            f"{len(binder_ca)}x{len(target_ca)} CA atoms"
+        )
+
+    contact = np.linalg.norm(
+        target_ca[:, None, :] - binder_ca[None, :, :], axis=-1
+    ) <= cutoff
+    wanted = np.array(sorted(h for h in hotspots if h < contact.shape[0]), dtype=int)
+    if not wanted.size or not contact[wanted].any():
+        return float("nan")
+
+    # Target-to-binder direction: each epitope residue against the binder
+    # residues it touches.
+    n = contact[wanted].sum(-1).astype(np.float64)
+    d0 = np.maximum(1.24 * (np.maximum(n, 19.0) - 15.0) ** (1 / 3) - 1.8, 1.0)
+    tm = 1.0 / (1.0 + (pae.T[wanted] / d0[:, None]) ** 2)
+    scored = np.where(contact[wanted], tm, 0.0).sum(-1) / np.maximum(n, 1.0)
+    return float(np.mean(scored[n > 0]))
 
 
 def load_structure(path: str):
@@ -157,10 +242,16 @@ def main() -> int:
               file=sys.stderr)
 
     def score(candidate, args):
+        binder_length = len(candidate.get("sequence") or "")
         try:
             values = metrics_for(
-                candidate["structure"], len(candidate.get("sequence") or ""),
-                hotspots, args.cutoff,
+                candidate["structure"], binder_length, hotspots, args.cutoff,
+            )
+            # Absent whenever the pose has no PAE sidecar, which is every pose
+            # saved before they were written. Those designs still get the
+            # geometry; they simply do not get this column.
+            values["ipdae_epitope"] = ipdae_at_epitope(
+                candidate["structure"], binder_length, hotspots, IPDAE_CUTOFF,
             )
         except ValueError as error:
             raise RejectCandidate(str(error)) from error

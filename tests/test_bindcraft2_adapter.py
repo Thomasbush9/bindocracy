@@ -275,8 +275,13 @@ def test_every_metric_carries_a_direction_and_a_real_value(tmp_path: Path) -> No
     by_name = {metric.name: metric for metric in run.metrics}
 
     assert by_name["i_pTM"].direction == "max"
-    # The campaign's ranking metric is normalized error, so lower is better.
-    assert by_name["i_pDAE"].direction == "min"
+    # The campaign's ranking metric. Despite the name it is a TM-like score in
+    # [0, 1] (`bindcraft/filters.py:164-167`), not an error, so higher is
+    # better -- this asserted "min" until 2026-10-30 and the stored rows sorted
+    # backwards. It is absent from BindCraft 2's own LOWER_IS_BETTER_METRICS
+    # while i_pAE is in it, and it ranks +0.949 against i_pTM on real designs.
+    assert by_name["i_pDAE"].direction == "max"
+    assert by_name["i_pAE"].direction == "min"
     assert by_name["Off_Epitope_Contact_Fraction"].direction == "min"
     assert all(metric.value is not None for metric in run.metrics)
 

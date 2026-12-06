@@ -1,11 +1,12 @@
 """Small shared filesystem/provenance helpers; no model or database imports."""
 from __future__ import annotations
+
 import hashlib
 import json
 import os
-from pathlib import Path
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import Path
 
 WORKSPACE = Path('/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design')
 ROOT = Path('/n/netscratch/kempner_bsabatini_lab/Lab/tbush/dio3-esmfold2-full-20261115')
@@ -17,7 +18,7 @@ TOKENS = 'ARNDCQEGHILKMFPSTWYV'
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def load(path):

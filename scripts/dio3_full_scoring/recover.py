@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Afterany controller: retry unfinished worker partitions, never scientific nulls."""
 from __future__ import annotations
+
 import argparse
 import fcntl
-import os
 import json
-from pathlib import Path
+import os
 import subprocess
 import sys
-from common import ROOT, DURABLE, WORKSPACE, allocated, atomic_json, digest, load, now, require
+from pathlib import Path
+
+from common import DURABLE, ROOT, WORKSPACE, allocated, atomic_json, digest, load, now, require
 
 
 def remaining(root, workers):
@@ -38,7 +40,7 @@ def submit(root, label, argv):
     receipt_path = root / 'control' / (label + '-launch.json')
     require(not receipt_path.exists(), 'Submission already attempted: ' + str(receipt_path))
     atomic_json(receipt_path, {'state': 'submitting', 'argv': argv, 'at': now()})
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=45)
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=45, check=False)
     receipt = {'state': 'submitted' if result.returncode == 0 else 'failed', 'argv': argv,
                'at': now(), 'returncode': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}
     if result.returncode == 0:
@@ -53,7 +55,7 @@ def submit(root, label, argv):
 def collector_dependency(job):
     """Do not attach dependencies to completed jobs retired from Slurm's cache."""
     queue = subprocess.run(['squeue', '--noheader', '--jobs', job, '--format=%T'],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=30, check=False)
     if queue.returncode == 0 and queue.stdout.strip():
         return ['--dependency=afterany:' + job]
     history = subprocess.run(['sacct', '-X', '--noheader', '--parsable2', '--jobs', job,

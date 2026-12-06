@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import fcntl
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import tarfile
+from datetime import UTC, datetime
+from pathlib import Path
 
 import duckdb
 
@@ -34,7 +34,7 @@ def encoded(value):
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def digest(path):
@@ -93,9 +93,9 @@ def inventory(con):
 
 class EvidenceArchive:
     """Only explicitly bounded manifests and task evidence, never a structure tree."""
-    def __init__(self, path, root):
+    def __init__(self, archive, root):
         self.root = root
-        self.tar = tarfile.open(path, "w:gz", compresslevel=3)
+        self.tar = archive
         self.files = {}
         self.total = 0
 
@@ -133,19 +133,14 @@ class EvidenceArchive:
             if child.is_file() and child.suffix.lower() in EVIDENCE_SUFFIXES:
                 self.add(child)
 
-    def close(self):
-        self.tar.close()
-
     def verify(self, path):
         seen = set()
         with tarfile.open(path, "r|gz") as archive:
             for member in archive:
                 require(member.isfile() and member.name in self.files and member.name not in seen,
                         f"Unexpected archive member: {member.name}")
-                stream = archive.extractfile(member)
-                h = hashlib.sha256()
-                for block in iter(lambda: stream.read(1024**2), b""):
-                    h.update(block)
+                with archive.extractfile(member) as stream:
+                    h = hashlib.file_digest(stream, "sha256")
                 expected = self.files[member.name]
                 require(h.hexdigest() == expected["sha256"] and member.size == expected["size_bytes"],
                         f"Archive verification failed: {member.name}")
@@ -287,15 +282,13 @@ def backup(args):
                            "production_count": production, "inventory": counts}), flush=True)
             shutil.copyfile(source, temporary_db)
             require(digest(temporary_db) == expected_sha, "Copied database checksum differs")
-        packed = EvidenceArchive(temporary_archive, args.optimization.resolve())
-        try:
+        with tarfile.open(temporary_archive, "w:gz", compresslevel=3) as archive_stream:
+            packed = EvidenceArchive(archive_stream, args.optimization.resolve())
             with duckdb.connect(str(temporary_db), config=config) as con:
                 collection = import_optimization(con, args.optimization.resolve(), packed)
                 require(table_fingerprints(con) == native, "Original native tables changed during optimization import")
                 require(inventory(con) == counts, "Original generation inventory changed")
                 con.execute("CHECKPOINT")
-        finally:
-            packed.close()
         packed.verify(temporary_archive)
         require(digest(source) == expected_sha, "Immutable source changed during backup")
         with duckdb.connect(str(temporary_db), read_only=True, config=config) as con:

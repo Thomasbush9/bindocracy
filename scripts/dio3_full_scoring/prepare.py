@@ -5,15 +5,29 @@ Original qualification is excluded; recovery canaries belonging to the final
 production census remain included and explicitly labelled. No score/quality gate.
 """
 from __future__ import annotations
+
 import argparse
-from collections import Counter, defaultdict
 import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
-from common import ROOT, GENERATION, PREVIOUS, SOURCE, TOKENS, allocated, atomic_json, digest, load, now, require
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from common import (
+    GENERATION,
+    PREVIOUS,
+    ROOT,
+    SOURCE,
+    TOKENS,
+    allocated,
+    atomic_json,
+    digest,
+    load,
+    now,
+    require,
+)
 
 
 def prepare(a):

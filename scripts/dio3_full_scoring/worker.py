@@ -7,19 +7,21 @@ process/node death. Restart the same array to resume; valid predictions are neve
 folded again. Scientific failures remain explicit, not selectively resampled.
 """
 from __future__ import annotations
+
 import argparse
 import fcntl
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import shutil
 import signal
 import sys
 import tarfile
 import time
 import traceback
+from pathlib import Path
+
 from common import ROOT, allocated, atomic_json, digest, load, now, require
 
 STOP = False
@@ -140,9 +142,9 @@ class Engine:
                 try:
                     if features is None and feature_error is None:
                         try:
-                            features, writer = self.driver.build_features(self.model, name='esmfold2', seq=sequence,
+                            features, _ = self.driver.build_features(self.model, name='esmfold2', seq=sequence,
                                 target=target['sequence'], msa_path=root / 'inputs/target.a3m' if condition == 'complex' else None, condition=condition)
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001 - record backend errors for all affected replicates
                             feature_error = exc
                     if feature_error:
                         raise feature_error
@@ -330,7 +332,7 @@ def main():
                         failures.append({'shard_id': item['shard_id'], 'error': 'Explicit failed prediction records'})
                 else:
                     break
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - persist shard failures for recovery
             failures.append({'shard_id': item['shard_id'], 'error': f'{type(exc).__name__}: {exc}'})
             atomic_json(root / 'results' / item['shard_id'] / 'error.json',
                         {'observed_at': now(), 'retryable': True, 'error': failures[-1]['error']})

@@ -8,17 +8,18 @@ parent rows provide lineage only and are not added to the scoring manifest.
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
 import copy
 import fcntl
 import json
 import os
-from pathlib import Path
 import shutil
 import tarfile
+from collections import Counter, defaultdict
+from pathlib import Path
 
-from common import ROOT, DURABLE, SOURCE, TOKENS, allocated, atomic_json, digest, load, now, require
 from collect import bulk_insert, insert_record
+from common import DURABLE, ROOT, SOURCE, TOKENS, allocated, atomic_json, digest, load, now, require
+
 from bindocracy.store.records import ConfigRecord, DesignRecord, RunRecord, stable_id
 
 

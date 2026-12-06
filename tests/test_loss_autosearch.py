@@ -11,6 +11,10 @@ from bindocracy.store import CampaignStore
 from bindocracy.tools.optimize.preflight import _resolve_structures
 
 ROOT = Path(__file__).resolve().parents[2]
+pytestmark = pytest.mark.skipif(
+    not (ROOT / "loss-autosearch").is_dir(),
+    reason="integration suite requires a sibling loss-autosearch workspace",
+)
 
 
 @pytest.fixture
@@ -20,9 +24,9 @@ def scored_batch(tmp_path):
     spec.loader.exec_module(results)
     target = tmp_path / "target.fasta"
     target.write_text(">target\nG\n")
-    campaign = dict(repository_root=str(ROOT), target_fasta=str(target), hotspots=[1],
-                    seed=42, binder_length=1, scoring={"num_samples": 1},
-                    placement_contact_angstrom=5, placement_decay_angstrom=5)
+    campaign = {"repository_root": str(ROOT), "target_fasta": str(target), "hotspots": [1],
+                    "seed": 42, "binder_length": 1, "scoring": {"num_samples": 1},
+                    "placement_contact_angstrom": 5, "placement_decay_angstrom": 5}
     timestamp = "2026-10-19T00:00:00+00:00"
     runs = []
     for index in range(2):
@@ -31,11 +35,11 @@ def scored_batch(tmp_path):
         script = "# Frozen fixture: only its integrity is relevant to result ingestion.\n"
         (run / "optimizer.py").write_text(script)
         payloads = {
-            "manifest.json": dict(id=str(index), agent=index + 1, round=1, seed=42,
-                                  created_at=timestamp, script_sha256=hashlib.sha256(script.encode()).hexdigest()),
-            "context.json": dict(target_sequence="G", hotspots=[1], seed=42),
-            "inputs.jsonl": dict(index=0, sequence="A", length=1),
-            "outputs.jsonl": dict(parent_index=0, child=0, sequence="A", metrics={}),
+            "manifest.json": {"id": str(index), "agent": index + 1, "round": 1, "seed": 42,
+                                  "created_at": timestamp, "script_sha256": hashlib.sha256(script.encode()).hexdigest()},
+            "context.json": {"target_sequence": "G", "hotspots": [1], "seed": 42},
+            "inputs.jsonl": {"index": 0, "sequence": "A", "length": 1},
+            "outputs.jsonl": {"parent_index": 0, "child": 0, "sequence": "A", "metrics": {}},
         }
         for name, payload in payloads.items():
             (run / name).write_text(json.dumps(payload) + "\n")
@@ -55,13 +59,13 @@ def scored_batch(tmp_path):
         for index in range(2):
             name = f"structures/complex/design-{index:06d}_s0.pdb"
             (scores / name).write_text(pose)
-            rows.append(dict(index=index, condition="complex", replicate=0,
-                             structure=name, metrics={"iptm": 0.6}))
+            rows.append({"index": index, "condition": "complex", "replicate": 0,
+                             "structure": name, "metrics": {"iptm": 0.6}})
         (scores / "metrics.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
-        (scores / "status.json").write_text(json.dumps(dict(
-            status="succeeded", n_attempted=2, n_produced=2, produced_by_reader={"complex": 2},
-            started_at=timestamp, finished_at=timestamp,
-        )))
+        (scores / "status.json").write_text(json.dumps({
+            "status": "succeeded", "n_attempted": 2, "n_produced": 2, "produced_by_reader": {"complex": 2},
+            "started_at": timestamp, "finished_at": timestamp,
+        }))
     return results, campaign, runs, batch
 
 
@@ -332,8 +336,8 @@ def test_novelty_publication_keeps_raw_score_and_result_unchanged(proposal_searc
 
     controller, candidate = proposal_search
     directory = candidate(1, 1, 0.2)
-    record = dict(method="native-term-jaccard-v1", terms=["IPTMLoss"],
-                  reference_distances={"peer": 1.0}, value=1.0, bonus_max=0.02, bonus=0.02)
+    record = {"method": "native-term-jaccard-v1", "terms": ["IPTMLoss"],
+                  "reference_distances": {"peer": 1.0}, "value": 1.0, "bonus_max": 0.02, "bonus": 0.02}
     controller.db.execute("UPDATE experiments SET novelty_json=?", (json.dumps(record),))
     controller.db.commit()
     raw_result = {"score": 0.4, "iptm": 0.6}
@@ -366,8 +370,8 @@ def test_novelty_schema_migration_preserves_historical_provenance(proposal_searc
     for _ in range(2):
         with connect(legacy) as db:
             row = db.execute("SELECT * FROM experiments").fetchone()
-            assert dict(row) == dict(id="old", score=0.4, manifest_json="frozen manifest",
-                                     result_json="frozen raw results", novelty_json=None)
+            assert dict(row) == {"id": "old", "score": 0.4, "manifest_json": "frozen manifest",
+                                     "result_json": "frozen raw results", "novelty_json": None}
             presentation = controller.freeze_proposal.__globals__["exploration_record"](row)
             assert presentation["novelty"] is None
             assert presentation["novelty_bonus"] == 0
@@ -388,9 +392,9 @@ def recovery_case(proposal_search, monkeypatch):
 
 
 def recovery_response(cost, *, subtype="success", tokens=100000):
-    return dict(usage=dict(input_tokens=tokens - 100, output_tokens=100),
-                session_id="same-agent-session", total_cost_usd=cost,
-                subtype=subtype, is_error=subtype != "success", result="draft completed")
+    return {"usage": {"input_tokens": tokens - 100, "output_tokens": 100},
+                "session_id": "same-agent-session", "total_cost_usd": cost,
+                "subtype": subtype, "is_error": subtype != "success", "result": "draft completed"}
 
 
 def test_recovery_rejected_draft_repairs_same_round_and_preserves_attempts(recovery_case, monkeypatch):
@@ -402,8 +406,8 @@ def test_recovery_rejected_draft_repairs_same_round_and_preserves_attempts(recov
 
     async def paid_call(args, *, cwd, log, **kwargs):
         calls.append(args)
-        proposal = dict(rationale=f"measured evidence; repair {len(calls)}",
-                        parent_experiment="wrong-parent" if len(calls) == 1 else None)
+        proposal = {"rationale": f"measured evidence; repair {len(calls)}",
+                        "parent_experiment": "wrong-parent" if len(calls) == 1 else None}
         (cwd / "proposal.json").write_text(json.dumps(proposal))
         raw = json.dumps(recovery_response(len(calls) * 0.1))
         log.write_text(raw)
@@ -444,7 +448,7 @@ def test_recovery_bounded_stop_accepts_only_fresh_valid_draft(recovery_case, mon
     directory = candidate(1, 1, 0.7)
 
     async def paid_call(args, *, cwd, log, **kwargs):
-        (cwd / "proposal.json").write_text(json.dumps(dict(rationale="fresh bounded draft", parent_experiment=None)))
+        (cwd / "proposal.json").write_text(json.dumps({"rationale": "fresh bounded draft", "parent_experiment": None}))
         log.write_text(json.dumps(recovery_response(0.2, subtype=subtype)))
         raise RuntimeError("CLI exited with bounded-turn error")
 

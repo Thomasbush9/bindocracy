@@ -7,17 +7,30 @@ replicate metric, strict three-replicate aggregates, source IDs and artifact URI
 A final audit names missing designs; scheduler COMPLETED is not scientific success.
 """
 from __future__ import annotations
+
 import argparse
-from collections import defaultdict
 import fcntl
 import json
 import math
 import os
-from pathlib import Path
 import sys
 import tempfile
 import time
-from common import ROOT, DURABLE, WORKSPACE, allocated, atomic_json, digest, json_lines, load, now, require
+from collections import defaultdict
+from pathlib import Path
+
+from common import (
+    DURABLE,
+    ROOT,
+    WORKSPACE,
+    allocated,
+    atomic_json,
+    digest,
+    json_lines,
+    load,
+    now,
+    require,
+)
 
 record_source = Path(__file__).parent / 'source'
 sys.path.insert(0, str(record_source if record_source.is_dir() else WORKSPACE / 'bindocracy/src'))
@@ -48,7 +61,7 @@ def bulk_insert(con, table, rows, types, root):
 
 
 def metric_direction(name):
-    if name.endswith('_A') or 'pae' in name or name.endswith('_rg'):
+    if name.endswith(('_A', '_rg')) or 'pae' in name:
         return 'min'
     if any(x in name for x in ('plddt', 'ptm', 'ipsae', 'rank_composite')):
         return 'max'
@@ -244,7 +257,7 @@ def main():
                         continue
                     try:
                         inserted = ingest(con, root, item, protocol_hash, config.model_config_id)
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - record this shard's failure without dropping others
                         errors.append({'shard_id': item['shard_id'], 'error': f'{type(exc).__name__}: {exc}'})
                         continue
                     if inserted:

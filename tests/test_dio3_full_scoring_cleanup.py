@@ -3,13 +3,12 @@ import errno
 import importlib.util
 import io
 import json
-from pathlib import Path
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr
+from pathlib import Path
 from unittest.mock import patch
-
 
 SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts/dio3_full_scoring'
 
@@ -57,9 +56,11 @@ class CommittedShardCleanup(unittest.TestCase):
         (self.stage / 'predictions.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
 
     def test_cleanup_failure_preserves_committed_predictions_and_cache(self):
-        with patch.object(worker.shutil, 'rmtree', side_effect=OSError(errno.ENOTEMPTY, 'Directory not empty', 'monomer')):
-            with redirect_stderr(io.StringIO()):
-                result = worker.process_shard(self.root, self.item, self.protocol, None, time.monotonic() + 60)
+        with (
+            patch.object(worker.shutil, 'rmtree', side_effect=OSError(errno.ENOTEMPTY, 'Directory not empty', 'monomer')),
+            redirect_stderr(io.StringIO()),
+        ):
+            result = worker.process_shard(self.root, self.item, self.protocol, None, time.monotonic() + 60)
         self.assertEqual(result, (None, True, True))
         receipt = common.load(self.root / 'results/00000/receipt.json')
         self.assertEqual((receipt['verified_predictions'], receipt['missing_predictions'], receipt['failed_predictions']), (6, 0, 0))
@@ -78,7 +79,9 @@ class CommittedShardCleanup(unittest.TestCase):
 
     def test_committed_import_is_visible_before_later_shard_interrupts(self):
         import sys
+
         import duckdb
+
         from bindocracy.store import create_database
         from bindocracy.store.records import ConfigRecord, DesignRecord, RunRecord
         with patch.object(sys, 'path', list(sys.path)), patch.dict('sys.modules', {'common': common}):
@@ -112,11 +115,13 @@ class CommittedShardCleanup(unittest.TestCase):
             if item['shard_id'] == '00001':
                 raise KeyboardInterrupt
             return real_ingest(con, root, item, *args)
-        with patch.object(collector, 'ingest', side_effect=interrupt_later), patch.object(
-                sys, 'argv', ['collect', '--root', str(self.root), '--durable', str(durable)]), patch.dict(
-                'os.environ', {'SLURM_JOB_ID': 'fixture', 'SLURM_MEM_PER_NODE': '2048'}):
-            with self.assertRaises(KeyboardInterrupt):
-                collector.main()
+        with (
+            patch.object(collector, 'ingest', side_effect=interrupt_later),
+            patch.object(sys, 'argv', ['collect', '--root', str(self.root), '--durable', str(durable)]),
+            patch.dict('os.environ', {'SLURM_JOB_ID': 'fixture', 'SLURM_MEM_PER_NODE': '2048'}),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            collector.main()
         with duckdb.connect(str(database), read_only=True) as con:
             self.assertEqual(con.execute('SELECT count(*) FROM esmfold2_predictions').fetchone(), (6,))
             self.assertEqual(con.execute(

@@ -1,0 +1,39 @@
+{
+  "status": "scientific A/B pair approved; not launch-qualified",
+  "contrast": "replicas1 versus2; same retention ceiling",
+  "profiles": {
+    "A": "configs/proteina_complexa/model-science-A.yaml",
+    "B": "configs/proteina_complexa/model-science-B.yaml"
+  },
+  "profile_role": "Scientific/runtime configuration fragments; not complete runnable harness configs.",
+  "binder_length": 75,
+  "arms": [
+    "pocket full201",
+    "y84 delta22_179"
+  ],
+  "fixed": {
+    "sampling": {
+      "samples_per_job": 50,
+      "nrepeat_per_sample": 1,
+      "keep_per_job": 50,
+      "batch_size": 5,
+      "reward_seed": 0
+    },
+    "runtime": {
+      "xla_preallocate": false
+    }
+  },
+  "raw_candidate_counts": {
+    "A": 50,
+    "B": 100
+  },
+  "retention_ceiling": 50,
+  "refinement_policy": "Keep optional sequence-hallucination refinement disabled; confirm resolved installed setting.",
+  "counting": "Search returns all replicas. Sequence deduplication and global reward selection can retain fewer than50.",
+  "launch_requirements": [
+    "Prepare arm-specific registry/target masks and hotspot maps.",
+    "Record effective source/container and resolved generation/refinement settings.",
+    "Calibrate bounded native work; measure actual allocated cost and independent downstream qualification."
+  ],
+  "source": "../dio3_generators_20261004_validation/configs/pocket/proteina_complexa/model.yaml"
+}

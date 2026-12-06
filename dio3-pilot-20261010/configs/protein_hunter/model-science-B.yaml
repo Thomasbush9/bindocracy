@@ -1,0 +1,22 @@
+# Approved scientific settings; assemble arm-specific launch configs separately.
+# Preserve the repaired single-hotspot contact implementation in the launch source.
+sampling:
+  trajectories_per_job: 25
+  cycles: 2
+  min_binder_length: 75
+  max_binder_length: 75
+  percent_x: 90
+  omit_aa: C
+  temperature: 0.1
+  diffuse_steps: 200
+  recycling_steps: 3
+filters:
+  high_iptm_threshold: 0.8
+  high_plddt_threshold: 0.8
+contacts:
+  cutoff: 10.0
+  filter: true
+  max_retries: 6
+msa:
+  mode: mmseqs
+  max_seqs: 512

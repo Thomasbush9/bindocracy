@@ -1,0 +1,98 @@
+{
+  "scope": "Static audit of October4 authored configs and referenced/host source. No container/GPU execution and no scientific-setting changes.",
+  "target_helix_vs_binder_helicity": "Y84 target N-terminal deletion and binder secondary-structure bias are separate controls.",
+  "comparison_policy": "Hold helix settings fixed within current A/B pairs unless explicitly replacing one contrast; do not add an unbudgeted axis.",
+  "generators": [
+    {
+      "generator": "BindCraft2",
+      "authored": "No helicity setting in the October4 settings.json files.",
+      "source_default": "Host core preset weights_binder_helicity=-0.3; binder_helicity objective enabled.",
+      "runtime_status": "Exact container-effective preset not verified.",
+      "review": "Resolve and pin the effective weight; verify sign against the loaded loss.",
+      "sources": [
+        "../BindCraft2/settings/core/default.json:47,74-79",
+        "../BindCraft2/bindcraft/loss.py:420-424,578-585",
+        "../dio3_generators_20261004_validation/configs/pocket/bindcraft2/settings.json",
+        "../dio3_generators_20261004_validation/configs/y84/bindcraft2/settings.json"
+      ]
+    },
+    {
+      "generator": "FreeBindCraft",
+      "authored": "weights_helicity=-0.3; random_helicity=false in both arms. Helix/sheet/loop filter thresholds are null.",
+      "source_default": "Helix-contact loss is weighted separately from post-generation filters.",
+      "runtime_status": "Authored settings and host loss inspected; exact container-effective loss implementation not requalified.",
+      "review": "Do not treat null filters as disabled helicity loss; confirm effective sign and measurement availability.",
+      "sources": [
+        "../dio3_generators_20261004_validation/configs/pocket/freebindcraft/advanced.json:29-30",
+        "../dio3_generators_20261004_validation/configs/y84/freebindcraft/advanced.json:29-30",
+        "../dio3_generators_20261004_validation/configs/pocket/freebindcraft/filters.json:562-706",
+        "../FreeBindCraft/functions/colabdesign_utils.py:444-471"
+      ]
+    },
+    {
+      "generator": "Mosaic",
+      "authored": "No explicit helix or secondary-structure setting in generator model.yaml.",
+      "source_default": "Referenced frozen hallucination driver objective has no HelixLoss.",
+      "runtime_status": "Driver source inspected; not a fresh GPU qualification.",
+      "review": "Do not confuse the de novo driver with separate refinement protocols that include HelixLoss.",
+      "sources": [
+        "../dio3_generators_20261004_validation/bindocracy/drivers/mosaic/hallucinate_binders.py:91-103"
+      ]
+    },
+    {
+      "generator": "Protein-Hunter",
+      "authored": "No exposed helicity setting in current model config/driver arguments.",
+      "source_default": "Host CLI randomly_kill_helix_feature=false; negative_helix_constant=0.2 is inactive unless the feature is enabled.",
+      "runtime_status": "Host default, not verified inside the exact SIF.",
+      "review": "This feature is not a current harness config knob; do not claim an unbiased learned prior.",
+      "sources": [
+        "../Protein-Hunter/boltz_ph/design.py:63-64"
+      ]
+    },
+    {
+      "generator": "BoltzGen",
+      "authored": "No secondary_structure constraint in either binder spec.",
+      "source_default": "Host parser uses UNSPECIFIED when omitted; native secondary_structure spec controls exist.",
+      "runtime_status": "Source behavior, not newly verified container execution.",
+      "review": "Record absence of explicit conditioning, not a neutral structural prior; do not silently add constraints.",
+      "sources": [
+        "../boltzgen/src/boltzgen/data/parse/schema.py:1105-1146",
+        "../dio3_generators_20261004_validation/configs/pocket/boltzgen/binder_spec.yaml",
+        "../dio3_generators_20261004_validation/configs/y84/boltzgen/binder_spec.yaml"
+      ]
+    },
+    {
+      "generator": "Genie3",
+      "authored": "No explicit SS control; direction_scale=0.0.",
+      "source_default": "direction_scale multiplies the DDIM update direction; it is not helicity or hotspot guidance strength.",
+      "runtime_status": "Inspected host sampler and current experiment configuration.",
+      "review": "Keep proposed 0-to-1 comparison labeled sampler-direction scaling, not helicity conditioning.",
+      "sources": [
+        "../genie3/src/genie3/generation/diffusion/sampler/ddim.py:143-150",
+        "../dio3_generators_20261004_validation/configs/pocket/genie3/experiment.yaml:12"
+      ]
+    },
+    {
+      "generator": "PXDesign",
+      "authored": "No explicit helix/sheet/loop control in inspected input/model configs.",
+      "source_default": "No SS control found in inspected harness launch/input path.",
+      "runtime_status": "No assertion that the learned model is structurally unbiased.",
+      "review": "Use independent measured SS summaries rather than inventing a config key.",
+      "sources": [
+        "../dio3_generators_20261004_validation/configs/pocket/pxdesign/model.yaml",
+        "../dio3_generators_20261004_validation/configs/pocket/pxdesign/input.yaml",
+        "src/bindocracy/tools/pxdesign/launch.py:52-70"
+      ]
+    },
+    {
+      "generator": "Proteina-Complexa",
+      "authored": "No explicit SS or refinement-helicity override in current model configs.",
+      "source_default": "Host binder_generate.yaml has refinement.algorithm=null and refinement.loss_weights.helix_binder=-0.3; the weight is inactive if refinement stays disabled.",
+      "runtime_status": "Defaults read from host clone, not exact SIF.",
+      "review": "Resolve container-effective refinement enablement before claiming this weight is active.",
+      "sources": [
+        "../Proteina-Complexa/configs/pipeline/binder/binder_generate.yaml:81-113"
+      ]
+    }
+  ]
+}

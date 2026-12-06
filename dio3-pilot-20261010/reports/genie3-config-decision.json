@@ -1,0 +1,57 @@
+{
+  "status": "scientific A/B pair approved; no launch approval or GPU qualification",
+  "contrast": "generation.sampler.sampler.direction_scale 0.0 versus1.0",
+  "profiles": {
+    "A": "configs/genie3/experiment-science-A.yaml",
+    "B": "configs/genie3/experiment-science-B.yaml"
+  },
+  "profile_role": "Scientific experiment fragments, not standalone runnable experiments.",
+  "binder_length": 75,
+  "arms": [
+    "pocket full201",
+    "y84 delta22_179"
+  ],
+  "reference_science_A": {
+    "generation": {
+      "dataset": {
+        "source": "target",
+        "selections": "dio3_cut",
+        "cond_strategy": "extended"
+      },
+      "sampler": {
+        "sampler": {
+          "direction_scale": 0.0,
+          "n_sample_step": 100,
+          "eta": 1.0,
+          "noise_scale": 1.0
+        }
+      }
+    },
+    "evaluation": {
+      "version": "binder",
+      "inverse_folding": {
+        "model_name": "proteinmpnn",
+        "num_seq": 2
+      },
+      "folding": {
+        "model_name": "colabfold",
+        "mode": "template",
+        "backend": "subprocess",
+        "num_models": 5,
+        "num_recycles": 20
+      }
+    },
+    "runtime": {
+      "num_devices": 1
+    }
+  },
+  "baseline_backbones_per_job": 25,
+  "baseline_sequences_per_backbone": 2,
+  "count_policy": "25 backbones yield up to50 candidate sequences; choose bounded backbone counts from the canary.",
+  "launch_prerequisites": [
+    "Prepare arm-specific problem datasets and matching hotspot mapping.",
+    "Assemble full experiments and harness model configs with the existing JAX/CUDA overlays.",
+    "Resolve installed sampler defaults and qualify complete generation/evaluation/collection within budget."
+  ],
+  "source": "../dio3_generators_20261004_validation/configs/pocket/genie3/experiment.yaml"
+}

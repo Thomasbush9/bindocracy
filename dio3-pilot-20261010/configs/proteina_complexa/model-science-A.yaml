@@ -1,0 +1,11 @@
+# Approved scientific/runtime settings; not a complete harness model config.
+# Preserve best-of-n search and verify that optional refinement remains disabled.
+sampling:
+  samples_per_job: 50
+  nrepeat_per_sample: 1
+  keep_per_job: 50
+  batch_size: 5
+  reward_seed: 0
+  replicas: 1
+runtime:
+  xla_preallocate: false

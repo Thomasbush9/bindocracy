@@ -1,0 +1,34 @@
+{
+  "status": "scientific A/B pair approved; no launch approval or GPU qualification",
+  "contrast": "sampling.diffusion_steps400 versus200",
+  "profiles": {
+    "A": "configs/pxdesign/model-science-A.yaml",
+    "B": "configs/pxdesign/model-science-B.yaml"
+  },
+  "profile_role": "Scientific/runtime model fragments, not standalone runnable model configurations.",
+  "binder_length": 75,
+  "arms": [
+    "pocket full201",
+    "y84 delta22_179"
+  ],
+  "fixed": {
+    "sampling": {
+      "preset": "extended",
+      "eta_type": "piecewise_65",
+      "eta_min": 1.0,
+      "eta_max": 2.5
+    },
+    "runtime": {
+      "dtype": "bf16",
+      "use_fast_ln": true,
+      "use_deepspeed_evo_attention": true
+    }
+  },
+  "count_policy": "Requested output rows can include failed candidates. Calibrate bounded work from the canary and preserve native success labels.",
+  "launch_prerequisites": [
+    "Prepare rich arm-specific mmCIF/MSA/input specifications with validated hotspot mapping.",
+    "Assemble full harness model configurations and inspect resolved command flags.",
+    "Qualify full extended-mode evaluation and collection within budget."
+  ],
+  "source": "../dio3_generators_20261004_validation/configs/pocket/pxdesign/model.yaml"
+}

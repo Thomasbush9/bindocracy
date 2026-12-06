@@ -1,0 +1,56 @@
+{
+  "status": "scientific A/B pair approved; not launch-qualified",
+  "contrast": "10 starts x5 cycles versus25 starts x2 cycles",
+  "profiles": {
+    "A": "configs/protein_hunter/model-science-A.yaml",
+    "B": "configs/protein_hunter/model-science-B.yaml"
+  },
+  "profile_role": "Scientific configuration fragments; not complete runnable harness configs.",
+  "binder_length": 75,
+  "arms": [
+    "pocket full201",
+    "y84 delta22_179_originalY84_croppedY62"
+  ],
+  "counting": {
+    "A": {
+      "starts": 10,
+      "cycle_sequences": 50,
+      "Boltz_calls_without_initial_retries": 60
+    },
+    "B": {
+      "starts": 25,
+      "cycle_sequences": 50,
+      "Boltz_calls_without_initial_retries": 75
+    }
+  },
+  "fixed": {
+    "filters": {
+      "high_iptm_threshold": 0.8,
+      "high_plddt_threshold": 0.8
+    },
+    "contacts": {
+      "cutoff": 10.0,
+      "filter": true,
+      "max_retries": 6
+    },
+    "msa": {
+      "mode": "mmseqs",
+      "max_seqs": 512
+    }
+  },
+  "fixed_sampling": {
+    "min_binder_length": 75,
+    "max_binder_length": 75,
+    "percent_x": 90,
+    "omit_aa": "C",
+    "temperature": 0.1,
+    "diffuse_steps": 200,
+    "recycling_steps": 3
+  },
+  "launch_requirements": [
+    "Preserve repaired single-hotspot gate and record effective source overlay.",
+    "Prepare matching target/MSA inputs; Y84 uses cropped sequence position62.",
+    "Bound complete native work and collection; emitted output is not evidence of contact."
+  ],
+  "source": "../dio3_generators_20261004_validation/configs/pocket/protein_hunter/model.yaml"
+}

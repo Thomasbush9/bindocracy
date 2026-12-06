@@ -1,0 +1,44 @@
+{
+  "status": "scientific pair approved; no launch approval or GPU qualification",
+  "contrast": "weights_binder_helicity -0.3 versus 0.0",
+  "profiles": [
+    "configs/bindcraft2/settings-A.json",
+    "configs/bindcraft2/settings-B.json"
+  ],
+  "replaces": "workers_per_gpu 5 versus 3",
+  "shared": {
+    "binder_lengths": [
+      75,
+      75
+    ],
+    "min_hotspot_contact_final": 0.5,
+    "screen_steps": 50,
+    "refine_steps": 25,
+    "anneal_steps": 45,
+    "harden_steps": 5,
+    "mutate_steps": 15,
+    "design_recycles": 1,
+    "validation_recycles": 3,
+    "sequence_candidates": 10,
+    "enough_passing_sequences": 3,
+    "kept_sequences": 1,
+    "redesign_interface": false,
+    "mpnn_variant": "negative",
+    "forced_targeting": false,
+    "autotune": false,
+    "autotune_loss_weights": false,
+    "desperation": false
+  },
+  "operational_policy": "Same canary-qualified packing and bounded attempt policy in both arms.",
+  "filters": "Preserve the same native filtering in both arms; resolve exact installed inherited filters before launch.",
+  "arms": [
+    "pocket full201",
+    "y84 delta22_179"
+  ],
+  "remaining_launch_prerequisites": [
+    "Materialize matching target structures and MSAs.",
+    "Resolve and archive inherited image settings.",
+    "Qualify bounded completion and collection; previous native yield was zero."
+  ],
+  "source": "../dio3_generators_20261004_validation/configs/pocket/bindcraft2/settings.json"
+}

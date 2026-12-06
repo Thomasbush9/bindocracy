@@ -1,0 +1,24 @@
+{
+  "binder_lengths": [
+    75,
+    75
+  ],
+  "min_hotspot_contact_final": 0.5,
+  "screen_steps": 50,
+  "refine_steps": 25,
+  "anneal_steps": 45,
+  "harden_steps": 5,
+  "mutate_steps": 15,
+  "design_recycles": 1,
+  "validation_recycles": 3,
+  "sequence_candidates": 10,
+  "enough_passing_sequences": 3,
+  "kept_sequences": 1,
+  "redesign_interface": false,
+  "mpnn_variant": "negative",
+  "forced_targeting": false,
+  "autotune": false,
+  "autotune_loss_weights": false,
+  "desperation": false,
+  "weights_binder_helicity": -0.3
+}

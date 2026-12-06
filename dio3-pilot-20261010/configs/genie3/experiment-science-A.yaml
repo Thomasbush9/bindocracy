@@ -1,0 +1,26 @@
+# Approved scientific settings; not a complete launch experiment.
+# Supply the arm-specific dataset and experiment identity during launch assembly.
+generation:
+  dataset:
+    source: target
+    selections: dio3_cut
+    cond_strategy: extended
+  sampler:
+    sampler:
+      direction_scale: 0.0
+      n_sample_step: 100
+      eta: 1.0
+      noise_scale: 1.0
+evaluation:
+  version: binder
+  inverse_folding:
+    model_name: proteinmpnn
+    num_seq: 2
+  folding:
+    model_name: colabfold
+    mode: template
+    backend: subprocess
+    num_models: 5
+    num_recycles: 20
+runtime:
+  num_devices: 1

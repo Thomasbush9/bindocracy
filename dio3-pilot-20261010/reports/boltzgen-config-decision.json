@@ -1,0 +1,31 @@
+{
+  "status": "Scientific A/B pair approved, including the localized helix mask; no launch approval or GPU qualification.",
+  "capability": "Packaged BoltzGen parse_entity supports per-residue U/H/L/S conditioning; no scalar helicity-loss weight was found in the inspected CLI/spec.",
+  "recipe_A": {
+    "secondary_structure": null,
+    "meaning": "All75 positions unspecified"
+  },
+  "recipe_B": {
+    "secondary_structure": "UUUUUUUUUUUUUUUUUUUUUUUUUUUHHHHHHHHHHHHHHHHHHHHUUUUUUUUUUUUUUUUUUUUUUUUUUUU",
+    "meaning": "Binder positions28-47 conditioned HELIX; remaining55 positions unspecified"
+  },
+  "rationale": "Test a localized helicity cue without imposing a complete fold or a75-residue single helix. This encourages helicity rather than penalizing it.",
+  "fixed": {
+    "binder_length": 75,
+    "diffusion_batch_size": 10,
+    "protocol": "protein-anything",
+    "filter_biased": false
+  },
+  "replaces": "diffusion_batch_size10 versus20",
+  "verification": {
+    "kind": "CPU-only native parse_entity smoke in images/boltzgen.sif with packaged molecular assets",
+    "A": "75 unspecified positions",
+    "B": "20 HELIX positions28-47 and55 unspecified",
+    "GPU_generation_tested": false
+  },
+  "interpretation": "Conditioning is not a guaranteed measured helix fraction. Retain common secondary-structure, site-contact, diversity and ubiquitin-similarity checks.",
+  "launch_prerequisites": [
+    "Materialize arm-specific target inputs.",
+    "Qualify conditioning response in the generation canary."
+  ]
+}

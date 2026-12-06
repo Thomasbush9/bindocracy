@@ -1,0 +1,23 @@
+{
+  "status": "sequence_mapping_verified; no generation submitted",
+  "source_fasta": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/dio3_generators_20261004_validation/data/dio3_cut.fasta",
+  "source_file_sha256": "8047ed2519d76ab10783032fef913332a1444919d5fe7870b33382542f00c091",
+  "source_length": 201,
+  "removed_prefix": "DDNRLCTLASLKAVWHGQKLDF",
+  "removed_prefix_length": 22,
+  "y84_target_length": 179,
+  "pocket_target_length": 201,
+  "retained_source_positions_1based": [
+    23,
+    201
+  ],
+  "y84_mapping": {
+    "original_1based": 84,
+    "cropped_1based": 62,
+    "cropped_0based": 61,
+    "residue": "Y"
+  },
+  "cropped_sequence_sha256": "6a5d5cae06f3b6cab5016e47e0278b224ce9bb15bd4a20cd5b90269badba8a6d",
+  "structure_policy": "Preserve original author residue identifiers when materializing structures; explicitly map sequence positions. Do not feed old A84 as cropped sequence position84.",
+  "scope": "Y84-only change; pocket remains unmodified."
+}

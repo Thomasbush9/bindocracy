@@ -1,0 +1,57 @@
+{
+  "status": "NOT_LAUNCH_READY",
+  "scope": "Weekend planning/read-only inspection; no jobs submitted.",
+  "scientific_pairs_approved": [
+    "freebindcraft",
+    "bindcraft2",
+    "boltzgen",
+    "genie3",
+    "pxdesign",
+    "protein_hunter",
+    "proteina_complexa"
+  ],
+  "excluded_from_generator_pilot": [
+    "mosaic"
+  ],
+  "observed": {
+    "prepared_target_fastas": [
+      "dio3_cut_pocket.fasta",
+      "dio3_cut_y84_delta22.fasta"
+    ],
+    "data_files": [
+      "data/dio3_cut_pocket.fasta",
+      "data/dio3_cut_y84_delta22.fasta"
+    ],
+    "frozen_plan_files": [],
+    "output_files": [],
+    "queue_check": "squeue --me returned header only at inspection; not evidence of reservation or future availability.",
+    "CLI_check": "uv run --no-sync bindocracy campaign check --help exited0; verified command interface, not campaign readiness."
+  },
+  "blockers": [
+    "Only target FASTAs are materialized in the pilot data directory; matching structures, aligned MSAs and native input representations are missing.",
+    "Science profiles are not complete arm-specific model/general configurations; no execution index or site policy is assembled.",
+    "No reviewed frozen execution plan/digest exists.",
+    "Canary-derived bounded native work budgets and collection headroom are not established.",
+    "Scoring configurations, sampling/geometry policies and unattended reporting must be assembled and frozen before launch."
+  ],
+  "weekend_proposal": {
+    "conditions": 28,
+    "generation_shards": 56,
+    "binder_length": 75,
+    "GPU_hour_caps": {
+      "canaries": 16,
+      "generation": 112,
+      "common_scoring": 128,
+      "confirmation": 48,
+      "controllers_and_reporting": 24,
+      "uncommitted_reserve": 56
+    },
+    "max_total_concurrent_GPUs": 16,
+    "default_concurrency": "One active stage/controller at a time, at most1 controller GPU and15 one-GPU workers. Confirm CPU-only controller eligibility before releasing its allowance.",
+    "calendar_policy": "Weekend calendar can absorb queue delays; do not multiply the384-GPU-hour allowance by weekend duration.",
+    "controller_policy": "Controller/reporting GPU-hours total at most24 across stages; do not keep a GPU controller alive through a48-hour idle weekend.",
+    "main_scoring_panel_cap": 2800,
+    "historical_scoring_extrapolation_GPUh": 51.5,
+    "reserve_policy": "The former16-GPU-hour Mosaic allowance joins the existing40 uncommitted hours. Confirmation and reserve require explicit review; no automatic retries or larger scale-up."
+  }
+}

@@ -1,0 +1,12 @@
+# Approved scientific/runtime settings; not a complete harness model config.
+# Supply the arm-specific native spec, identity and bounded job resources at launch.
+sampling:
+  preset: extended
+  eta_type: piecewise_65
+  eta_min: 1.0
+  eta_max: 2.5
+  diffusion_steps: 400
+runtime:
+  dtype: bf16
+  use_fast_ln: true
+  use_deepspeed_evo_attention: true

@@ -1,0 +1,48 @@
+{
+  "generator": "freebindcraft",
+  "status": "scientific_A_B_approved; not submitted or deployment-qualified",
+  "contrast": "weights_helicity only",
+  "profiles": {
+    "A": {
+      "advanced": "configs/freebindcraft/advanced-A.json",
+      "weights_helicity": -0.3
+    },
+    "B": {
+      "advanced": "configs/freebindcraft/advanced-B.json",
+      "weights_helicity": 0.0
+    }
+  },
+  "shared_filters": "configs/freebindcraft/filters.json",
+  "fixed": {
+    "random_helicity": false,
+    "sampling_temp": 0.1,
+    "schedule": [
+      75,
+      45,
+      5,
+      15
+    ],
+    "design_recycles": 3,
+    "validation_recycles": 3,
+    "num_seqs": 20,
+    "max_mpnn_sequences": 3,
+    "mpnn_fix_interface": true,
+    "backbone_noise": 0.0,
+    "binder_length": 75
+  },
+  "arms": {
+    "pocket": "full201",
+    "y84": "delta22_179_originalY84_croppedY62"
+  },
+  "generation_gpu_hour_envelope": 16,
+  "replaces": "Previously proposed MPNN sampling_temp 0.1 versus 0.2 comparison",
+  "source_advanced": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/dio3_generators_20261004_validation/configs/pocket/freebindcraft/advanced.json",
+  "source_advanced_sha256": "e4c216c86a78f4f3e876990bd0f18cb09c98087d933716457cf55d91aba26a8d",
+  "source_filters_sha256": "e17c4d8c3fc5c143b0408b643ffe050bca191b26fe7b6bc2b09d1b327cde2e56",
+  "launch_prerequisites": [
+    "Materialize matching arm-specific PDB/mmCIF/MSA/native target inputs.",
+    "Set canary-calibrated native stopping budgets and collection headroom; do not treat advanced.max_trajectories=false as an approved unbounded runtime.",
+    "Keep launcher plot/animation output disabled as in the baseline runtime policy.",
+    "Review frozen plans and aggregate16-GPU ceiling before launch."
+  ]
+}

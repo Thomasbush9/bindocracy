@@ -326,6 +326,115 @@ collection. Neither full archival ingestion nor packed LF backup gates GPU launc
 The existing legacy Mosaic watcher adapter does not yet support this campaign's
 18-arm, mapped-array launch protocol; do not register it as a legacy campaign.
 
+## DIO3 full-cohort ESMFold2 scoring
+
+`scripts/dio3_full_scoring/` scores the complete available cohort without quality
+filtering. Scoring manifests are disjoint by design ID:
+
+| Frozen cohort | Designs | Shards |
+| --- | ---: | ---: |
+| Production generation | 751,080 | 2,978 |
+| Original qualification and available optimized children | 23,112 | 147 |
+| Total | 774,192 | 3,125 |
+
+Every arm uses its generation-specific hotspots on the full 201-aa target.
+
+The frozen scientific protocol uses ESMFold2 Full, seed 42, three trunk passes
+(`recycling_steps=2` internally), 25 sampling steps, three complex predictions
+with target MSA and three binder-only predictions without MSA. Cysteines remain
+allowed. There is no score-based filtering or Protenix stage.
+
+Campaign storage:
+
+- Scratch: `/n/netscratch/kempner_bsabatini_lab/Lab/tbush/dio3-esmfold2-full-20261115`
+- Durable: `/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/dio3-esmfold2-full-20261115-archive`
+
+`backup.sbatch` uses a GPU allocation to copy the immutable generation database,
+preserve native tables and source IDs, and add available optimization sequences,
+parent/task lineage and raw metrics under the `optimization` schema. It packs
+bounded optimization evidence into `optimization-evidence.tar.gz`, verifies both
+outputs, then publishes `backup-ready.json`. Missing optimization outputs remain
+explicit. Native artifact paths are preserved, not misrepresented as copied files.
+The publication checksum describes the DB before subsequent score ingestion.
+Native generator metrics remain under `designs.metadata.intrinsic_metrics`;
+new ESMFold2 values populate `metrics` and the full `esmfold2_predictions` ledger.
+
+`prepare.sbatch` runs independently on `kempner_priority`. It reconciles every
+census stratum, freezes manifests, target/MSA and the previously verified scorer,
+and selects a 14-design smoke cohort covering both length extremes of all seven
+generators. Heavy scans never run on the login node.
+
+The production `scoring.sbatch` array uses `0-99%100`, `--time=3-00:00:00`
+and worker arguments `--workers 100 --hours 71` on `kempner_h100_priority`.
+Its `afterok` dependency gates only on the full-protocol smoke, not on archival
+completion. Set `DIO3_SCORING_SCRIPTS` to the frozen campaign script directory;
+submission IDs and exact arguments are recorded under `control/`.
+
+Each worker owns a fixed stride through `shards.json`, checkpoints predictions
+individually, and validates exact chain sequences plus intended-hotspot distance.
+One design's execution failure does not prevent later designs from being tried.
+Structures are compressed into `archives/<generator>/<arm>/<shard>.tar.gz`.
+Staging is removed only after a complete archive hash roundtrip and receipt
+publication. Terminal scientific failures and null metrics are retained, not
+selectively resampled. Infrastructure failures leave resumable journals.
+An `OSError` while removing staging **after** receipt publication is a maintenance
+failure, not a failed prediction: the worker records `results/<shard>/cleanup.json`
+with `state: pending` and logs the traceback, but retains scoring completion.
+Ownership checks and pre-commit failures remain fatal. Recovery reuses committed
+receipts instead of repeating valid GPU scoring. Before manually removing partial
+staging, hold the shard lock, verify the archive and archived ownership, and check
+every remaining file against the archive inventory; retain unexpected files.
+
+`collect.sbatch ... --watch` is the sole durable DB writer; without `--watch` it
+publishes one snapshot and exits. It uses a lock, per-shard transactions,
+and idempotent receipt IDs. It waits for the verified backup and imports every
+replicate, strict three-replicate aggregates, original IDs and archive member
+references. Its priority CPU allocation is 4 cores/16 GiB, within the
+`kemp_cpu_id59` limit. DuckDB uses at most 75% of allocated memory, spills to
+scratch, and closes/reopens its connection after 32 committed shards to release
+non-spilling index caches. A `4GB` checkpoint threshold avoids rewriting growing
+indexes after every shard; each shard still has its own durable WAL transaction.
+Progress and collector status are published after every committed shard, rather
+than only after a complete sweep. The launch checks ingestion against an isolated
+DB copy first. Large final imports can override the batch resources to reserve
+one GPU node with 128 GiB RAM for database work only; this does not rerun scoring.
+Collection/recovery normally use `kempner_priority`; scoring uses
+`kempner_h100_priority`.
+
+`recover.sbatch` follows the production array with `afterany`, submitting only
+unfinished worker slots for at most two recovery rounds. Collectors are serialized
+across rounds. Already verified predictions are reused. `progress.json` reports
+committed shards, not scheduler success or in-flight predictions; final collection
+writes `final-verification.json` and `missing_designs.jsonl`, and fails if any
+required prediction is missing or invalid. This is not a legacy watcher campaign.
+Completed collectors retired from Slurm's job cache require positive accounting
+evidence of termination; they are not reused as invalid scheduler dependencies.
+
+### Supplemental qualification and optimized children
+
+`prepare_supplement.sbatch` runs in a GPU allocation and adds all 2,980 original
+qualification designs and 20,132 available optimized children. It verifies the
+immutable generation DB and optimization archive, preserves native IDs and parent
+lineage, and proves non-overlap with the production manifests. The 28 planned
+children without output sequences are unavailable, not filtered out.
+
+The supplemental scratch root is the primary scratch path with `-supplement`
+appended; its durable directory is `supplement/` inside the primary archive.
+DuckDB's schema-only copy preserves the donor's native columns and constraints.
+The separate DB prevents shard-ID collisions and concurrent writes to the live
+primary DB. Its 33,178 native design rows include 10,066 metadata-only parents:
+count the scoring manifests, not the sum of native database row counts.
+`scoring-cohorts.json` in the primary archive records both roots, DBs and job IDs.
+
+The scientific protocol is unchanged. The first two supplemental production
+shards contain one qualification design and one optimized child, providing real
+end-to-end verification without rescoring them. The remaining shards contain at
+most 256 designs. Launch with `--array=0-95%96 --time=3-00:00:00` and worker
+arguments `--workers 96 --hours 71`; the priority QoS caps combined GPU use at 96
+across the primary and supplemental arrays. Each cohort has its own continuous
+collector and `afterany` recovery controller. Primary workers and manifests
+remain unchanged.
+
 ## Machine-readable CLI and readiness
 
 Place `--json` **before** the command. Successful command execution writes one

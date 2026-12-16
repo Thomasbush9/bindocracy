@@ -1,6 +1,8 @@
 """Human and machine entry points for project onboarding."""
 
 import shlex
+import subprocess
+from http.client import HTTPException
 from pathlib import Path
 from typing import Annotated
 
@@ -20,15 +22,28 @@ ProjectOption = Annotated[Path | None, typer.Option(help="Project directory or b
 def setup_command(
     config: Annotated[Path | None, typer.Option(help="Complete or partial setup YAML; relative paths use its directory.")] = None,
     project_dir: Annotated[Path | None, typer.Option(help="Project directory; defaults to the setup file's directory or here.")] = None,
-    images_dir: Annotated[Path | None, typer.Option(help="Existing shared assets directory; otherwise create project/images.")] = None,
+    images_dir: Annotated[Path | None, typer.Option(help="Shared assets directory or a new storage directory; defaults to project/images.")] = None,
     account: Annotated[str | None, typer.Option(help="Slurm account inherited by workers and the CPU controller.")] = None,
     gpu_partition: Annotated[str | None, typer.Option(help="Default GPU worker partition.")] = None,
     cpu_partition: Annotated[str | None, typer.Option(help="CPU-only planning/controller partition.")] = None,
     max_workers: Annotated[int | None, typer.Option(min=1, help="Concurrent workers within a campaign (default 1).")] = None,
     max_gpus: Annotated[int | None, typer.Option(min=0, help="Campaign GPU admission ceiling (default 1).")] = None,
     non_interactive: Annotated[bool, typer.Option(help="Report missing values instead of asking questions.")] = False,
+    link: Annotated[list[str] | None, typer.Option("--link", help="Link a store recipe; repeat for different tools.")] = None,
+    install: Annotated[list[str] | None, typer.Option("--install", help="Install a store recipe; repeat for different tools.")] = None,
+    directory: Annotated[Path | None, typer.Option(help="Existing project, repository or assets directory for linking.")] = None,
+    root: Annotated[Path | None, typer.Option(help="New managed installation location; defaults to images_dir/.bindocracy-installed.")] = None,
+    asset: Annotated[list[str] | None, typer.Option("--asset", help="ID=PATH override for a single selected recipe.")] = None,
+    settings: Annotated[list[str] | None, typer.Option("--set", help="RUNTIME.FIELD=TEXT for a single selected recipe.")] = None,
+    accept_license: Annotated[bool, typer.Option(help="Acknowledge selected recipes' license requirements; does not grant access.")] = False,
+    allow_build: Annotated[bool, typer.Option(help="Approve trusted source/container builds on CPU Slurm resources.")] = False,
+    builder: Annotated[str, typer.Option(help="Container builder: singularity or apptainer.")] = "singularity",
+    fakeroot: Annotated[bool, typer.Option(help="Use the builder's unprivileged --fakeroot mode.")] = False,
+    build_cpus: Annotated[int, typer.Option(min=1, help="CPUs for managed builds.")] = 8,
+    build_memory_gb: Annotated[int, typer.Option(min=1, help="RAM in GiB for managed builds.")] = 16,
+    build_walltime: Annotated[str, typer.Option(help="Time limit for managed builds.")] = "02:00:00",
 ) -> None:
-    """Save paths and Slurm defaults. Ask only for missing account and partition choices."""
+    """Save project defaults, then browse, link or install tools from the store."""
     try:
         overrides = {
             key: value for key, value in {
@@ -41,21 +56,30 @@ def setup_command(
                 "site.max_total_gpus": max_gpus,
             }.items() if value is not None
         }
-        project, path = setup(config, project_dir, interactive=can_prompt() and not non_interactive,
-                              overrides=overrides)
-    except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
+        interactive = can_prompt() and not non_interactive
+        project, path = setup(config, project_dir, interactive=interactive, overrides=overrides)
+        from bindocracy.provisioning.setup import setup_tools
+
+        installations = setup_tools(
+            path, links=link, installs=install, directory=directory, root=root,
+            assets=asset, settings=settings, interactive=interactive,
+            accept_license=accept_license, allow_build=allow_build, builder=builder,
+            fakeroot=fakeroot, build_cpus=build_cpus, build_memory_gb=build_memory_gb,
+            build_walltime=build_walltime,
+        )
+        project, _ = load_project(path)
+    except (OSError, HTTPException, ValueError, KeyError, yaml.YAMLError, subprocess.SubprocessError) as error:
         fail(error, code="setup_error")
-    emit({"project": path, "tools": tuple(project.tools), "images_dir": project.images_dir}, text=(
+    emit({"project": path, "tools": tuple(project.tools), "images_dir": project.images_dir,
+          "installations": installations}, text=(
         human_style(f"Project configured: {project.project_dir}", fg=typer.colors.GREEN, bold=True)
         + f"\nSettings: {path}\nImages: {project.images_dir}\n"
         + "Configured tools: " + (", ".join(project.tools) or "none")
-        + "\nPaths and container headers checked; model execution and Slurm access are not tested.\n"
+        + "\nPaths and container headers checked; model execution and GPU scheduler access are not tested.\n"
         + f"\nNext:\n  cd {shlex.quote(str(project.project_dir))}\n"
           "  bindocracy check-install\n"
           "  bindocracy tools-list\n"
-        + ("  bindocracy tools-catalog\n"
-           "  bindocracy tools-link --help\n"
-           "  bindocracy tools-install --help\n" if not project.tools else "")
+        + ("  bindocracy setup  # browse the store to link or install tools\n" if not project.tools else "")
         + "  bindocracy target-add NAME --directory /path/to/target\n"
           "  bindocracy new-campaign"
     ))

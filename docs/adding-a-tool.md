@@ -67,9 +67,11 @@ and utilities keep `authoring = None`. See `tools/rfd4_proteina/template.py` and
 
 1. Discover the registered plugin and its typed configuration before writing
    code. An installation recipe cannot register a new Python plugin.
-2. Inspect the installation catalog first. A link-only entry is not a public
-   image download. Never invent a download URL, digest, upstream commit or
-   license entitlement to make a tool appear installable.
+2. Inspect the installation catalog first. `tools-catalog` presents descriptions,
+   upstream URLs, resource requirements and local path validation; use
+   `tools-catalog RECIPE --definition` to review exact acquisition inputs.
+   A link-only entry is not a public image download. Never invent a download URL,
+   digest, upstream commit or license entitlement to make a tool appear installable.
 3. Prefer a trusted prebuilt image. Pin downloads by SHA-256 and source builds
    by full commit ID. Declare separately downloaded weights and required host
    wrappers; do not rely on a developer's home directory or a cluster mount.
@@ -87,6 +89,19 @@ and utilities keep `authoring = None`. See `tools/rfd4_proteina/template.py` and
 8. For unattended use, use JSON output and explicit approval options. Refuse
    missing required inputs instead of guessing paths or answering prompts for
    the user.
+
+`setup --link RECIPE --directory PATH` and `setup --install RECIPE` are the primary
+onboarding paths. In a terminal, plain `setup` offers the store and asks for
+missing inputs. Agents should use explicit selections and `--non-interactive`.
+Approved source builds acquire CPU Slurm resources automatically; do not ask the
+user to write an `srun` command or run a build on a login node. A failed allocation
+or build is a failure, never permission to use an unapproved fallback.
+
+Add presentation metadata to `src/bindocracy/provisioning/catalog.yaml` alongside
+each new recipe. Separate CPU RAM, GPU VRAM and storage, and label measured
+profiles as profiles, not minimums. Leave unknown requirements explicitly unknown.
+Presentation changes must not change acquisition recipe fingerprints. Adapters
+stay in the installed wheel; do not copy plugin Python files into an environment.
 
 For the user workflow, prefer `setup`, `target-add`, `new-campaign`,
 `tools-link`/`tools-install`, `launch-add`, `run`, and `pipeline-init`.

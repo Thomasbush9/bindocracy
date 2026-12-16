@@ -1,0 +1,127 @@
+# Presentation data only; never part of acquisition recipes or installation receipts.
+schema_version: 1
+adapter_compatibility:
+  kind: bundled
+  note: Python adapters are bundled with Bindocracy; compatibility is tied to the installed Bindocracy version, not independently versioned or installed.
+requirements:
+  cpu_ram: &unknown
+    status: unknown
+    value: null
+    evidence: null
+  gpu_vram: *unknown
+  storage: *unknown
+tools:
+  rfd4_proteina:
+    category: Generation
+    display_name: RFD4-Proteina
+    description: Generate binder structures with RFD4-Proteina.
+    repository_url: https://github.com/RosettaCommons/RFD4-Proteina
+    documentation_url: https://huggingface.co/nvidia/RFD4-Proteina
+    requirements:
+      cpu_ram:
+        status: tested_profile
+        value: 64 GiB requested
+        evidence: Slurm GFP generation smoke profile; not measured peak usage
+      gpu_vram:
+        status: tested_profile
+        value: 1 NVIDIA H100 with 80 GiB
+        evidence: Single-design GFP smoke profile; target size, binder length and batch size affect memory
+      storage: *unknown
+  scorer:
+    category: Scoring
+    display_name: Structure scorer
+    description: Score designed structures using a separately configured model runtime.
+    repository_url: https://github.com/jwohlwend/boltz
+    documentation_url: https://github.com/jwohlwend/boltz#readme
+  chai1:
+    category: Scoring
+    display_name: Chai-1
+    description: Predict and score biomolecular complexes with Chai-1.
+    repository_url: https://github.com/chaidiscovery/chai-lab
+    documentation_url: https://github.com/chaidiscovery/chai-lab#readme
+  af3:
+    category: Scoring
+    display_name: AlphaFold 3
+    description: Adapter for a separately supplied AlphaFold 3 runtime.
+  of3_upstream:
+    category: Scoring
+    display_name: OpenFold 3
+    description: Adapter for a separately supplied upstream OpenFold 3 runtime.
+  bindcraft2:
+    category: Generation
+    display_name: BindCraft 2
+    description: Adapter for a separately supplied BindCraft 2 runtime.
+  boltzgen:
+    category: Generation
+    display_name: BoltzGen
+    description: Adapter for a separately supplied BoltzGen runtime.
+  freebindcraft:
+    category: Generation
+    display_name: FreeBindCraft
+    description: Adapter for a separately supplied FreeBindCraft runtime.
+  genie3:
+    category: Generation
+    display_name: Genie 3
+    description: Adapter for a separately supplied Genie 3 runtime.
+  mosaic:
+    category: Generation
+    display_name: Mosaic
+    description: Design adapter for a separately supplied Mosaic runtime; the scoring recipe does not install this design plugin.
+  protein_hunter:
+    category: Generation
+    display_name: Protein Hunter
+    description: Adapter for a separately supplied Protein Hunter runtime.
+  proteina_complexa:
+    category: Generation
+    display_name: Proteina Complexa
+    description: Adapter for a separately supplied Proteina Complexa runtime.
+  pxdesign:
+    category: Generation
+    display_name: PXDesign
+    description: Adapter for a separately supplied PXDesign runtime.
+  function:
+    category: Utilities
+    display_name: Function runner
+    description: Run configured user functions through the bundled adapter.
+  optimize:
+    category: Utilities
+    display_name: Optimizer
+    description: Run configured optimization workflows through the bundled adapter.
+recipes:
+  rfd4-cu13-runtime:
+    tool: rfd4_proteina
+    display_name: RFD4-Proteina — public CUDA 13 runtime
+    description: Download the pinned public image and matched checkpoint; no container build. GPU execution needs a CUDA 13-compatible driver.
+    install_methods: [download, link]
+  rfd4-cu13:
+    tool: rfd4_proteina
+    display_name: RFD4-Proteina — build CUDA 13 runtime
+    description: Build pinned upstream source and download matched weights; requires explicit build approval and a supported build machine.
+    install_methods: [build, download, link]
+  rfd4-weights:
+    tool: rfd4_proteina
+    display_name: RFD4-Proteina — weights for an existing image
+    description: Download pinned weights and link a user-supplied compatible image; does not acquire the image.
+    install_methods: [download, link]
+  rfd4-local:
+    tool: rfd4_proteina
+    display_name: RFD4-Proteina — link existing installation
+    description: Link an existing image and checkpoint directory; checkpoint revision must be supplied or inherited from a previous project.
+    install_methods: [link]
+  scorer-mosaic-boltz2:
+    tool: scorer
+    display_name: Boltz2 scorer — build Mosaic runtime
+    description: Build the pinned Mosaic scoring image and download Boltz2 weights and dictionaries; other Mosaic models are not installed.
+    repository_url: https://github.com/Thomasbush9/mosaic
+    documentation_url: https://github.com/jwohlwend/boltz#readme
+    install_methods: [build, download, link]
+  scorer-local:
+    tool: scorer
+    display_name: Structure scorer — link existing installation
+    description: Link an existing scoring image, weights and execution wrapper; model compatibility and authorization remain the user's responsibility.
+    install_methods: [link]
+  chai1-0.6.1:
+    tool: chai1
+    display_name: Chai-1 0.6.1 — link offline image
+    description: Link a user-supplied offline image with embedded assets; no automatic public download or build recipe is provided.
+    install_methods: [link]

@@ -153,17 +153,17 @@ def test_minimal_setup_file_needs_no_manual_controller_resources(tmp_path):
     assert path.is_file()
 
 
-def test_setup_does_not_create_an_explicit_missing_images_directory(tmp_path):
+def test_setup_creates_explicit_new_installation_storage(tmp_path):
     config = tmp_path / "setup.yaml"
     config.write_text(
         "images_dir: missing-shared-assets\n"
         "cluster: {account: lab, default_partition: gpu}\n"
         "site: {controller: {partition: cpu}}\n"
     )
-    with pytest.raises(ValueError, match="images_dir"):
-        setup(config)
-    assert not (tmp_path / "missing-shared-assets").exists()
-    assert not (tmp_path / "bindocracy.yaml").exists()
+    project, config_path = setup(config)
+    assert project.images_dir == tmp_path / "missing-shared-assets"
+    assert project.images_dir.is_dir()
+    assert load_project(config_path)[0].images_dir == project.images_dir
 
 
 def test_partial_resource_defaults_remain_overridable(setup_input):

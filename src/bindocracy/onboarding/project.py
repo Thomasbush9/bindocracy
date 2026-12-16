@@ -300,7 +300,7 @@ def _prepare(data: dict, base: Path, *, interactive: bool, validate_installation
         project = None
     images = data.get("images_dir")
     if (validate_installation and isinstance(images, Path)
-            and not (new_images and not os.path.lexists(images))
+            and not (setup_defaults and not os.path.lexists(images))
             and (not images.is_dir() or not os.access(images, os.R_OK))):
         errors.append(f"images_dir: expected a readable existing directory: {images}")
     destination = data.get("project_dir")
@@ -343,7 +343,6 @@ def setup(config: Path | None = None, project_dir: Path | None = None,
             data = _overlay(previous, data)
             if source is None:
                 source = existing
-    new_images = _missing(data.get("images_dir"))
     project = _prepare(data, base, interactive=interactive, setup_defaults=True)
     destination = project.project_dir / CONFIG_NAME
     if destination.is_symlink():
@@ -351,8 +350,7 @@ def setup(config: Path | None = None, project_dir: Path | None = None,
     if os.path.lexists(destination) and source is None:
         raise FileExistsError(f"Refusing to replace {destination}; pass --config explicitly to reconfigure")
     project.project_dir.mkdir(parents=True, exist_ok=True)
-    if new_images:
-        project.images_dir.mkdir(parents=True, exist_ok=True)
+    project.images_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=project.project_dir, prefix=".setup-", delete=False) as stream:
         temporary = Path(stream.name)
         try:

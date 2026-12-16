@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a11 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a12 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, campaign templates, structural scoring drivers and the execution backend;
 containers, weights and some generator-specific drivers are separate assets.
 Built-in scorer presets need no source checkout or host Torch installation.
@@ -15,14 +15,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a11-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a12-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a11-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a12-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -46,12 +46,19 @@ bindocracy setup --account YOUR_ACCOUNT \
   --gpu-partition YOUR_GPU_PARTITION --cpu-partition YOUR_CPU_PARTITION
 ```
 
-Without those flags, a terminal asks only for the missing account and partition
-choices. The project defaults to the current directory, images to `./images`,
-and execution to one worker/one GPU at a time. The CPU controller inherits the
-account and defaults to 1 CPU, 2 GiB and two hours. Worker resources are separate.
-Use `--images-dir /shared/assets` to link an existing shared directory instead.
-Nothing is copied or downloaded during setup.
+Without those flags, a terminal asks for missing account and partition choices.
+It then displays the categorized tool store: descriptions, upstream links,
+resource requirements (or explicit unknowns), acquisition methods and local
+registration health. Choose **link**, **install**, or **done**, then one or more
+recipe IDs or displayed numbers. Setup asks for missing asset paths and provenance
+rather than requiring manual YAML repairs.
+
+The project defaults to the current directory, images to `./images`, and execution
+to one worker/one GPU at a time. The CPU controller inherits the account and
+defaults to 1 CPU, 2 GiB and two hours. Worker resources are separate.
+Use `--images-dir /shared/assets` for shared storage, or a new directory for your
+own installations. Linking does not copy assets. Installation happens only after
+selection; source builds and license-gated tools require explicit approval.
 
 For Kempner, use account `kempner_bsabatini_lab`, GPU partition `kempner_h100`
 and CPU partition `test`; do not add a GPU-only QoS to the CPU controller.
@@ -66,7 +73,8 @@ Relative YAML paths use that file's directory; use literal paths, not shell
 variables. Missing cluster choices are prompted in a terminal. `--non-interactive`
 and `--json` report missing choices instead. Explicit settings are preserved;
 `--max-workers` and `--max-gpus` set campaign admission defaults. Re-running setup
-with explicit flags changes only those project defaults.
+with explicit flags changes only those project defaults; selected tools are
+registered without overwriting conflicting existing tool settings.
 
 Saved `bindocracy.yaml` contains:
 
@@ -89,9 +97,40 @@ revision. `tools-list` separates registered plugins from locally validated asset
 `tools-describe TOOL` explains model fields; `config schema project` exports the
 project schema.
 
-Setup does not execute containers, test CUDA, probe scheduler admission, download
-weights or submit jobs. Re-running setup changes project defaults without
-changing existing campaigns or target registrations.
+Setup's validation does not execute model inference or test CUDA. Explicitly
+selected installation recipes can download weights and build containers;
+Bindocracy submits approved source builds to CPU Slurm resources automatically.
+Re-running setup does not change existing campaigns or target registrations.
+A successful build is not GPU execution qualification.
+
+The same workflow is available without interactive prompts:
+
+```bash
+# Link assets from a previous project or a recognized repository/images layout.
+bindocracy setup --link rfd4-local --directory /path/to/existing-project \
+  --non-interactive
+
+# Fresh installation: download pinned sources/weights and build with Singularity.
+bindocracy setup --install rfd4-cu13 --root /path/to/new-installations \
+  --allow-build --fakeroot --non-interactive
+
+# Inspect what is registered and whether its paths are still usable.
+bindocracy tools-catalog
+bindocracy check-install
+```
+
+Supply the cluster flags above on the first invocation. Repeat `--link` or
+`--install` for different tools; choose only one recipe per tool in a project.
+For unattended nonstandard assets, `--asset ID=PATH` and `--set FIELD=TEXT` apply
+to a single selected recipe. Interactive setup asks instead.
+An existing RFD4 repository without installation metadata needs its actual
+checkpoint revision, not a guessed commit.
+
+Managed build defaults are 8 CPUs, 16 GiB RAM and two hours, using the saved CPU
+controller account/partition, never the GPU worker QoS. Override with
+`--build-cpus`, `--build-memory-gb`, and `--build-walltime` when required by a tool
+or site. Build requests, results and logs live under
+`PROJECT/.bindocracy/installations/`. There is no login-node build fallback.
 
 ### Link or install tools
 
@@ -101,6 +140,7 @@ weights and wrappers. Discover recipes and inspect their requirements:
 ```bash
 bindocracy tools-catalog
 bindocracy tools-catalog scorer-local
+bindocracy tools-catalog rfd4-cu13 --definition
 bindocracy tools-catalog --schema
 ```
 
@@ -115,7 +155,8 @@ bindocracy check-install
 ```
 
 A previous project supplies its registered runtime paths. An asset directory uses
-the finite `locations` declared in the recipe; no recursive cluster scan occurs.
+the finite `locations` declared in the recipe, or managed installation receipts
+at their documented directory depths; no recursive cluster scan occurs.
 With no `--directory` or `--asset`, linking looks in the current project's
 `images_dir`. Ambiguous/missing paths produce an explicit `--asset ID=PATH`
 instruction rather than choosing arbitrarily. Relative asset paths use the
@@ -152,8 +193,8 @@ This is the shortest public installation route on a compatible Linux x86_64 GPU
 cluster. The image and checkpoint have separate immutable revisions and SHA-256
 pins. Internet access and enough space in `images_dir` are required.
 
-Alternatively, inspect the pinned source-build recipe. Inside a permitted CPU
-build allocation:
+Alternatively, inspect the pinned source-build recipe. Bindocracy requests the
+CPU build allocation, so these commands can be run from a login shell:
 
 ```bash
 bindocracy tools-catalog rfd4-cu13
@@ -167,7 +208,7 @@ are resolved at build time: this is not a bit-reproducible container. A reviewed
 custom recipe can be used in the same way: `tools-install recipe.yaml`.
 
 For a new public Boltz2 scoring installation, inspect `scorer-mosaic-boltz2`.
-Inside a permitted CPU build allocation:
+Bindocracy also manages its CPU build allocation:
 
 ```bash
 bindocracy tools-catalog scorer-mosaic-boltz2
@@ -200,12 +241,20 @@ recipe's relative layout under one directory; use a local-directory recipe such
 as `scorer-local` for a different layout.
 License-gated recipes require the user's explicit `--accept-license`.
 
-Source builds additionally require `--allow-build`. Run them in an appropriate
-Slurm allocation, not a login shell. A deliberately selected non-Slurm build host
-can use `--allow-build --local-build`; this is not a local campaign executor.
+Source builds additionally require `--allow-build`. Outside an existing Slurm
+allocation, Bindocracy requests a CPU allocation and waits for its result. The
+environment and installation storage must be visible on compute nodes. An
+explicitly selected non-Slurm build host can use `tools-install --allow-build
+--local-build`; this is not a local campaign executor.
 `--builder singularity|apptainer` selects the builder and `--fakeroot` explicitly
-requests its supported unprivileged build mode. Bindocracy does not run `sudo`,
-submit build jobs or provide a sandbox for hostile build definitions.
+requests its supported unprivileged build mode. Bindocracy does not run `sudo`
+or provide a sandbox for hostile build definitions.
+
+Adapters remain bundled in the wheel; setup never copies Python plugin files
+into the environment. Project-local registration receipts record the recipe,
+asset paths and Bindocracy adapter version under `.bindocracy/tool-installations/`.
+Presentation metadata is separate from acquisition identities, so updated store
+descriptions do not invalidate previously installed assets.
 
 The catalog distinguishes existing-asset linking, verified downloads and source
 builds. It does not promise a public prebuilt image or an automatic installer for

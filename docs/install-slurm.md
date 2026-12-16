@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a14 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a15 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, campaign templates, structural scoring drivers and the execution backend;
 containers, weights and some generator-specific drivers are separate assets.
 Built-in scorer presets need no source checkout or host Torch installation.
@@ -15,14 +15,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a14-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a15-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a14-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a15-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -69,7 +69,7 @@ The TUI guides you through **Choose tool → Locate/install → Check → Confir
    files are discovered automatically. Only missing, ambiguous or invalid inputs
    open editable fields, with an explanation beside each field.
 3. Alternatively, choose **Install new**, select an installation option and set
-   its destination. **Review installation** checks local prerequisites without
+   its destination. **Review install** checks local prerequisites without
    downloading or building anything.
 4. Review the paths, license and build resources. Choose **Register tool** or
    **Install and register**. Required license/build approvals appear here only.
@@ -80,6 +80,36 @@ For RFD4, a `.sif` alone is insufficient: linking also needs its checkpoint
 directory and actual checkpoint revision. A registered project or managed
 installation receipt can supply that provenance automatically; an arbitrary image
 filename cannot. Missing inputs appear in the requirements checklist.
+
+### Linking a shared image directory
+
+No recipe YAML is needed: a **recipe** is the shipped installation specification,
+not your campaign configuration. Select a tool, choose **Link existing installation**,
+and point to the directory containing the `.sif` files. A directory may contain
+many tools; **Check installation** uses the selected tool's declared filenames.
+It asks for missing companion files rather than registering an incomplete tool.
+
+| Tool | Required local assets / settings |
+| --- | --- |
+| BindCraft 2, BoltzGen, Proteina Complexa | Matching `.sif` |
+| PXDesign | `.sif` and sampling preset |
+| FreeBindCraft | `.sif`, driver, filters and advanced template |
+| Genie 3 | `.sif`, driver and three runtime overlay directories |
+| Mosaic design | `.sif`, weights, execution wrapper and driver |
+| Protein Hunter | `.sif`, driver and MSA mode |
+| AlphaFold 3 / OpenFold 3 | `.sif`, model directory / checkpoint and work directory |
+| RFD4 | `.sif`, checkpoint directory and checkpoint revision |
+
+A recognized filename is **not** proof of runtime compatibility. Unsupported
+images are not automatically assigned a plugin. In particular, `rfd.sif` is the
+legacy RFdiffusion image, **not RFD4**. Tools marked link-only have no automatic
+installer shipped; their companion assets must already exist.
+
+The interface follows the [btop reference](https://github.com/cola-runner/awesome-tui-design/tree/master/designs/btop):
+rounded panels, muted green/olive/purple borders, black backgrounds, light text
+and semantic status colors. Wide terminals show tool details beside the list;
+narrow terminals stack them. No decorative animations or background model
+operations run while browsing.
 
 Advanced settings and technical logs start collapsed. **Esc** goes back or
 cancels an active operation; **Ctrl+F** returns to search; **Ctrl+Q** exits

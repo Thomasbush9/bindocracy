@@ -1,0 +1,36 @@
+schema_version: 1
+id: mosaic-local
+version: '1'
+tool: mosaic
+description: Link an existing Mosaic installation. Discover the named image in a shared image directory
+  or inherit paths from a previous project. Supply missing companion files and settings when prompted.
+  No automatic download or build; static checks do not establish model compatibility or license authorization.
+license:
+  name: User-supplied installation; verify upstream licenses
+  url: https://github.com/Thomasbush9/mosaic
+  acceptance_required: false
+assets:
+- id: image
+  type: local
+  kind: sif
+  locations:
+  - mosaic.sif
+  - images/mosaic.sif
+- id: weights
+  type: local
+  kind: directory
+  locations: []
+- id: wrapper
+  type: local
+  kind: file
+  locations: []
+- id: driver
+  type: local
+  kind: file
+  locations: []
+bindings:
+  runtime.container: image
+  runtime.weights: weights
+  runtime.exec_wrapper: wrapper
+  driver.script: driver
+settings: {}

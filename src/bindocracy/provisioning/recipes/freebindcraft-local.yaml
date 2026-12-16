@@ -1,0 +1,36 @@
+schema_version: 1
+id: freebindcraft-local
+version: '1'
+tool: freebindcraft
+description: Link an existing FreeBindCraft installation. Discover the named image in a shared image directory
+  or inherit paths from a previous project. Supply missing companion files and settings when prompted.
+  No automatic download or build; static checks do not establish model compatibility or license authorization.
+license:
+  name: User-supplied installation; verify upstream licenses
+  url: https://github.com/proteininnovation/FreeBindCraft
+  acceptance_required: false
+assets:
+- id: image
+  type: local
+  kind: sif
+  locations:
+  - freebindcraft.sif
+  - images/freebindcraft.sif
+- id: driver
+  type: local
+  kind: file
+  locations: []
+- id: filters
+  type: local
+  kind: file
+  locations: []
+- id: advanced
+  type: local
+  kind: file
+  locations: []
+bindings:
+  runtime.container: image
+  driver.script: driver
+  filters.template: filters
+  advanced.template: advanced
+settings: {}

@@ -1,0 +1,27 @@
+schema_version: 1
+id: protein_hunter-local
+version: '1'
+tool: protein_hunter
+description: Link an existing Protein Hunter installation. Discover the named image in a shared image
+  directory or inherit paths from a previous project. Supply missing companion files and settings when
+  prompted. No automatic download or build; static checks do not establish model compatibility or license
+  authorization.
+license:
+  name: User-supplied installation; verify upstream licenses
+  url: https://github.com/yehlincho/Protein-Hunter
+  acceptance_required: false
+assets:
+- id: image
+  type: local
+  kind: sif
+  locations:
+  - protein_hunter.sif
+  - images/protein_hunter.sif
+- id: driver
+  type: local
+  kind: file
+  locations: []
+bindings:
+  runtime.container: image
+  driver.script: driver
+settings: {}

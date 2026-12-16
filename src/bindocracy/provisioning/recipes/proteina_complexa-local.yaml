@@ -1,0 +1,22 @@
+schema_version: 1
+id: proteina_complexa-local
+version: '1'
+tool: proteina_complexa
+description: Link an existing Proteina Complexa installation. Discover the named image in a shared image
+  directory or inherit paths from a previous project. Supply missing companion files and settings when
+  prompted. No automatic download or build; static checks do not establish model compatibility or license
+  authorization.
+license:
+  name: User-supplied installation; verify upstream licenses
+  url: https://github.com/NVIDIA-Digital-Bio/proteina-complexa
+  acceptance_required: false
+assets:
+- id: image
+  type: local
+  kind: sif
+  locations:
+  - proteina_complexa.sif
+  - images/proteina_complexa.sif
+bindings:
+  runtime.container: image
+settings: {}

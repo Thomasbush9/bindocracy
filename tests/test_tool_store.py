@@ -144,13 +144,43 @@ def test_mosaic_design_adapter_is_not_promised_the_scorer_recipe(tmp_path, monke
     mosaic = next(row for row in report["tools"] if row["id"] == "mosaic")
     text = render_catalog(report)
 
-    assert mosaic["recipe_ids"] == [] and not mosaic["installable"]
-    assert "adapter only" in text
+    assert mosaic["recipe_ids"] == ["mosaic-local"]
+    assert "link" in text
+    assert recipe_info("mosaic-local")["install_methods"] == ["link"]
     details = render_tool_details(report, "mosaic")
-    assert "not yet installable from the store" in details
     assert "scoring recipe does not install this design plugin" in details
     assert any(row["tool"] == "scorer" and "Mosaic" in row["display_name"]
                for row in report["recipes"])
+
+
+@pytest.mark.parametrize("tool", ["bindcraft2", "boltzgen", "proteina_complexa"])
+def test_link_named_image_from_multi_tool_directory(project, tmp_path, tool):
+    root = tmp_path / "shared images"
+    root.mkdir()
+    for name in ("bindcraft2", "boltzgen", "proteina_complexa", "unrelated"):
+        (root / f"{name}.sif").write_bytes(bytes(32) + b"SIF_MAGIC\0fixture")
+    result = CliRunner().invoke(app, [
+        "tools-link", f"{tool}-local", "--project", str(project), "--directory", str(root),
+    ])
+    assert result.exit_code == 0, result.output
+    report = catalog_report(project)
+    row = next(row for row in report["tools"] if row["id"] == tool)
+    assert row["settings"]["runtime"]["container"] == str(root / f"{tool}.sif")
+    assert row["paths_valid"] and not row["runtime_qualified"]
+    assert not next(row for row in report["tools"] if row["id"] == "mosaic")["configured"]
+
+
+@pytest.mark.parametrize("tool", ["freebindcraft", "genie3", "mosaic", "protein_hunter",
+                                 "pxdesign", "af3", "of3_upstream"])
+def test_image_alone_cannot_register_tools_with_companions(project, tmp_path, tool):
+    image = tmp_path / f"{tool}.sif"
+    image.write_bytes(bytes(32) + b"SIF_MAGIC\0fixture")
+    before = project.read_bytes()
+    result = CliRunner().invoke(app, [
+        "tools-link", f"{tool}-local", "--project", str(project), "--asset", f"image={image}",
+    ])
+    assert result.exit_code != 0
+    assert project.read_bytes() == before
 
 
 def test_missing_explicit_project_is_not_silently_treated_as_no_project(tmp_path):

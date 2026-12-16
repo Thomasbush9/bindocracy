@@ -13,6 +13,8 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.events import Resize
+from textual.theme import Theme
 from textual.widgets import (
     Button,
     Checkbox,
@@ -121,14 +123,31 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
     TITLE = "Bindocracy · Tools"
     CSS = """
+    Screen { background: $background; color: $foreground; }
+    Header { background: $surface; color: $primary; text-style: bold; }
+    Footer { background: $surface; }
     #project-form, #manager { height: 1fr; padding: 0 1; }
-    #inventory { height: 1fr; }
-    #tool-table { height: 1fr; min-height: 5; }
-    #tool-form { height: 1fr; }
-    #details, #definition, #preview, #checklist, #requirements-help, #outcome {
+    #inventory { height: 1fr; layout: horizontal; }
+    #tool-list { width: 1fr; height: 1fr; }
+    #tool-table { height: 1fr; min-height: 5; border: round #556d59; }
+    #details { width: 42; height: 1fr; border: round #6c6c4b; padding: 0 1; }
+    #inventory.narrow { layout: vertical; }
+    #inventory.narrow #details { width: 1fr; height: auto; max-height: 6; }
+    #tool-form { height: 1fr; border: round #5c588d; padding: 0 1; }
+    DataTable > .datatable--cursor { background: #805252; color: $primary; text-style: bold; }
+    DataTable > .datatable--header { background: $surface; color: $primary; }
+    Input { border: round $text-muted; background: $surface; }
+    Input:focus { border: round $secondary; }
+    Button { border: round $text-muted; background: $surface; color: $foreground; }
+    Button.-primary { background: $surface; color: $secondary; }
+    Button:focus { border: round $secondary; text-style: bold; }
+    Button:disabled { color: $text-disabled; border: round $text-disabled; }
+    Label { color: $foreground; }
+    #checklist, #preview { color: $foreground; }
+    #definition, #preview, #checklist, #requirements-help, #outcome {
         height: auto; margin-bottom: 1;
     }
-    #step-title { text-style: bold; height: auto; margin: 0 1; }
+    #step-title { color: $primary; text-style: bold; height: auto; margin: 0 1; }
     #status { height: auto; max-height: 3; padding: 0 1; }
     #status.error, .field-error { color: $error; }
     #status.success { color: $success; }
@@ -155,6 +174,14 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     def __init__(self, config: Path | None = None, project_dir: Path | None = None,
                  overrides: dict | None = None):
         super().__init__()
+        self.register_theme(Theme(
+            name="bindocracy-btop", primary="#eeeeee", secondary="#77ca9b",
+            accent="#dc4c4c", foreground="#cccccc", background="#000000",
+            surface="#111111", panel="#111111", success="#77ca9b",
+            warning="#cbc06c", error="#dc4c4c",
+            variables={"text-muted": "#555555", "text-disabled": "#555555"},
+        ))
+        self.theme = "bindocracy-btop"
         self.config = config
         self.project_dir = project_dir
         self.overrides = dict(overrides or {})
@@ -200,8 +227,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                     yield Input(id=identifier)
         with Vertical(id="manager"):
             with Vertical(id="inventory"):
-                yield Input(placeholder="Search tools by name…", id="search")
-                yield DataTable(id="tool-table", cursor_type="row")
+                with Vertical(id="tool-list"):
+                    yield Input(placeholder="Search tools by name…", id="search")
+                    yield DataTable(id="tool-table", cursor_type="row")
                 yield Static("Select a tool", id="details", markup=False)
             with VerticalScroll(id="tool-form"):
                 with Vertical(id="configure", classes="section"):
@@ -214,8 +242,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                         yield Select([], id="recipe", prompt="Choose an option")
                     yield Static("", id="requirements-help", markup=False)
                     with Vertical(id="directory-section", classes="section"):
-                        yield Label("Existing installation folder")
-                        yield Input(id="directory", placeholder="Folder with the image and model files")
+                        yield Label("Folder containing your .sif files (or a previous project)")
+                        yield Input(id="directory", placeholder="/shared/images — select a directory, not a .sif")
                         yield Static("", id="directory-error", classes="field-error", markup=False)
                     with Vertical(id="destination-section", classes="section"):
                         yield Label("Install into")
@@ -226,7 +254,11 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                     with Vertical(id="text-fields"):
                         pass
                     with Collapsible(title="Advanced settings", id="advanced", collapsed=True):
-                        yield Input(placeholder="Reviewed local recipe YAML", id="recipe-path")
+                        yield Static(
+                            "A recipe is a maintainer's installation specification, not a campaign config. "
+                            "Supported tools already include one; no YAML is needed to link them.",
+                            classes="hint")
+                        yield Input(placeholder="Custom installation specification (.yaml)", id="recipe-path")
                         yield Button("Load recipe", id="load-recipe")
                         yield Button("Edit all file paths", id="edit-paths")
                         with Vertical(id="build-settings", classes="section"):
@@ -320,7 +352,15 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.query_one("#search").focus()
         self._status("Select another tool.")
 
+    def on_resize(self, event: Resize) -> None:
+        if self.is_mounted:
+            self.query_one("#inventory").set_class(event.size.width < 100, "narrow")
+
     async def on_mount(self) -> None:
+        self.query_one("#inventory").set_class(self.size.width < 100, "narrow")
+        self.query_one("#tool-table").border_title = "┐tools┌"
+        self.query_one("#details").border_title = "┐details┌"
+        self.query_one("#tool-form").border_title = "┐installation┌"
         self._show_step("project")
         table = self.query_one("#tool-table", DataTable)
         table.add_columns("Tool", "Static registration")
@@ -441,8 +481,13 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             details.append(f"Documentation: {related[0]['documentation_url']}")
         else:
             details.append("Resource requirements: unknown. No shipped acquisition recipe; load a reviewed local recipe below.")
+        methods = ("Link existing files; automatic installation available."
+                   if any(not entry["link_only"] for entry in related)
+                   else "Link existing files only; no automatic installer shipped."
+                   if related else "No supported installation option shipped.")
         self.query_one("#details", Static).update(
-            f"{row['display_name']} · {row['status']}\n{row['description']}")
+            f"{row['display_name']} · {row['status']}\n{row['description']}\n\n{methods}\n"
+            + ("\n".join(details[4:]) if related else ""))
         self.query_one("#tool-info", Static).update("\n".join(details))
         if changed:
             self.recipe_key = None
@@ -460,7 +505,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
     async def _recipe_options(self) -> None:
         link = self.query_one("#mode", Select).value == "link"
-        options = [(key, key) for key, recipe in self.recipes.items()
+        names = {entry["id"]: entry["display_name"] for entry in self.report["recipes"]}
+        options = [(names.get(key, key), key) for key, recipe in self.recipes.items()
                    if recipe.tool == self.selected_tool and
                    (link or any(asset.type != "local" for asset in recipe.assets)
                     or key.endswith((".yaml", ".yml")))]
@@ -471,7 +517,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         options.sort()
         select = self.query_one("#recipe", Select)
         select.set_options(options)
-        key = self.recipe_key if self.recipe_key in dict(options) else (options[0][1] if options else None)
+        key = self.recipe_key if self.recipe_key in {value for _, value in options} else (options[0][1] if options else None)
         if key is not None:
             select.value = key
             await self._select_recipe(key)
@@ -485,7 +531,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self.query_one("#definition", Static).update("")
             self.query_one("#checklist", Static).update("")
             self.query_one("#requirements-help", Static).update(
-                "No supported recipe for this action. Choose another action or load a reviewed recipe in Advanced settings.")
+                "No automatic installer is shipped for this tool. Choose Link existing installation "
+                "to use your own files. Custom installation specifications belong in Advanced settings.")
         self.query_one("#recipe-choice").display = len(options) > 1
         self._mode_layout()
         self._show_step(self.step)
@@ -501,11 +548,12 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.query_one("#accept-license").display = bool(self.recipe and self.recipe.license.acceptance_required)
         if self.recipe:
             self.query_one("#requirements-help", Static).update(
-                "Point to an installation folder or a previous Bindocracy project. Check to discover the required files."
+                "Choose the folder containing your images, even if it contains several tools. "
+                "Check installation finds this tool's files and asks for anything missing; nothing is copied."
                 if link else "Choose a destination. Bindocracy acquires the listed files only after you confirm.")
             self.query_one("#license-terms", Static).update(
                 f"License: {self.recipe.license.name}\n{self.recipe.license.url}")
-        self.query_one("#preview-inputs", Button).label = "Check installation" if link else "Review installation"
+        self.query_one("#preview-inputs", Button).label = "Check installation" if link else "Review install"
 
     @on(Select.Changed, "#recipe")
     async def recipe_changed(self, event: Select.Changed) -> None:

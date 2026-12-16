@@ -1,0 +1,26 @@
+schema_version: 1
+id: af3-local
+version: '1'
+tool: af3
+description: Link an existing AlphaFold 3 installation. Discover the named image in a shared image directory
+  or inherit paths from a previous project. Supply missing companion files and settings when prompted.
+  No automatic download or build; static checks do not establish model compatibility or license authorization.
+license:
+  name: User-supplied installation; verify upstream licenses
+  url: https://github.com/google-deepmind/alphafold3
+  acceptance_required: false
+assets:
+- id: image
+  type: local
+  kind: sif
+  locations:
+  - af3.sif
+  - images/af3.sif
+- id: weights
+  type: local
+  kind: directory
+  locations: []
+bindings:
+  runtime.container: image
+  runtime.model_dir: weights
+settings: {}

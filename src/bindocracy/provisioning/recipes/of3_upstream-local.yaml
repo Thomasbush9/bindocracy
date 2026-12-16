@@ -1,0 +1,26 @@
+schema_version: 1
+id: of3_upstream-local
+version: '1'
+tool: of3_upstream
+description: Link an existing OpenFold 3 installation. Discover the named image in a shared image directory
+  or inherit paths from a previous project. Supply missing companion files and settings when prompted.
+  No automatic download or build; static checks do not establish model compatibility or license authorization.
+license:
+  name: User-supplied installation; verify upstream licenses
+  url: https://github.com/aqlaboratory/openfold-3
+  acceptance_required: false
+assets:
+- id: image
+  type: local
+  kind: sif
+  locations:
+  - of3_upstream.sif
+  - images/of3_upstream.sif
+- id: model
+  type: local
+  kind: file
+  locations: []
+bindings:
+  runtime.container: image
+  runtime.checkpoint: model
+settings: {}

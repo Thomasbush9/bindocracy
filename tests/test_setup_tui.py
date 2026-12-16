@@ -144,6 +144,38 @@ def test_search_navigation_and_single_primary_action(project, size):
     assert project.read_bytes() == before
 
 
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+def test_shared_directory_links_boltzgen_without_custom_recipe(project, tmp_path, size):
+    root = tmp_path / "shared images"
+    root.mkdir()
+    for name in ("boltzgen", "rfd", "mosaic"):
+        (root / f"{name}.sif").write_bytes(SIF)
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=size) as pilot:
+            set_input(app, "search", "boltzgen")
+            await pilot.pause()
+            await press_button(app, pilot, "choose-tool")
+            set_input(app, "directory", root)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            await press_button(app, pilot, "use-existing")
+            await finish_operation(app)
+            assert app.step == "success", app.status_text
+            saved, _ = load_project(project)
+            assert saved.tools["boltzgen"]["runtime"]["container"] == str(root / "boltzgen.sif")
+            await press_button(app, pilot, "another")
+            await press_button(app, pilot, "choose-tool")
+            app.query_one("#mode", Select).value = "install"
+            await pilot.pause()
+            assert app.recipe is None
+            assert "No automatic installer" in str(app.query_one("#requirements-help", Static).render())
+            assert not app.query_one("#preview-inputs").display
+
+    asyncio.run(exercise())
+
+
 def test_only_image_reveals_missing_requirements_without_registration(project, tmp_path):
     root = tmp_path / "image only"
     root.mkdir()

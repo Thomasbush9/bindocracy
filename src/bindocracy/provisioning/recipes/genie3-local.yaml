@@ -1,0 +1,41 @@
+schema_version: 1
+id: genie3-local
+version: '1'
+tool: genie3
+description: Link an existing Genie 3 installation. Discover the named image in a shared image directory
+  or inherit paths from a previous project. Supply missing companion files and settings when prompted.
+  No automatic download or build; static checks do not establish model compatibility or license authorization.
+license:
+  name: User-supplied installation; verify upstream licenses
+  url: https://github.com/aqlaboratory/genie3
+  acceptance_required: false
+assets:
+- id: image
+  type: local
+  kind: sif
+  locations:
+  - genie3.sif
+  - images/genie3.sif
+- id: driver
+  type: local
+  kind: file
+  locations: []
+- id: jax_plugin_overlay
+  type: local
+  kind: directory
+  locations: []
+- id: cudnn_overlay
+  type: local
+  kind: directory
+  locations: []
+- id: cuda_nvcc_overlay
+  type: local
+  kind: directory
+  locations: []
+bindings:
+  runtime.container: image
+  driver.script: driver
+  runtime.jax_plugin_overlay: jax_plugin_overlay
+  runtime.cudnn_overlay: cudnn_overlay
+  runtime.cuda_nvcc_overlay: cuda_nvcc_overlay
+settings: {}

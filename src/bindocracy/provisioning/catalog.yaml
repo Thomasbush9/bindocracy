@@ -42,42 +42,62 @@ tools:
   af3:
     category: Scoring
     display_name: AlphaFold 3
+    repository_url: https://github.com/google-deepmind/alphafold3
+    documentation_url: https://github.com/google-deepmind/alphafold3#readme
     description: Adapter for a separately supplied AlphaFold 3 runtime.
   of3_upstream:
     category: Scoring
     display_name: OpenFold 3
+    repository_url: https://github.com/aqlaboratory/openfold-3
+    documentation_url: https://github.com/aqlaboratory/openfold-3#readme
     description: Adapter for a separately supplied upstream OpenFold 3 runtime.
   bindcraft2:
     category: Generation
     display_name: BindCraft 2
+    repository_url: https://github.com/PacesaLab/BindCraft2
+    documentation_url: https://github.com/PacesaLab/BindCraft2#readme
     description: Adapter for a separately supplied BindCraft 2 runtime.
   boltzgen:
     category: Generation
     display_name: BoltzGen
+    repository_url: https://github.com/HannesStark/boltzgen
+    documentation_url: https://github.com/HannesStark/boltzgen#readme
     description: Adapter for a separately supplied BoltzGen runtime.
   freebindcraft:
     category: Generation
     display_name: FreeBindCraft
+    repository_url: https://github.com/proteininnovation/FreeBindCraft
+    documentation_url: https://github.com/proteininnovation/FreeBindCraft#readme
     description: Adapter for a separately supplied FreeBindCraft runtime.
   genie3:
     category: Generation
     display_name: Genie 3
+    repository_url: https://github.com/aqlaboratory/genie3
+    documentation_url: https://github.com/aqlaboratory/genie3#readme
     description: Adapter for a separately supplied Genie 3 runtime.
   mosaic:
     category: Generation
     display_name: Mosaic
+    repository_url: https://github.com/Thomasbush9/mosaic
+    documentation_url: https://github.com/Thomasbush9/mosaic#readme
     description: Design adapter for a separately supplied Mosaic runtime; the scoring recipe does not install this design plugin.
   protein_hunter:
     category: Generation
     display_name: Protein Hunter
+    repository_url: https://github.com/yehlincho/Protein-Hunter
+    documentation_url: https://github.com/yehlincho/Protein-Hunter#readme
     description: Adapter for a separately supplied Protein Hunter runtime.
   proteina_complexa:
     category: Generation
     display_name: Proteina Complexa
+    repository_url: https://github.com/NVIDIA-Digital-Bio/proteina-complexa
+    documentation_url: https://github.com/NVIDIA-Digital-Bio/proteina-complexa#readme
     description: Adapter for a separately supplied Proteina Complexa runtime.
   pxdesign:
     category: Generation
     display_name: PXDesign
+    repository_url: https://github.com/bytedance/PXDesign
+    documentation_url: https://github.com/bytedance/PXDesign#readme
     description: Adapter for a separately supplied PXDesign runtime.
   function:
     category: Utilities
@@ -88,6 +108,46 @@ tools:
     display_name: Optimizer
     description: Run configured optimization workflows through the bundled adapter.
 recipes:
+  bindcraft2-local:
+    tool: bindcraft2
+    display_name: BindCraft 2 — link existing installation
+    install_methods: [link]
+  boltzgen-local:
+    tool: boltzgen
+    display_name: BoltzGen — link existing installation
+    install_methods: [link]
+  freebindcraft-local:
+    tool: freebindcraft
+    display_name: FreeBindCraft — link existing installation
+    install_methods: [link]
+  genie3-local:
+    tool: genie3
+    display_name: Genie 3 — link existing installation
+    install_methods: [link]
+  mosaic-local:
+    tool: mosaic
+    display_name: Mosaic — link existing design installation
+    install_methods: [link]
+  protein_hunter-local:
+    tool: protein_hunter
+    display_name: Protein Hunter — link existing installation
+    install_methods: [link]
+  proteina_complexa-local:
+    tool: proteina_complexa
+    display_name: Proteina Complexa — link existing installation
+    install_methods: [link]
+  pxdesign-local:
+    tool: pxdesign
+    display_name: PXDesign — link existing installation
+    install_methods: [link]
+  af3-local:
+    tool: af3
+    display_name: AlphaFold 3 — link existing installation
+    install_methods: [link]
+  of3_upstream-local:
+    tool: of3_upstream
+    display_name: OpenFold 3 — link existing installation
+    install_methods: [link]
   rfd4-cu13-runtime:
     tool: rfd4_proteina
     display_name: RFD4-Proteina — public CUDA 13 runtime

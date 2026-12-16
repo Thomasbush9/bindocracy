@@ -1,15 +1,15 @@
 # Bindocracy
 
-Operational documentation for the protein-design containers installed under:
-
-```text
-/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design
-```
-
-The images are in `images/`. Run GPU workloads through SLURM on a compute node;
-use the login node only to edit inputs, inspect help, and submit jobs.
+Bindocracy runs campaign jobs and records their outputs in DuckDB. Start with
+[Install on Slurm and run your first job](docs/install-slurm.md) for pip/uv installation,
+YAML-driven setup, target registration and multi-generator campaign templates.
+Contributors can also run the
+[CPU example from a checkout](examples/manual_cpu/README.md).
 
 ## Start here
+
+- **[Manual job contract](docs/manual-job-contract.md)** — installation, site and
+  experiment boundaries; what counts as a successful, failed or cancelled job
 
 - **[Autonomous-agent benchmark](docs/agent-benchmark.md)** — canonical organizer
   and agent workflow, from environment capture and workspace initialization to
@@ -44,6 +44,36 @@ use the login node only to edit inputs, inspect help, and submit jobs.
 - [Running containers on the cluster](docs/running-containers.md)
 - [Weights and offline-readiness report](docs/weights.md)
 - [Container catalog](docs/containers/README.md)
+
+The fresh-user workflow is `check-install` → `setup` (optionally `--config setup.yaml`)
+→ `tools-link` or `tools-install` → `target-add NAME --directory DIR`
+→ `new-campaign DIR --target NAME --tools TOOL,... --binder-length N`
+→ edit `launches/NAME/config.yaml` → `run NAME` or `run --all` → `status`.
+A campaign owns one target; each launch owns its hotspots, model settings and
+worker resources. Each execution gets immutable inputs, plan and results under
+`runs/rNNNN/`. `launch-add` creates more configurations.
+
+After linking or installing the scorer runtime, `pipeline-init review --source-run
+r0001 --preset boltz2-smoke` creates editable prediction, geometry and ranking
+stages with their dependencies connected. `pipeline-run review` launches them;
+scores and provenance enter the same `campaign.duckdb`. This smoke preset tests
+the pipeline, not biological binding. `score-run` remains available for individual
+scoring configurations. `db-update` reconciles completed results; `clean` previews
+safe cache cleanup without removing scientific outputs.
+
+Setup saves paths and Slurm defaults once, without runtime environment-variable
+setup or manual native template copying. The [installation guide](docs/install-slurm.md)
+covers public recipes, shared assets, editable protocols and the noninteractive
+JSON planning/submission interface.
+
+`bindocracy tools-list` shows generator templates and project installation checks,
+separately from registered evaluators/utilities and known legacy images.
+For example, `bindocracy tools-describe rfdiffusion` identifies the
+historical `rfd.sif`; that listing does not check local installation or enable
+RFdiffusion in a campaign.
+RFD4-Proteina is a separate, registered plugin named `rfd4_proteina`; see
+[RFD4 campaign setup](docs/containers/rfd4-proteina.md). Its container and weights
+remain optional external assets, so discovery works without installing the model.
 
 ## Campaign Watch
 
@@ -448,8 +478,8 @@ readiness inspection or qualification can report `unknown`, `blocked` or
 `--json` is rejected with a structured argument error.
 
 ```bash
-uv run bindocracy --json tools list
-uv run bindocracy --json tools describe mosaic
+uv run bindocracy --json tools-list
+uv run bindocracy --json tools-describe mosaic
 uv run bindocracy --json config schema --tool mosaic
 uv run bindocracy --json config schema --kind site
 uv run bindocracy --json config check \
@@ -490,7 +520,7 @@ without writing a design set; an empty preview is valid.
 
 ## Container guides
 
-Use `bindocracy tools list` for the installed harness connectors. This table is
+Use `bindocracy tools-list` for the installed harness connectors. This table is
 a container catalog, not an exhaustive registry. A new core connector follows
 [the tool contract](docs/adding-a-tool.md); benchmark agents instead extend
 permitted scientific behavior through configurations and locked kits.

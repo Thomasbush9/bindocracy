@@ -1,4 +1,7 @@
 # A scoring run: one model, one protocol, one frozen design set.
+# Prefer `bindocracy add scorer boltz2 --preset boltz2-smoke` for a portable
+# editable project preset with its packaged driver. This file demonstrates the
+# advanced imported model configuration; replace its asset/design-set paths.
 #
 # A scorer is an ordinary tool, so this is an ordinary model config and pairs
 # with the same general_config.yaml every generation run uses. Load it the same
@@ -21,11 +24,12 @@ name: boltz2-complex-smoke
 tool: scorer
 
 # The frozen candidate set, written through runs.designset.DesignSet.
-# A `bindocracy designset build` CLI command is not implemented yet.
+# Campaign `score-run` supplies this automatically; omit it when importing a
+# project scorer. Advanced standalone model configs require an existing set.
 # The filename is the digest of its members and their order, so this path names
 # exactly which designs were scored -- and re-running the query after new
 # designs land produces a different path rather than silently a different set.
-design_set: /n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/design_sets/f7f900960c1a196d.json
+design_set: ./design_sets/selected.json
 
 model:
   # boltz2 | boltz1 | af2 | esmfold2 | of3 | protenix
@@ -69,9 +73,9 @@ sharding:
   jobs: 1
 
 runtime:
-  container: /n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/images/mosaic.sif
-  weights: /n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/mosaic_setup/weights
-  exec_wrapper: /n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/mosaic_setup/mosaic/singularity/mosaic-exec.sh
+  container: /shared/images/mosaic.sif
+  weights: /shared/models/mosaic-weights
+  exec_wrapper: /shared/mosaic/mosaic-exec.sh
   scratch: /tmp/mosaic-scoring
 
 resources:

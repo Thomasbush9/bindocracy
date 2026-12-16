@@ -1,0 +1,63 @@
+# TEMPLATE for the file `spec.template` points at.
+#
+# This is the whole of what an RFD4 run designs: the target, the binder length,
+# and the epitope. `rfd4-generate` takes it as `inputs=` and has no flag that
+# can override anything inside it. The harness archives it per run and passes
+# the archived copy, so it is never rewritten.
+#
+# Three rules this file has to obey, each of which fails silently otherwise:
+#
+# 1. PATHS MUST BE ABSOLUTE AND LITERAL. ${VAR} is not expanded here, and a
+#    relative `input` resolves against the spec's own directory -- which is
+#    provenance/ once archived. Preflight refuses a relative one.
+# 2. RESIDUE IDS ARE label_seq_id, NOT auth_seq_id. RFD4 resolves `res_id` in
+#    both `contig` and `conditions` against the mmCIF label numbering, while a
+#    campaign writes target.hotspots in author numbering. Preflight maps one
+#    onto the other through the target structure and refuses a mismatch,
+#    because an epitope copied from author numbering conditions on different
+#    residues and still produces a normal-looking run.
+# 3. ANYTHING NOT MENTIONED IS NOT PROVIDED. With only C_HOT the model gets a
+#    hotspot and no target geometry or sequence at all. The three conditions
+#    below are upstream's documented default recipe for a protein binder.
+#
+# Exactly one example per file: num_replicates is applied per example, so a
+# second one would silently double what the plan says a task produces.
+# Allowed keys are `input`, `input_as_annotated_cif`, `contig` and
+# `conditions`; RFD4 rejects anything else, and so does preflight.
+
+my_target:
+  input: "/absolute/path/to/binder_design/common_assets/reference-db/shared/my_target.cif"
+
+  # Preserved segment, chainbreak, then what the model builds. A contig must
+  # hold at least one preserved segment -- for a binder run that is the target.
+  # The binder length lives nowhere else: there is no top-level `length` key,
+  # and the one in the legacy dialect is rejected.
+  #   "A1-201, /0, BINDER:80"   fixed 80-residue binder
+  #   "A1-201, /0, E1:60-100"   variable length
+  contig: "A1-201, /0, BINDER:80"
+
+  conditions:
+    # The target's backbone geometry as one coordinate group: internal geometry
+    # fixed, pose free.
+    C_CRDGRP:
+      1:
+        - select: "sel('A/*/*/[N,CA,C,O]')"
+    # The target's own sequence, so the binder is designed against this protein
+    # rather than against a shape.
+    C_SEQ:
+      true:
+        - select: "sel('A')"
+    # The epitope. Residue-level, as a list or a range:
+    #   sel('A/*/84')              one residue
+    #   sel('A/*/[68,99,155]')     several
+    #   sel('A/*/[1-30, 120-150]') ranges
+    # Atom-level also works: sel('A/*/56/[CG,OH]'). A boolean-query selector
+    # (res_name == 'BINDER') is legal for RFD4 but refused for an epitope,
+    # because preflight cannot check it against the campaign's.
+    C_HOT:
+      true:
+        - select: "sel('A/*/[110,112,131]')"
+
+    # Optional, and both change what is being compared rather than how it runs:
+    #   C_SEQ_PROB_CYS: {0.0: [{select: "res_name == 'BINDER'"}]}   no cysteine
+    #   C_CATH: {"3.x.x": [{select: "res_name == 'BINDER'"}]}       fold class

@@ -29,6 +29,7 @@ from typing import Any, Self
 from pydantic import Field, model_validator
 
 from bindocracy.config.models import ConfigModel, ToolConfig
+from bindocracy.paths import DRIVER_ROOT
 from bindocracy.store.records import canonical_json, sha256_text
 
 
@@ -93,7 +94,7 @@ class AF3Config(ToolConfig):
     readers: AF3Readers = AF3Readers()
     sharding: AF3Sharding
     runtime: AF3Runtime
-    driver_script: Path
+    driver_script: Path = DRIVER_ROOT / "af3" / "score_af3.py"
 
     @property
     def metric_prefix(self) -> str:

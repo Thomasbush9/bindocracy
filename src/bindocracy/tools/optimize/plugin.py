@@ -10,12 +10,12 @@ rather than the database-to-database shape `filters/config.py` describes.
 from __future__ import annotations
 
 import math
-from pathlib import Path
 from typing import Any
 
 from bindocracy.config.load import LoadedConfigs
 from bindocracy.config.models import GeneralConfig
 from bindocracy.kits.optimizer import validate_optimizer_lock
+from bindocracy.paths import IO_HELPER
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
 from bindocracy.store.records import RunKind
@@ -50,7 +50,7 @@ class OptimizePlugin(ToolPlugin):
         lock = validate_optimizer_lock(model)
         archives = {
             "driver": model.driver_script,
-            "bindocracy_io": Path(__file__).resolve().parents[4] / "drivers" / "bindocracy_io.py",
+            "bindocracy_io": IO_HELPER,
         }
         if lock is None:
             archives["optimizer_script"] = model.script

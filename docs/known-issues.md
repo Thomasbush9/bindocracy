@@ -21,6 +21,29 @@ includes the actual BC2 configuration parser on CPU, without launching a design.
 This fixes the handoff, not unrelated invalid authored settings or GPU readiness.
 
 
+## RFD4 temporary paths
+
+Torch multiprocessing creates Unix sockets beneath `TMPDIR`. A deeply nested
+project-specific scratch path can exceed the kernel's socket-name limit and
+leave GPU workers waiting after `OSError: AF_UNIX path too long`.
+
+RFD4 now mounts each task's private host scratch at a short path inside its
+container. Tasks still use separate host directories; only their container-local
+spelling is shared. Keep `runtime.node_tmp_root` on node-local storage (the default
+is `/tmp`): shortening a path does not fix Lustre's separate Torch/Inductor
+cleanup issue. Shared scratch can raise `Directory not empty` or `Device or
+resource busy` during temporary-file cleanup; do not use a Lustre project/results
+directory as `runtime.node_tmp_root`.
+
+## Slurm completion versus task results
+
+Workers can exit successfully after recording a failed model invocation, so that
+collection preserves its logs and partial results. `bindocracy status` separates
+the Slurm **JOB STATE** from the run outcome and task counts. A run with failed or
+missing tasks is **PARTIAL**, **FAILED**, or **INCOMPLETE**, not **COMPLETED** merely
+because Slurm finished. Pipelines do not advance from partial results. Their
+stage lines show the observed run outcome even after a controller stops.
+
 ## What was fixed on 2026-08-27
 
 | # | Issue | Fix | Verified by |

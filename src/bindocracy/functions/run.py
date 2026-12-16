@@ -120,6 +120,12 @@ def resolve_function(
     succeeds and does not answer the question it was started for.
     """
     if config.function is not None:
+        missing = sorted(set(config.function.required_metrics) - config.metric_inputs.keys())
+        if missing:
+            raise FunctionRunError(
+                f"Missing required metric input aliases: {', '.join(missing)}. "
+                "Bind each alias to an exact run, metric and replicate, or a pipeline stage."
+            )
         return config.function
     if config.builtin != "epitope":
         return builtin(config.builtin)
@@ -200,6 +206,38 @@ def _structures(
             f"{len(missing)} designs have no complex replicate 0 structure in evaluator "
             f"run {config.structures_from!r}: {', '.join(missing[:5])}"
         )
+    if "interface_pae" in function.inputs:
+        sidecars = connection.execute(
+            "SELECT a.design_id, r.output_uri, a.uri, a.artifact_id, a.sha256, a.size_bytes "
+            "FROM artifacts a JOIN runs r ON r.run_id = a.run_id "
+            f"WHERE a.run_id = ? AND a.design_id IN ({placeholders}) "
+            "AND a.kind = 'interface_pae' "
+            "AND json_extract_string(a.metadata, '$.condition') = 'complex' "
+            "AND json_extract_string(a.metadata, '$.replicate') = '0'",
+            [source_run, *design_ids],
+        ).fetchall()
+        for design_id, output_uri, uri, artifact_id, recorded_hash, recorded_size in sidecars:
+            pose, _, evidence = resolved[design_id]
+            if "interface_pae" in evidence:
+                raise FunctionRunError(f"ambiguous complex replicate 0 PAE for design {design_id}")
+            path = Path(uri)
+            if not path.is_absolute():
+                if not output_uri:
+                    raise FunctionRunError(f"relative PAE path has no run output directory: {uri}")
+                path = Path(output_uri) / path
+            if path.resolve() != pose.with_name(pose.stem + ".pae.npz"):
+                raise FunctionRunError(f"PAE artifact does not belong beside its recorded pose: {path}")
+            consumed = digest_of(path)
+            if recorded_hash is not None and consumed.sha256 != recorded_hash:
+                raise FunctionRunError(f"PAE content hash changed for artifact {artifact_id}: {path}")
+            if recorded_size is not None and consumed.size_bytes != recorded_size:
+                raise FunctionRunError(f"PAE size changed for artifact {artifact_id}: {path}")
+            evidence["interface_pae"] = {
+                "artifact_id": artifact_id, "run_id": source_run, "uri": uri,
+                "path": str(path.resolve()), "sha256": consumed.sha256,
+                "size_bytes": consumed.size_bytes, "recorded_sha256": recorded_hash,
+                "verification": "verified" if recorded_hash is not None else "unhashed",
+            }
     return resolved, source_run
 
 
@@ -293,6 +331,13 @@ def run_function(
             ):
                 raise FunctionRunError(f"structure changed while staging artifact {provenance['artifact_id']}")
             provenance["consumed_path"] = str(archived)
+            if sidecar := provenance.get("interface_pae"):
+                copied = archived.with_name(archived.stem + ".pae.npz")
+                shutil.copyfile(sidecar["path"], copied)
+                consumed = digest_of(copied)
+                if consumed.sha256 != sidecar["sha256"] or consumed.size_bytes != sidecar["size_bytes"]:
+                    raise FunctionRunError(f"PAE changed while staging artifact {sidecar['artifact_id']}")
+                sidecar["consumed_path"] = str(copied)
             structures[entry.design_id] = (archived, model, provenance)
     except OSError as error:
         raise FunctionRunError(str(error)) from error

@@ -285,3 +285,58 @@ def test_optimizer_metric_enums_freeze_as_consumable_configuration(optimize_conf
     assert frozen.model.metrics["n_mutations"].direction == "none"
     assert plan["runs"][0]["scope"]["input_candidates"] == 3
     assert plan["runs"][0]["scope"]["shard_candidates"] == [3]
+
+
+def _launch_request(tmp_path, configs, *, stage="design"):
+    request = _request(tmp_path, configs)
+    index = yaml.safe_load(request[0].read_text())
+    general = yaml.safe_load(configs[0].read_text())
+    model = yaml.safe_load(configs[1].read_text())
+    index["launch"] = {
+        "campaign": general["campaign"]["name"], "target": general["target"]["name"],
+        "tool": model["tool"], "config": "baseline", "run_id": "execution",
+        "stage": stage, "parent_run_id": "r0001" if stage == "score" else None,
+    }
+    request[0].write_text(yaml.safe_dump(index))
+    return request, index["launch"]
+
+
+@pytest.mark.parametrize("fixture,stage", [("configs", "design"), ("chai1_config_files", "score")])
+def test_frozen_launch_identity_and_replay(request, tmp_path, fixture, stage):
+    from bindocracy.runs.index import load_workflow_index
+
+    paths, identity = _launch_request(tmp_path, request.getfixturevalue(fixture), stage=stage)
+    plan = build_plan(*paths)
+    assert plan["launch"] == identity
+    assert load_workflow_index(plan["workflow_index"]).launch.model_dump(mode="json") == identity
+    assert build_plan(*paths)["digest"] == plan["digest"]
+    authored = yaml.safe_load(paths[0].read_text())
+    authored["launch"]["config"] = "other"
+    paths[0].write_text(yaml.safe_dump(authored))
+    with pytest.raises(PlanError, match="different launch"):
+        build_plan(*paths)
+
+
+@pytest.mark.parametrize("field,value", [("target", "wrong"), ("campaign", "wrong"),
+                                         ("tool", "wrong"), ("stage", "score")])
+def test_launch_metadata_cannot_mislabel_execution(configs, tmp_path, field, value):
+    request, _ = _launch_request(tmp_path, configs)
+    index = yaml.safe_load(request[0].read_text())
+    index["launch"][field] = value
+    request[0].write_text(yaml.safe_dump(index))
+    with pytest.raises(PlanError, match="launch"):
+        build_plan(*request)
+
+
+def test_launch_digest_and_semantic_integrity(configs, tmp_path):
+    request, _ = _launch_request(tmp_path, configs)
+    plan = build_plan(*request)
+    plan["launch"]["tool"] = "other"
+    path = request[2] / "plan.json"
+    path.write_text(json.dumps(plan))
+    with pytest.raises(PlanError, match="digest mismatch"):
+        load_plan(path, verify=False)
+    plan["digest"] = sha256_text(canonical_json({key: value for key, value in plan.items() if key != "digest"}))
+    path.write_text(json.dumps(plan))
+    with pytest.raises(PlanError, match="launch identity disagrees"):
+        load_plan(path, verify=False)

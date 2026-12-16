@@ -42,6 +42,7 @@ from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
 from bindocracy.tools.base import ToolPlugin
+from bindocracy.tools.bindcraft2 import template
 from bindocracy.tools.bindcraft2.adapter import BindCraft2OutputAdapter
 from bindocracy.tools.bindcraft2.config import BindCraft2Config
 from bindocracy.tools.bindcraft2.launch import DESIGNS_FILE, bindcraft2_launch_spec
@@ -60,6 +61,7 @@ EPITOPE_CEILINGS = (
 
 
 class BindCraft2Plugin(ToolPlugin):
+    authoring = template
     tool = "bindcraft2"
     config_type = BindCraft2Config
     adapter_type = BindCraft2OutputAdapter

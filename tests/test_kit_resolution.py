@@ -12,6 +12,7 @@ import yaml
 from bindocracy.kits.bundle import inspect_kit
 from bindocracy.kits.models import KitError
 from bindocracy.kits.resolve import load_lock, resolve_kit, verify_lock, write_lock
+from bindocracy.paths import IO_HELPER
 from bindocracy.store.records import canonical_json
 
 
@@ -245,7 +246,7 @@ def test_harness_helpers_cannot_be_replaced_by_site_bindings(kit, tmp_path):
     fake = tmp_path / "untrusted-harness"
     lock = _approved(kit, bindings=_bindings(tmp_path, **{"bindocracy-io": {"kind": "harness_module", "path": str(fake)}}))
     dependency = lock.dependencies["bindocracy-io"]
-    assert Path(dependency["path"]) == Path(__file__).resolve().parents[1]
+    assert Path(dependency["path"]) / "drivers/bindocracy_io.py" == IO_HELPER
     assert set(dependency["identity"]["files"]) == {"drivers/bindocracy_io.py", "drivers/optimize/run_optimizer.py"}
     verify_lock(lock)
 

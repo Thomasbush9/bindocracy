@@ -1,8 +1,4 @@
-"""Command-line entry point.
-
-A placeholder so the `bindocracy` console script declared in pyproject.toml
-resolves against a real callable. Subcommands get added as the harness lands.
-"""
+"""Project setup, campaign execution, scoring and maintenance commands."""
 
 import shutil
 from collections import Counter
@@ -14,6 +10,7 @@ import yaml
 from pydantic import ValidationError
 
 from bindocracy import __version__
+from bindocracy.assets import register_assets
 from bindocracy.benchmark.cli import app as benchmark_app
 from bindocracy.benchmark.submission_cli import app as submission_app
 from bindocracy.benchmark.workspace_cli import app as workspace_app
@@ -28,11 +25,16 @@ from bindocracy.config import (
 from bindocracy.config.load import load_yaml
 from bindocracy.config.models import GeneralConfig, ResourceConfig
 from bindocracy.discovery import register as register_discovery
+from bindocracy.experiment.cli import register as register_experiment
 from bindocracy.filters.config import FilterConfig
 from bindocracy.filters.config import summarise as summarise_filter
 from bindocracy.filters.run import FilterRunError, run_filter
 from bindocracy.functions.run import FunctionRunConfig
 from bindocracy.kits.cli import app as kit_app
+from bindocracy.launches.cli import register as register_launches
+from bindocracy.maintenance.cli import register as register_maintenance
+from bindocracy.onboarding.cli import register as register_onboarding
+from bindocracy.pipelines.cli import register as register_pipelines
 from bindocracy.ranking.cli import app as rank_app
 from bindocracy.runs import ingest_bundle, ingest_collected, write_collected
 from bindocracy.runs.designset import DesignSet, DesignSetError
@@ -75,6 +77,12 @@ app.add_typer(workspace_app, name="workspace")
 app.add_typer(benchmark_app, name="benchmark")
 app.add_typer(submission_app, name="submission")
 register_discovery(app, config_app)
+register_assets(app)
+register_experiment(app)
+register_onboarding(app)
+register_launches(app)
+register_pipelines(app)
+register_maintenance(app)
 
 
 @target_app.command("prepare-msa")

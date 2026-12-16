@@ -18,6 +18,7 @@ from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
 from bindocracy.tools.base import ToolPlugin
+from bindocracy.tools.genie3 import template
 from bindocracy.tools.genie3.adapter import RESULTS_FILE, Genie3OutputAdapter
 from bindocracy.tools.genie3.config import Genie3Config
 from bindocracy.tools.genie3.launch import genie3_launch_spec
@@ -29,6 +30,7 @@ from bindocracy.tools.genie3.preflight import (
 
 
 class Genie3Plugin(ToolPlugin):
+    authoring = template
     tool = "genie3"
     config_type = Genie3Config
     adapter_type = Genie3OutputAdapter

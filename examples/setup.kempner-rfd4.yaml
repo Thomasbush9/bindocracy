@@ -1,0 +1,36 @@
+# Site-specific example, not a package default. Copy into your own project.
+# These existing shared assets are linked by path, never copied or modified.
+project_dir: .
+images_dir: /n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/RFD4-Proteina
+cluster:
+  executor: slurm
+  account: kempner_bsabatini_lab
+  default_partition: kempner_h100
+site:
+  controller:
+    account: kempner_bsabatini_lab
+    partition: test
+    cpus: 1
+    memory_gb: 2
+    walltime: "01:30:00"
+    gpus: 0
+  max_workers: 1
+  max_total_gpus: 1
+resources:
+  gpus: 1
+  cpus: 8
+  memory_gb: 64
+  walltime: "01:00:00"
+tools:
+  rfd4_proteina:
+    runtime:
+      container: /n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/RFD4-Proteina/rfd4-proteina-cu13.sif
+      checkpoint_dir: /n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/rfd4-dio3-y84-mixed-t8-20261022/weights
+      checkpoint_revision: a06e2509c7033b010fc43614e9fd840303588502
+      compile_lengths: null
+      node_tmp_root: /tmp
+    sampling:
+      jobs: 1
+      designs_per_job: 1
+      batch_size: 1
+      seed_base: 0

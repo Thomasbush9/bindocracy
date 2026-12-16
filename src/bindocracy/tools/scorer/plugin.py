@@ -9,11 +9,12 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from bindocracy.config.load import LoadedConfigs
+from bindocracy.config.load import LoadedConfigs, sha256_file
 from bindocracy.config.models import GeneralConfig
+from bindocracy.config.preflight import ConfigPreflightError
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
-from bindocracy.store.records import RunKind
+from bindocracy.store.records import RunKind, canonical_json, sha256_text
 from bindocracy.tools.base import ToolPlugin
 from bindocracy.tools.scorer.adapter import METRICS_FILE, ScorerOutputAdapter
 from bindocracy.tools.scorer.config import ScorerConfig
@@ -28,6 +29,16 @@ class ScorerPlugin(ToolPlugin):
 
     def preflight(self, general: GeneralConfig, model: ScorerConfig) -> ScorerPreflight:
         return preflight_scorer(general, model)
+
+    def resolve(self, loaded: LoadedConfigs) -> ScorerConfig:
+        scorer = loaded.model
+        if scorer.objective is None:
+            return scorer
+        return scorer.model_copy(update={
+            "objective": scorer.objective.model_copy(update={
+                "script_sha256": loaded.preflight.objective_sha256,
+            }),
+        })
 
     def tool_plan(self, loaded: LoadedConfigs) -> ToolPlan:
         scorer: ScorerConfig = loaded.model
@@ -44,12 +55,40 @@ class ScorerPlugin(ToolPlugin):
         if scorer.model.use_target_msa and loaded.general.target.msa is not None:
             inputs["target_msa"] = loaded.general.target.msa
 
+        archives = {"driver": scorer.driver_script}
+        objective = None
+        if scorer.objective is not None:
+            if sha256_file(scorer.objective.script) != pre.objective_sha256:
+                raise ConfigPreflightError("objective script changed after preflight; reload the config")
+            archives["objective_script"] = scorer.objective.script
+            objective = {
+                **scorer.objective.protocol,
+                "target": {
+                    "name": loaded.general.target.name,
+                    "sequence": pre.target_sequence,
+                    "chain_id": loaded.general.target.chain_id,
+                    "hotspots": list(loaded.general.target.hotspots),
+                    "epitope_idx": list(pre.epitope_idx),
+                },
+            }
+            if loaded.general.target.hotspots:
+                inputs["objective_target_structure"] = loaded.general.target.structure_pdb
+
+        protocol = scorer.protocol
+        if objective is not None:
+            # A callback may use target sequence and mapped hotspots. Those
+            # arguments therefore belong to its comparability key as well.
+            protocol["objective"] = objective
+
         return ToolPlan(
             kind=RunKind.EVALUATE,
             jobs=jobs,
             designs_per_task=per_task,
             designs_file=METRICS_FILE,
-            archives={"driver": scorer.driver_script},
+            archives=archives,
+            archive_paths=(
+                {"objective_script": "objective/callback.py"} if objective is not None else {}
+            ),
             inputs=inputs,
             container=scorer.runtime.container,
             workflow={
@@ -57,8 +96,9 @@ class ScorerPlugin(ToolPlugin):
                 "metric_prefix": scorer.metric_prefix,
                 # The comparability key. Two runs sharing this measured the
                 # same quantity the same way, whatever they scored.
-                "protocol_sha256": scorer.protocol_hash,
-                "protocol": scorer.protocol,
+                "protocol_sha256": sha256_text(canonical_json(protocol)),
+                "protocol": protocol,
+                **({"objective": objective} if objective is not None else {}),
                 "readers": [
                     name
                     for name, on in (

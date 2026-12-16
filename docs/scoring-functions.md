@@ -1,5 +1,59 @@
 # Scoring functions
 
+## User-facing prediction and objective stages
+
+Use `bindocracy add scorer NAME --preset PRESET` to create an editable project
+preset. `--preset sequence` measures sequence properties without a pLM or
+structure prediction; `--preset epitope` measures geometry from saved complexes.
+Prediction presets (`boltz2-smoke`, `esmfold2-smoke`, etc.) use the scorer runtime.
+Repeated `--condition complex --condition monomer` selects both inference passes.
+
+`--custom-loss` on a prediction preset copies an editable `objective.py` and
+declares its output metrics in the scorer YAML. The script exports
+`evaluate(*, pssm, output, key, condition, binder_length, target, parameters)`.
+The shipped example composes Mosaic IPTM and binder-target PAE terms against
+the already predicted output and returns `loss` and `interface_confidence`.
+
+Return exactly the declared finite real scalar values. Declare each metric's
+`min`/`max` direction; signs are not converted. `target` includes sequence,
+chain, authored hotspot labels and zero-based `epitope_idx`. Scripts run only
+inside the configured container, not during login-node preflight. Keep helpers
+in this file or import installed container packages: only this file is archived.
+
+Code, parameters, metric declarations, conditions and target context participate
+in run protocol identity. Metrics are named
+`<model>_objective_<condition>_<metric>`. Callback failures preserve the built-in
+measurements and structures as partial outcomes; dependent pipeline stages stop.
+This evaluates losses, not gradients or sequence optimization.
+
+For a CPU objective over stored measurements:
+
+```bash
+bindocracy add scorer rank --preset weighted-objective \
+  --term confidence=-1 --term distance=0.05
+```
+
+This copies an editable script with `required_metrics` aliases. Bind those
+aliases to exact runs through `metric_inputs`, or to earlier stages through
+`pipelines/NAME/pipeline.yaml`. The default `objective_loss` is the signed
+weighted sum and is minimized. Missing, failed or nonfinite inputs are errors;
+there is no implicit normalization, model mixing or replicate aggregation.
+
+`pipeline-init`, `pipeline-plan`, `pipeline-run`, `pipeline-status` and
+`pipeline-results` connect editable launch configs with exact candidate/run
+lineage. See [the installation guide](install-slurm.md#7-an-editable-prediction--geometry--ranking-pipeline)
+for the complete workflow.
+
+A custom function can declare `optional_metrics` for genuinely undefined
+measurements. Missing required outputs remain incomplete; absent optional
+outputs are recorded as `unmeasured_optional_metrics` in produced metric
+details, never as invented zero values. The epitope builtin marks only
+`ipdae_epitope` optional. Its `interface_pae` input requests a registered,
+verified sidecar beside the archived pose (`NAME.pae.npz`); no arbitrary adjacent
+file is consumed. Sidecar hashes, source artifact IDs and consumed paths remain
+in the measurement provenance.
+
+
 A **condition** is something that gets folded. A **function** is something
 computed from the result. They were one config block until 2026-09-11, which
 put three different cost classes behind one name:

@@ -23,9 +23,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from bindocracy.kits.bundle import KitRelease, inspect_kit
 from bindocracy.kits.models import KitError, KitManifest, safe_relative
+from bindocracy.paths import CHECKOUT_ROOT, HARNESS_ROOT
 from bindocracy.store.records import canonical_json
 
-_HARNESS_ROOT = Path(__file__).resolve().parents[3]
 _HARNESS_FILES = {
     "optimizer": ("drivers/bindocracy_io.py", "drivers/optimize/run_optimizer.py"),
     "scoring_function": (
@@ -76,6 +76,12 @@ class _Binding(BaseModel):
     kind: Literal["container", "weights", "source_overlay", "harness_module"]
     path: str
     interpreter: str | None = None
+
+
+def _harness_file(relative: str) -> str:
+    """Keep authored src-layout names usable in locks for an installed wheel."""
+    safe_relative(relative)
+    return relative.removeprefix("src/bindocracy/") if CHECKOUT_ROOT is None else relative
 
 
 def _digest(value: Any) -> str:
@@ -289,14 +295,16 @@ def _resolve(
     dependencies: dict[str, dict[str, Any]] = {}
     runtime: dict[str, Any] = {}
     checks = [_check("kit.bundle", "Complete kit file inventory is content hashed")]
-    harness_files = set(_HARNESS_FILES[manifest.kind])
+    harness_files = {_harness_file(name) for name in _HARNESS_FILES[manifest.kind]}
     for requirement in manifest.requires:
         name = requirement.name
+        files = tuple(requirement.verify.files)
         if requirement.kind == "harness_module":
             if name != "bindocracy-io" or requirement.provided_by != "harness":
                 raise KitError(f"Unsupported harness module {name!r}; only harness-provided bindocracy-io is available")
-            harness_files.update(requirement.verify.files)
-            binding = _Binding(kind="harness_module", path=str(_HARNESS_ROOT))
+            files = tuple(_harness_file(relative) for relative in files)
+            harness_files.update(files)
+            binding = _Binding(kind="harness_module", path=str(HARNESS_ROOT))
         else:
             binding = bindings.get(name)
         if binding is None:
@@ -314,10 +322,10 @@ def _resolve(
         interpreter = binding.interpreter
         if interpreter is not None and (not interpreter or any(char.isspace() for char in interpreter) or "\x00" in interpreter or interpreter.startswith("-")):
             raise KitError(f"Container interpreter must be one explicit executable token: {name}")
-        for relative in requirement.verify.files:
+        for relative in files:
             safe_relative(relative)
             _local_path(path / relative)
-        identity = _identity(path, requirement.kind, tuple(requirement.verify.files))
+        identity = _identity(path, requirement.kind, files)
         dependency: dict[str, Any] = {"path": str(path), "kind": requirement.kind, "identity": identity}
         if interpreter is not None:
             dependency["interpreter"] = interpreter
@@ -346,9 +354,9 @@ def _resolve(
         if requirement.kind == "container":
             checks.append(_check(f"kit.container.{name}", "Container executability and runtime compatibility are unverified; no runtime probe was executed", "unknown"))
     dependencies["bindocracy-io"] = {
-        "path": str(_HARNESS_ROOT),
+        "path": str(HARNESS_ROOT),
         "kind": "harness_module",
-        "identity": _identity(_HARNESS_ROOT, "harness_module", tuple(harness_files)),
+        "identity": _identity(HARNESS_ROOT, "harness_module", tuple(harness_files)),
     }
     if "dev_source" in runtime and "container" not in runtime:
         raise KitError("A runtime source overlay requires a primary interpreter container")

@@ -11,7 +11,8 @@ from pathlib import Path
 
 from bindocracy.runs.manifest import MANIFEST_NAME, RunManifest
 from bindocracy.runs.staging import read_collected, staged_digest
-from bindocracy.store import CampaignStore, CollectedRun, ConfigRecord
+from bindocracy.store import CampaignStore, CollectedRun, ConfigRecord, IngestConflictError
+from bindocracy.store.schema import _repair_run_parent
 
 
 def ingest_bundle(database: str | Path, collected_path: str | Path) -> bool:
@@ -28,13 +29,31 @@ def ingest_bundle(database: str | Path, collected_path: str | Path) -> bool:
         if manifest.target is not None
         else None
     )
+    parent = manifest.parent_run_id
+    if parent is not None:
+        if collected.run.parent_run_id not in (None, parent):
+            raise IngestConflictError("bundle parent differs from its frozen source execution")
+        collected = collected.model_copy(update={
+            "run": collected.run.model_copy(update={"parent_run_id": parent}),
+        })
     with CampaignStore(database) as store:
-        return store.ingest(
+        if parent is not None:
+            existing = store.connection.execute(
+                "SELECT parent_run_id FROM runs WHERE run_id = ?", [manifest.run_id],
+            ).fetchone()
+            if existing is not None and existing[0] not in (None, parent):
+                raise IngestConflictError("stored parent differs from its frozen source execution")
+        inserted = store.ingest(
             collected,
             configs=[manifest.config],
             digest=staged_digest(collected_path),
             target=target,
         )
+        if not inserted and parent is not None and existing[0] is None:
+            # Only an identical preserved bundle may repair the historical NULL.
+            # Keep its digest: it still identifies the original immutable bytes.
+            _repair_run_parent(store.connection, manifest.run_id, parent)
+        return inserted
 
 
 def ingest_collected(

@@ -252,14 +252,21 @@ def _check_cif_to_pdb(document) -> None:
         raise _CifConversionError(blockers)
 
 
-def _read_structure(path: Path, kind: str, *, strict_pdb: bool = False):
+def _read_structure(
+    path: Path,
+    kind: str,
+    *,
+    strict_pdb: bool = False,
+    extra_fields: tuple[str, ...] = ("atom_id", "b_factor", "occupancy", "charge"),
+    allow_author_fallback: bool = False,
+):
     try:
         from biotite.structure.io import pdb, pdbx
     except ImportError as exc:
         raise ConfigPreflightError(
             "structure formats require the runtime dependency biotite>=1.7"
         ) from exc
-    extra = ["atom_id", "b_factor", "occupancy", "charge"]
+    extra = list(extra_fields)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         if kind == "pdb":
@@ -276,6 +283,13 @@ def _read_structure(path: Path, kind: str, *, strict_pdb: bool = False):
             if strict_pdb:
                 _check_cif_to_pdb(document)
             site = document.block["atom_site"]
+            if allow_author_fallback:
+                # mmCIF author identifiers are optional. Apply the standard label
+                # fallback explicitly in memory; preserve every supplied author ID.
+                for suffix in ("asym_id", "seq_id", "comp_id", "atom_id"):
+                    author, label = f"auth_{suffix}", f"label_{suffix}"
+                    if author not in site and label in site:
+                        site[author] = site[label]
             if set(site["pdbx_PDB_model_num"].as_array(str)) != {"1"}:
                 raise ConfigPreflightError(
                     "structure materialization requires exactly one model numbered 1"
@@ -305,7 +319,9 @@ def _validate_structure(atoms, sequence: str, chain: str) -> None:
 
     if atoms.array_length() == 0 or not np.isfinite(atoms.coord).all():
         raise ConfigPreflightError("structure is empty or has non-finite coordinates")
-    identities = _identity(atoms)
+    # Sequence/geometry validation does not require optional charge or atom IDs.
+    fields = ("chain_id", "res_id", "ins_code", "res_name", "hetero", "atom_name")
+    identities = list(zip(*(atoms.get_annotation(field).tolist() for field in fields), strict=True))
     altlocs = [str(value).strip(" .?") for value in atoms.altloc_id]
     keys = [(row[:6], alt) for row, alt in zip(identities, altlocs, strict=True)]
     if len(set(keys)) != len(keys):

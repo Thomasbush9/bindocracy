@@ -15,6 +15,7 @@ All image paths below are relative to:
 | [BoltzGen](boltzgen.md) | `singularity run ... <boltzgen args>` | Yes | Embedded |
 | [Protein-Hunter](protein-hunter.md) | `singularity run ... boltz|chai` | Yes | Embedded for supported modes |
 | [Proteina-Complexa](proteina-complexa.md) | `singularity run ... <complexa args>` | Yes | Embedded |
+| [RFD4-Proteina](rfd4-proteina.md) | `singularity exec ... rfd4-generate` | Yes | External |
 | [PXDesign](pxdesign.md) | `singularity run ... <subcommand>` | Yes | Embedded |
 | [SwitchCraft](switchcraft.md) | explicit Python command | Yes | Embedded |
 | [Mosaic](mosaic.md) | required host wrapper | Yes | External |

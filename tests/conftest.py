@@ -1913,3 +1913,183 @@ def write_bindcraft2_task(
             json.dumps(status)
         )
     return campaign
+
+
+RFD4_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "rfd4_proteina"
+# The fixture rows are unmodified output of the 2026-10-22 dio3 run, whose single
+# condition-spec example was keyed `y84`; RFD4 numbers designs `<example>_<n>`, so
+# the example name is part of every design's identity and the test configs use it.
+RFD4_EXAMPLE = "y84"
+# Its CIF is that run's first design, truncated to the categories the adapter reads
+# (`entity_poly` carries the sequences) plus a few real `_atom_site` rows. The
+# sequences, the chain ids and RFD4's own annotations are untouched.
+RFD4_BINDER = (
+    "SPSWHGEVVHVDGTTVTLLLDEPAPLHPGDRVRLSSGSSSWLGTVVSAAPFGEVTLHLDSPPALHVGDHVTLTLL"
+)
+
+RFD4_TARGET_RESIDUES = ("ALA", "CYS", "ASP", "GLU", "PHE", "GLY")
+
+def write_rfd4_target_cif(root: Path, *, auth_offset: int = 0, chain: str = "A") -> Path:
+    """A target mmCIF carrying both numberings.
+
+    `auth_offset` is what makes the author numbering differ from `label_seq_id`, which is the
+    numbering RFD4 reads residue ids in. Zero is the common case; anything else is the case that
+    silently conditions an epitope on the wrong residues.
+    """
+    cif = root / "target.cif"
+    cif.write_text(
+        "data_target\n"
+        "_entity.id 1\n_entity.type polymer\n"
+        "_entity_poly.entity_id 1\n_entity_poly.type 'polypeptide(L)'\n"
+        "_entity_poly.pdbx_seq_one_letter_code ACDEFG\n"
+        "_entity_poly.pdbx_seq_one_letter_code_can ACDEFG\n"
+        f"_struct_asym.id {chain}\n_struct_asym.entity_id 1\n"
+        "#\nloop_\n_atom_site.group_PDB\n_atom_site.id\n"
+        "_atom_site.type_symbol\n_atom_site.label_atom_id\n"
+        "_atom_site.label_alt_id\n_atom_site.label_comp_id\n"
+        "_atom_site.label_asym_id\n_atom_site.label_entity_id\n"
+        "_atom_site.label_seq_id\n_atom_site.pdbx_PDB_ins_code\n"
+        "_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n"
+        "_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n"
+        "_atom_site.auth_seq_id\n_atom_site.auth_comp_id\n"
+        "_atom_site.auth_asym_id\n_atom_site.auth_atom_id\n"
+        "_atom_site.pdbx_PDB_model_num\n"
+        + "".join(
+            f"ATOM {index} C CA . {residue} {chain} 1 {index} ? "
+            f"{float(index)} 0.0 0.0 1.0 0.0 {index + auth_offset} {residue} "
+            f"{chain} CA 1\n"
+            for index, residue in enumerate(RFD4_TARGET_RESIDUES, start=1)
+        )
+        + "#\n"
+    )
+    return cif
+
+def rfd4_spec(cif: Path, *, contig: str = "A1-6, /0, BINDER:5",
+              hotspots: list[int] | None = None,
+              example: str = RFD4_EXAMPLE, conditions: dict | None = None) -> dict:
+    """A condition spec in the shape of the one the real run used.
+
+    `hotspots` are residue ids as RFD4 reads them -- label_seq_id, not the campaign's author
+    numbering.
+    """
+    example_body: dict = {"input": str(cif), "contig": contig}
+    if conditions is not None:
+        example_body["conditions"] = conditions
+    elif hotspots is not None:
+        selector = (
+            f"sel('A/*/{hotspots[0]}')"
+            if len(hotspots) == 1
+            else "sel('A/*/[{}]')".format(",".join(str(spot) for spot in hotspots))
+        )
+        example_body["conditions"] = {"C_HOT": {True: [{"select": selector}]}}
+    return {example: example_body}
+
+def write_rfd4_configs(root: Path, *, spec: dict | None = None,
+                       hotspots: list[str] | None = None,
+                       auth_offset: int = 0, **overrides) -> tuple[Path, Path]:
+    """A general + RFD4-Proteina pair. RFD4 needs geometry and a staged weight bundle."""
+    fasta = root / "target.fasta"
+    container = root / "rfd4_proteina.sif"
+    checkpoint = root / "weights"
+    fasta.write_text(">target\nACDEFG\n")
+    container.write_bytes(b"fixture")
+    cif = write_rfd4_target_cif(root, auth_offset=auth_offset)
+
+    checkpoint.mkdir(exist_ok=True)
+    # The two files `load_pretrained_bundle` actually opens; the rest of an `hf download`
+    # snapshot is provenance.
+    (checkpoint / "config.json").write_text("{}\n")
+    (checkpoint / "model.safetensors").write_bytes(b"fixture")
+
+    if spec is None:
+        spec = rfd4_spec(cif, hotspots=[3] if hotspots is None else None)
+    template = root / "condition_spec.yaml"
+    template.write_text(yaml.safe_dump(spec, sort_keys=False))
+
+    general_path = root / "general.yaml"
+    general_path.write_text(yaml.safe_dump({
+        "schema_version": 1,
+        "campaign": {"name": "test-campaign"},
+        "target": {
+            "name": "test-target",
+            "sequence_fasta": str(fasta),
+            "chain_id": "A",
+            "hotspots": ["A3"] if hotspots is None else hotspots,
+            "structure_cif": str(cif),
+        },
+        "cluster": {
+            "executor": "slurm",
+            "account": "test-account",
+            "default_partition": "test-gpu",
+        },
+    }, sort_keys=False))
+
+    rfd4 = {
+        "schema_version": 1,
+        "name": "rfd4-proteina-test",
+        "tool": "rfd4_proteina",
+        "spec": {"template": str(template)},
+        "sampling": {"jobs": 1, "designs_per_job": 4, "batch_size": 2, "seed_base": 100},
+        "runtime": {
+            "container": str(container),
+            "checkpoint_dir": str(checkpoint),
+            "checkpoint_revision": "a06e2509c7033b010fc43614e9fd840303588502",
+            "recycle_strategy": "high/front_loaded",
+            "compile_lengths": [16],
+            "node_tmp_root": str(root / "nodetmp"),
+        },
+        "resources": {"gpus": 1, "cpus": 8, "memory_gb": 64, "walltime": "06:00:00"},
+    }
+    for section, values in overrides.items():
+        rfd4[section].update(values)
+    (root / "nodetmp").mkdir(exist_ok=True)
+
+    model_path = root / "rfd4_proteina.yaml"
+    model_path.write_text(yaml.safe_dump(rfd4, sort_keys=False))
+    return general_path, model_path
+
+@pytest.fixture
+def rfd4_configs(tmp_path: Path) -> tuple[Path, Path]:
+    return write_rfd4_configs(tmp_path)
+
+def write_rfd4_task(
+    run_dir: Path,
+    task_id: int,
+    *,
+    designs: int | None = None,
+    table: str | None = None,
+    status: dict | None = None,
+    structures: bool = True,
+    example: str = RFD4_EXAMPLE,
+) -> Path:
+    """One RFD4 task directory: the metrics table, and a CIF per design it names.
+
+    No status.json unless asked for: RFD4 does not write one, and a fixture that did would hide
+    the fact that the harness records the outcome around the process.
+    """
+    task_dir = run_dir / "tasks" / f"{task_id:04d}"
+    metrics = task_dir / "inference_metrics"
+    metrics.mkdir(parents=True, exist_ok=True)
+
+    if table is None:
+        lines = (RFD4_FIXTURE / "per_example_metrics.csv").read_text().splitlines(True)
+        rows = lines[1:] if designs is None else lines[1 : designs + 1]
+        table = "".join([lines[0], *rows])
+    (metrics / "per_example_metrics.csv").write_text(table)
+
+    if structures:
+        import csv as _csv
+
+        source = (RFD4_FIXTURE / f"{example}_0_generated.cif").read_text()
+        with (metrics / "per_example_metrics.csv").open(newline="") as handle:
+            for row in _csv.DictReader(handle):
+                example_id = (row.get("example_id") or "").strip()
+                if not example_id:
+                    continue
+                design_dir = task_dir / "inference_samples" / example_id
+                design_dir.mkdir(parents=True, exist_ok=True)
+                (design_dir / f"{example_id}_generated.cif").write_text(source)
+
+    if status is not None:
+        (task_dir / "status.json").write_text(json.dumps(status))
+    return task_dir

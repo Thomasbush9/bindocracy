@@ -26,6 +26,7 @@ from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
 from bindocracy.tools.base import ToolPlugin
+from bindocracy.tools.freebindcraft import template
 from bindocracy.tools.freebindcraft.adapter import FreeBindCraftOutputAdapter
 from bindocracy.tools.freebindcraft.config import FreeBindCraftConfig
 from bindocracy.tools.freebindcraft.launch import (
@@ -40,6 +41,7 @@ from bindocracy.tools.freebindcraft.preflight import (
 
 
 class FreeBindCraftPlugin(ToolPlugin):
+    authoring = template
     tool = "freebindcraft"
     config_type = FreeBindCraftConfig
     adapter_type = FreeBindCraftOutputAdapter

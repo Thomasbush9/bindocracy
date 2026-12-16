@@ -7,12 +7,13 @@ from typing import TYPE_CHECKING, Any
 
 from bindocracy.kits.models import KitError
 from bindocracy.kits.resolve import KitLock, load_lock, verify_lock
+from bindocracy.paths import DRIVER_ROOT
 
 if TYPE_CHECKING:
     from bindocracy.tools.optimize.config import OptimizeConfig
 
 
-_DRIVER = Path(__file__).resolve().parents[3] / "drivers" / "optimize" / "run_optimizer.py"
+_DRIVER = DRIVER_ROOT / "optimize" / "run_optimizer.py"
 _OWNED = frozenset({"script", "args", "inputs", "loss_models", "metrics", "driver_script", "kit_lock"})
 
 

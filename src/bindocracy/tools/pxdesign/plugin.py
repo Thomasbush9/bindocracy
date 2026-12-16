@@ -20,6 +20,7 @@ from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
 from bindocracy.tools.base import ToolPlugin
+from bindocracy.tools.pxdesign import template
 from bindocracy.tools.pxdesign.adapter import (
     DESIGN_OUTPUTS,
     SUMMARY_FILE,
@@ -31,6 +32,7 @@ from bindocracy.tools.pxdesign.preflight import PXDesignPreflight, preflight_pxd
 
 
 class PXDesignPlugin(ToolPlugin):
+    authoring = template
     tool = "pxdesign"
     config_type = PXDesignConfig
     adapter_type = PXDesignOutputAdapter

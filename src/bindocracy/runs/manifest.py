@@ -29,6 +29,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict
 
 from bindocracy.config.load import LoadedConfigs, sha256_file
+from bindocracy.paths import CHECKOUT_ROOT
 from bindocracy.runs.inputs import InputDigest, TargetDigest, digest_of
 from bindocracy.store.records import ConfigRecord, RunKind, RunRecord, new_id, utc_now
 
@@ -183,10 +184,67 @@ class RunManifest(ManifestModel):
                     f"run {self.run_id} kit lock no longer verifies: {error}"
                 ) from error
 
+    @property
+    def parent_run_id(self) -> str | None:
+        """Exact source UUID, including pre-parent-field frozen campaign runs."""
+        parent = self.workflow.get("parent_run_id")
+        if parent is not None:
+            if not isinstance(parent, str) or not parent:
+                raise ManifestError("invalid frozen parent run UUID")
+            return parent
+        if self.kind != RunKind.EVALUATE:
+            return None
+        binding = self.directory / "campaign-binding.json"
+        if binding.is_symlink():
+            raise ManifestError(f"source provenance must not follow symlinks: {binding}")
+        if not binding.is_file():
+            return None  # Native scoring may deliberately pool several source runs.
+        from bindocracy.campaign.plan import load_plan
+
+        plan_dir = Path(json.loads(binding.read_text())["plan_dir"])
+        if any(path.is_symlink() for path in (plan_dir / "plan.json", plan_dir, *plan_dir.parents)):
+            raise ManifestError("frozen scoring plan must not follow symlinks")
+        plan = load_plan(plan_dir / "plan.json", verify=False)
+        launch = plan.get("launch")
+        if launch is None:
+            return None
+        if (launch["stage"] != "score" or launch["run_id"] != self.name
+                or len(plan["runs"]) != 1
+                or plan["runs"][0]["manifest"] != str(self.directory / MANIFEST_NAME)
+                or plan.get("artifacts", {}).get(str(self.directory / MANIFEST_NAME))
+                != sha256_file(self.directory / MANIFEST_NAME)):
+            raise ManifestError("frozen scoring plan disagrees with native run identity")
+        source = launch.get("parent_run_id")
+        if not source or source in {".", ".."} or Path(source).name != source:
+            raise ManifestError("frozen scoring plan has no exact source execution")
+        root = Path(plan["database"]).parent
+        directory = root / "runs" / source
+        manifest_path = directory / "results" / source / MANIFEST_NAME
+        source_plan_path = directory / "plan" / "plan.json"
+        for path in (binding, plan_dir / "plan.json", manifest_path, source_plan_path):
+            if any(component.is_symlink() for component in (path, *path.parents)):
+                raise ManifestError(f"source provenance must not follow symlinks: {path}")
+        source_plan = load_plan(source_plan_path, verify=False)
+        identity = source_plan.get("launch") or {}
+        if (identity.get("run_id") != source or identity.get("stage") != "design"
+                or identity.get("campaign") != launch["campaign"]
+                or identity.get("target") != launch["target"]
+                or source_plan["database"] != plan["database"]
+                or source_plan["runs"][0]["manifest"] != str(manifest_path)
+                or source_plan.get("artifacts", {}).get(str(manifest_path)) != sha256_file(manifest_path)):
+            raise ManifestError("source execution is not bound to the same frozen campaign")
+        parent_manifest = RunManifest.read(manifest_path)
+        if (parent_manifest.name != source or parent_manifest.kind != RunKind.GENERATE
+                or parent_manifest.directory != manifest_path.parent
+                or parent_manifest.tool != identity.get("tool")):
+            raise ManifestError("source manifest disagrees with frozen source identity")
+        return parent_manifest.run_id
+
     def to_run_record(self) -> RunRecord:
         """The run row this manifest describes, before any output is parsed."""
         return RunRecord(
             run_id=self.run_id,
+            parent_run_id=self.parent_run_id,
             name=self.name,
             tool=self.tool,
             kind=self.kind,
@@ -380,9 +438,11 @@ def _write_atomic(path: Path, text: str) -> None:
 
 def _code_revision() -> str | None:
     """The bindocracy commit that planned this run, when there is one."""
+    if CHECKOUT_ROOT is None:
+        return None
     try:
         result = subprocess.run(
-            ["git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD"],
+            ["git", "-C", str(CHECKOUT_ROOT), "rev-parse", "HEAD"],
             capture_output=True,
             text=True,
             check=True,

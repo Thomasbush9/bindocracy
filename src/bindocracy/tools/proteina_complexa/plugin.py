@@ -20,6 +20,7 @@ from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
 from bindocracy.tools.base import ToolPlugin
+from bindocracy.tools.proteina_complexa import template
 from bindocracy.tools.proteina_complexa.adapter import ProteinaComplexaOutputAdapter
 from bindocracy.tools.proteina_complexa.config import ProteinaComplexaConfig
 from bindocracy.tools.proteina_complexa.launch import (
@@ -41,6 +42,7 @@ SEQUENCE_TYPES = ("self",)
 
 
 class ProteinaComplexaPlugin(ToolPlugin):
+    authoring = template
     tool = "proteina_complexa"
     config_type = ProteinaComplexaConfig
     adapter_type = ProteinaComplexaOutputAdapter

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -101,20 +102,32 @@ class Slurm:
                 "--parsable2",
                 "--starttime",
                 local_start,
-                "--format=JobIDRaw,State,Comment%256",
+                "--format=JobIDRaw,State,Comment%256,Reason%256,Elapsed",
             ]
         )
-        queue = self._call(["squeue", *args, "--noheader", "--format=%i|%T|%k"])
+        queue = self._call(["squeue", *args, "--noheader", "--format=%i|%T|%k|%R|%M"])
         rows = {}
         for line in (accounting + "\n" + queue).splitlines():
             fields = line.strip().split("|")
             if len(fields) >= 3 and re.fullmatch(r"[1-9][0-9]*", fields[0]):
                 job_id, state, tag = fields[:3]
-                rows[job_id] = {
+                normalized_state = state.split()[0].rstrip("+")
+                row = {
                     "id": job_id,
-                    "state": state.split()[0].rstrip("+"),
+                    "state": normalized_state,
                     "tag": tag.strip(),
                 }
+                if len(fields) > 3:
+                    reason = fields[3].strip()
+                    # squeue's %R is a node list once a job is running.
+                    row["reason"] = (
+                        reason.strip("()")
+                        if normalized_state == "PENDING" and reason not in {"", "None", "Unknown"}
+                        else None
+                    )
+                if len(fields) > 4:
+                    row["elapsed"] = fields[4].strip() or None
+                rows[job_id] = row
         return list(rows.values())
 
     def cancel(self, job_id):
@@ -249,11 +262,17 @@ def _directory(plan):
 
 
 @contextlib.contextmanager
-def _locked(plan):
+def _locked(plan, *, blocking=True):
     directory = _directory(plan)
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / "journal.lock").open("a") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except BlockingIOError:
+            if blocking:
+                raise
+            yield None
+            return
         yield directory
 
 
@@ -280,10 +299,15 @@ def _atomic(path, value):
 def _read(plan):
     path = _directory(plan) / "journal.json"
     if not path.exists():
-        return {"schema_version": 1, "digest": plan["digest"], "attempts": []}
+        return {
+            "schema_version": 1, "digest": plan["digest"], "attempts": [],
+            **({"launch": plan["launch"]} if plan.get("launch") is not None else {}),
+        }
     journal = json.loads(path.read_text())
     if journal["digest"] != plan["digest"]:
         raise CampaignError("journal belongs to a different frozen plan")
+    if journal.get("launch") != plan.get("launch"):
+        raise CampaignError("journal belongs to a different launch")
     return journal
 
 
@@ -298,6 +322,27 @@ def _attempt(journal, attempt_id):
     raise CampaignError("unknown controller attempt")
 
 
+def _name_field(value, limit=20):
+    value = str(value)
+    clean = re.sub(r"[^A-Za-z0-9.-]+", "-", value).strip(".-") or "x"
+    if clean != value or len(clean) > limit:
+        suffix = sha256(value.encode()).hexdigest()[:12]
+        clean = f"{clean[:limit - 13]}-{suffix}"
+    return clean
+
+
+def _job_name(launch, role, task=None):
+    """Bounded display name only; scheduler comments remain the exact identity."""
+    fields = [
+        launch["campaign"], launch["tool"], launch["config"], launch["run_id"],
+        "controller" if role == "controller" else launch["stage"],
+    ]
+    name = "bd__" + "__".join(_name_field(value) for value in fields)
+    if task is not None:
+        name += "__" + _name_field(f"t{task}", limit=14)
+    return name
+
+
 def _intent(plan, attempt, role, **association):
     token = uuid4().hex
     entry = {
@@ -308,6 +353,17 @@ def _intent(plan, attempt, role, **association):
         "state": "UNKNOWN",
         **association,
     }
+    if plan.get("launch") is not None:
+        entry.update(
+            launch=plan["launch"],
+            stage="controller" if role == "controller" else plan["launch"]["stage"],
+            job_name=_job_name(plan["launch"], role, association.get("task")),
+            gpus=(
+                plan["site"]["controller"]["gpus"] if role == "controller"
+                else next(run["resources"]["gpu"] for run in plan["runs"]
+                          if run["name"] == association["run"])
+            ),
+        )
     attempt["jobs"].append(entry)
     if plan.get("attempt_id"):
         import hashlib
@@ -316,7 +372,7 @@ def _intent(plan, attempt, role, **association):
     return entry
 
 
-def _reconcile(plan, journal, scheduler):
+def _reconcile(plan, journal, scheduler, *, persist=True):
     if not journal["attempts"]:
         return
     rows = scheduler.snapshot(journal["attempts"][0]["created_at"])
@@ -334,9 +390,14 @@ def _reconcile(plan, journal, scheduler):
                 if job["id"] is not None and job["id"] != match["id"]:
                     raise CampaignError("scheduler identity changed for a recorded intent")
                 job.update(id=match["id"], state=match["state"])
+                for key in ("reason", "elapsed"):
+                    if key in match:
+                        job[key] = match[key]
+                if match["state"] != "PENDING":
+                    job.pop("reason", None)
                 job["scheduler_confirmed"] = True
                 job.pop("error", None)
-                ledger = _benchmark_ledger(plan)
+                ledger = _benchmark_ledger(plan) if persist else None
                 if ledger is not None:
                     ledger.record_job(job["tag"], match["id"], tag=job["tag"], state=job["state"])
                     if job["state"] in _TERMINAL and hasattr(scheduler, "accounting"):
@@ -345,7 +406,9 @@ def _reconcile(plan, journal, scheduler):
                             ledger.reconcile(job["tag"], scheduler_id=match["id"], tag=job["tag"], **accounting)
             elif job["state"] not in _TERMINAL:
                 job["state"] = "UNKNOWN"
-    _save(plan, journal)
+                job.pop("reason", None)
+    if persist:
+        _save(plan, journal)
 
 
 def _artifacts(plan):
@@ -358,6 +421,8 @@ def _artifacts(plan):
                 {
                     "name": run["name"],
                     "tasks": [],
+                    "task_counts": {},
+                    "task_state": "incomplete",
                     "ingested": False,
                     "generation_complete": False,
                     "error": str(error),
@@ -365,6 +430,8 @@ def _artifacts(plan):
             )
             continue
         tasks = []
+        counts = {}
+        successful = 0
         for task in manifest.tasks:
             try:
                 status = read_task_status(manifest.path(task.status))
@@ -373,17 +440,26 @@ def _artifacts(plan):
                     state = "invalid"
             except (RuntimeError, OSError):
                 state = "invalid"
+            output_exists = manifest.path(task.designs).is_file()
+            counts[state] = counts.get(state, 0) + 1
+            successful += state == "succeeded" and output_exists
             tasks.append(
                 {
                     "task": task.task_id,
                     "status": state,
-                    "output_exists": manifest.path(task.designs).is_file(),
+                    "output_exists": output_exists,
                 }
             )
         result.append(
             {
                 "name": run["name"],
                 "tasks": tasks,
+                "task_counts": counts,
+                "task_state": (
+                    "succeeded" if successful == len(tasks) else
+                    "partial" if successful or counts.get("partial") else
+                    "failed" if counts.get("failed") else "incomplete"
+                ),
                 "ingested": (manifest.directory / "ingested.json").is_file(),
                 "generation_complete": (manifest.directory / "generation.done").is_file(),
             }
@@ -405,7 +481,8 @@ def _view(plan, journal):
         elif latest["cancel_requested"]:
             state = "cancelled"
         elif all(job["state"] == "COMPLETED" for job in jobs) and all(
-            run["generation_complete"] and run["ingested"] for run in artifacts
+            run["generation_complete"] and run["ingested"] and run["task_state"] == "succeeded"
+            for run in artifacts
         ):
             state = "completed"
         else:
@@ -423,7 +500,18 @@ def status(plan_path, *, scheduler=None, _expected_digest=None):
         raise CampaignError("plan changed after broker validation")
     with _locked(plan):
         journal = _read(plan)
-        _reconcile(plan, journal, scheduler or Slurm())
+        try:
+            _reconcile(plan, journal, scheduler or Slurm())
+        except (CampaignError, OSError, subprocess.SubprocessError) as error:
+            if plan.get("launch") is None:
+                raise
+            view = _view(plan, journal)
+            view.update(state="unknown", scheduler_error=str(error))
+            for attempt in view["attempts"]:
+                for job in attempt["jobs"]:
+                    job.update(last_known_state=job["state"], state="UNKNOWN",
+                               scheduler_confirmed=False, reason=None)
+            return view
         return _view(plan, journal)
 
 
@@ -438,7 +526,7 @@ def _controller_args(plan, entry, script):
     controller = plan["site"]["controller"]
     args = [
         "--parsable",
-        f"--job-name=bd-controller-{entry['token']}",
+        f"--job-name={entry.get('job_name', 'bd-controller-' + entry['token'])}",
         f"--comment={entry['tag']}",
         "--export=ALL",
         "--nodes=1",
@@ -725,6 +813,7 @@ def worker_submit(plan_path, attempt_id, args, *, scheduler=None):
     if len(association) != 1:
         raise CampaignError(f"unrecognized worker identity: {comment!r}")
     wrapped = _option(args, "--wrap")
+    executor_job_name = _option(args, "--job-name")
     qos = plan["site"].get("worker_qos")
     if qos:
         if any(arg == "-q" or arg.startswith("-q") and not arg.startswith("--") for arg in args):
@@ -737,6 +826,11 @@ def worker_submit(plan_path, attempt_id, args, *, scheduler=None):
         if any(job.get("run") == run and job.get("task") == task for job in attempt["jobs"]):
             raise CampaignError("worker already has a submission intent in this attempt")
         entry = _intent(plan, attempt, "worker", run=run, task=task)
+        if "job_name" in entry:
+            entry["display_name"] = entry["job_name"]
+        # The Slurm executor queries completions by its workflow UUID job name.
+        # Keep that scheduler identity; readable launch identity belongs in the journal.
+        entry["job_name"] = executor_job_name
         _save(plan, journal)
         verify = shlex.join(
             [

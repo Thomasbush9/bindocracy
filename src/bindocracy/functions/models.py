@@ -30,12 +30,13 @@ from pydantic import Field, model_validator
 
 from bindocracy.adapters.scoring import MetricSpec, registered_keys, spec_for
 from bindocracy.config.models import ConfigModel
+from bindocracy.paths import DRIVER_ROOT
 from bindocracy.store.records import MetricDirection
 
 # What a custom script can be handed per design. `structure` requires a saved
 # pose, so a function asking for it is skipped for designs that have none
 # rather than being fed a null path.
-FunctionInputKind = Literal["sequence", "structure", "target_sequence"]
+FunctionInputKind = Literal["sequence", "structure", "target_sequence", "interface_pae"]
 
 
 class MetricDeclaration(ConfigModel):
@@ -91,8 +92,18 @@ class ScoringFunction(ConfigModel):
     # takes options.
     args: tuple[str, ...] = ()
     inputs: tuple[FunctionInputKind, ...] = ("sequence",)
+    # Aliases that must be bound to exact run/metric/replicate inputs before launch.
+    required_metrics: tuple[str, ...] = ()
+    # Conditional measurements may be absent, never fabricated as zero.
+    optional_metrics: tuple[str, ...] = ()
     timeout_seconds: int = Field(default=3600, ge=1)
     prefix: MetricPrefix = "function"
+
+    @model_validator(mode="after")
+    def sidecar_requires_structure(self) -> Self:
+        if "interface_pae" in self.inputs and "structure" not in self.inputs:
+            raise ValueError("interface_pae requires structure input")
+        return self
 
     @property
     def specs(self) -> dict[str, MetricSpec]:  # pragma: no cover - overridden
@@ -237,7 +248,8 @@ BUILTIN_FUNCTIONS: dict[str, dict] = {
     },
     "epitope": {
         "script": "epitope_metrics.py",
-        "inputs": ("structure", "sequence"),
+        "inputs": ("structure", "sequence", "interface_pae"),
+        "optional_metrics": ("ipdae_epitope",),
         # Geometry off one model's pose: prefix by that model, not by this
         # function, or two models' disagreement collapses into one column.
         "prefix": "source_model",
@@ -248,7 +260,7 @@ BUILTIN_FUNCTIONS: dict[str, dict] = {
     },
 }
 
-BUILTIN_SCRIPT_DIR = Path(__file__).resolve().parents[3] / "drivers" / "functions"
+BUILTIN_SCRIPT_DIR = DRIVER_ROOT / "functions"
 
 
 def builtin(name: str, **overrides) -> BuiltinFunction:

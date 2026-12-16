@@ -1,0 +1,557 @@
+# Install Bindocracy on Slurm
+
+Bindocracy 0.2.0a11 requires Python 3.12+, Slurm and Singularity. The wheel includes
+plugins, campaign templates, structural scoring drivers and the execution backend;
+containers, weights and some generator-specific drivers are separate assets.
+Built-in scorer presets need no source checkout or host Torch installation.
+This alpha is distributed as a wheel, not yet on PyPI.
+
+## 1. Install or upgrade
+
+`RELEASE` is the directory containing the wheel and tested `constraints.txt`.
+It is only a convenience for installation, not a runtime environment variable.
+Choose one installer:
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
+  "$RELEASE/bindocracy-0.2.0a11-py3-none-any.whl"
+source .venv/bin/activate
+```
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
+  "$RELEASE/bindocracy-0.2.0a11-py3-none-any.whl"
+source .venv/bin/activate
+```
+
+To upgrade an existing environment, omit its creation and repeat its install
+command. Do not upgrade while jobs or frozen plans depend on that environment.
+Both the environment and campaign directories must be visible from compute nodes.
+Activate the environment in later shells; no `BINDOCRACY_*` exports are needed.
+
+```bash
+bindocracy check-install
+```
+
+This checks the installed package, required executables and any discovered project
+assets. It does not submit jobs or claim GPU/model qualification. Installation
+and campaign directories must be on a filesystem visible to compute nodes.
+
+## 2. Set up project paths and tools once
+
+```bash
+bindocracy setup --account YOUR_ACCOUNT \
+  --gpu-partition YOUR_GPU_PARTITION --cpu-partition YOUR_CPU_PARTITION
+```
+
+Without those flags, a terminal asks only for the missing account and partition
+choices. The project defaults to the current directory, images to `./images`,
+and execution to one worker/one GPU at a time. The CPU controller inherits the
+account and defaults to 1 CPU, 2 GiB and two hours. Worker resources are separate.
+Use `--images-dir /shared/assets` to link an existing shared directory instead.
+Nothing is copied or downloaded during setup.
+
+For Kempner, use account `kempner_bsabatini_lab`, GPU partition `kempner_h100`
+and CPU partition `test`; do not add a GPU-only QoS to the CPU controller.
+
+A complete or partial YAML remains supported:
+
+```bash
+bindocracy setup --config setup.yaml --project-dir "$PWD"
+```
+
+Relative YAML paths use that file's directory; use literal paths, not shell
+variables. Missing cluster choices are prompted in a terminal. `--non-interactive`
+and `--json` report missing choices instead. Explicit settings are preserved;
+`--max-workers` and `--max-gpus` set campaign admission defaults. Re-running setup
+with explicit flags changes only those project defaults.
+
+Saved `bindocracy.yaml` contains:
+
+- `project_dir`: target registrations and campaign registry.
+- `images_dir`: shared or local images; no image copy is required.
+- `cluster`: default worker account and GPU partition.
+- `resources`: default resources **per worker**.
+- `site`: CPU controller defaults, maximum concurrent workers and total GPU budget.
+  Optional `worker_qos` applies only to workers.
+- `tools`: selected generators' and evaluators' installation paths and model defaults.
+  Use `tools: {}` to initialize a project before obtaining its first model assets.
+
+Cluster and resource defaults are inherited when creating a campaign. Missing
+tool installation settings can be linked afterward; explicit campaign/launch
+overrides win. Frozen runs never change. Setup recognizes
+`images_dir/TOOL.sif` and `images_dir/TOOL/TOOL.sif`; an explicit
+`runtime.container` supports differently named shared images. It validates paths,
+SIF headers and plugin-specific requirements such as RFD4 checkpoint staging and
+revision. `tools-list` separates registered plugins from locally validated assets.
+`tools-describe TOOL` explains model fields; `config schema project` exports the
+project schema.
+
+Setup does not execute containers, test CUDA, probe scheduler admission, download
+weights or submit jobs. Re-running setup changes project defaults without
+changing existing campaigns or target registrations.
+
+### Link or install tools
+
+Plugins are shipped Python interfaces; installations supply their images,
+weights and wrappers. Discover recipes and inspect their requirements:
+
+```bash
+bindocracy tools-catalog
+bindocracy tools-catalog scorer-local
+bindocracy tools-catalog --schema
+```
+
+Link an existing installation without copying it:
+
+```bash
+bindocracy tools-link rfd4-local --directory /path/to/previous-bindocracy-project
+bindocracy tools-link scorer-local --directory /shared/assets --accept-license
+bindocracy tools-list
+bindocracy tools-describe rfd4_proteina
+bindocracy check-install
+```
+
+A previous project supplies its registered runtime paths. An asset directory uses
+the finite `locations` declared in the recipe; no recursive cluster scan occurs.
+With no `--directory` or `--asset`, linking looks in the current project's
+`images_dir`. Ambiguous/missing paths produce an explicit `--asset ID=PATH`
+instruction rather than choosing arbitrarily. Relative asset paths use the
+working directory. For nonstandard layouts:
+
+```bash
+bindocracy tools-link rfd4-local \
+  --asset image=/shared/rfd4-proteina-cu13.sif --asset weights=/shared/rfd4-weights \
+  --set runtime.checkpoint_revision=YOUR_ACTUAL_CHECKPOINT_COMMIT
+```
+
+The shared scoring recipe requires the user's license acknowledgement. Its weights
+directory must contain the chosen model's weights; directory existence is not
+model qualification. Scratch is created in the new project, not inherited from
+another user's scratch directory. An explicit `--set runtime.scratch=PATH`
+overrides that default. `chai1-0.6.1` also supports directory linking.
+
+For a missing RFD4 checkpoint, download verified public weights and reuse an image:
+
+```bash
+bindocracy tools-catalog rfd4-weights
+bindocracy tools-install rfd4-weights --asset image=/path/to/rfd4-proteina-cu13.sif
+```
+
+For a missing RFD4 image and checkpoint, download the pinned public runtime
+and weights (about 5.8 GB; no container-building permissions needed):
+
+```bash
+bindocracy tools-catalog rfd4-cu13-runtime
+bindocracy tools-install rfd4-cu13-runtime
+```
+
+This is the shortest public installation route on a compatible Linux x86_64 GPU
+cluster. The image and checkpoint have separate immutable revisions and SHA-256
+pins. Internet access and enough space in `images_dir` are required.
+
+Alternatively, inspect the pinned source-build recipe. Inside a permitted CPU
+build allocation:
+
+```bash
+bindocracy tools-catalog rfd4-cu13
+bindocracy tools-install rfd4-cu13 --allow-build --fakeroot
+```
+
+CUDA 13 execution needs a compatible host driver. Building requires your site's
+Singularity/Apptainer build permissions; an allocation does not grant them. The
+source commit and checkpoint hashes are pinned, but upstream build dependencies
+are resolved at build time: this is not a bit-reproducible container. A reviewed
+custom recipe can be used in the same way: `tools-install recipe.yaml`.
+
+For a new public Boltz2 scoring installation, inspect `scorer-mosaic-boltz2`.
+Inside a permitted CPU build allocation:
+
+```bash
+bindocracy tools-catalog scorer-mosaic-boltz2
+bindocracy tools-install scorer-mosaic-boltz2 --allow-build --fakeroot
+```
+
+This builds a Boltz2-only runtime from public, pinned Mosaic, Boltz and Joltz
+sources and downloads the Boltz2 confidence checkpoint and molecular dictionaries.
+No private repositories or previous cluster image are needed. The recipe declares
+its complete container definition; it does not use Mosaic's all-model installer.
+Python package versions come from the pinned Mosaic lockfile, with CPU Torch for
+checkpoint loading and JAX CUDA 12 for prediction. The Ubuntu base, system packages
+and Python build tooling are resolved at build time, so the image is not
+bit-reproducible.
+
+Allow about 40 GB of build space plus the installed image and 4.5 GB of
+weights/dictionaries. The wrapper is checksum-verified and made executable;
+the molecular archive is bounded and refuses links and unsafe paths. This recipe
+does not install other Mosaic backends or notebook interfaces. Its code and
+weights are MIT-licensed; bundled dependencies retain their own terms. Build-time
+imports do not qualify GPU prediction; execution needs a compatible CUDA 12 host
+driver and a separate real scoring run.
+
+`tools-install` obtains declared assets and registers their validated settings
+with the predefined plugin. `--root DIRECTORY` selects installation storage.
+`--asset ID=PATH` supplies assets declared as `local`. To link all of a recipe's
+assets instead of acquiring them, use `tools-link` with a previous project, the
+installed content directory, or explicit assets. Grouped weights must retain the
+recipe's relative layout under one directory; use a local-directory recipe such
+as `scorer-local` for a different layout.
+License-gated recipes require the user's explicit `--accept-license`.
+
+Source builds additionally require `--allow-build`. Run them in an appropriate
+Slurm allocation, not a login shell. A deliberately selected non-Slurm build host
+can use `--allow-build --local-build`; this is not a local campaign executor.
+`--builder singularity|apptainer` selects the builder and `--fakeroot` explicitly
+requests its supported unprivileged build mode. Bindocracy does not run `sudo`,
+submit build jobs or provide a sandbox for hostile build definitions.
+
+The catalog distinguishes existing-asset linking, verified downloads and source
+builds. It does not promise a public prebuilt image or an automatic installer for
+every registered model. In particular, `scorer-local` links an existing scoring
+installation; its model weights and wrapper must already be available.
+Never substitute guessed URLs or hashes.
+
+### Recipe contract for users and agents
+
+`tools-catalog --schema` is the authoritative versioned JSON Schema. A recipe has
+`schema_version: 1`, an `id`, `version`, registered `tool`, description, license,
+assets, bindings and optional runtime settings.
+
+| Asset type | Required acquisition information |
+|---|---|
+| `local` | Asset ID and kind (`sif`, `file`, or `directory`); explicit `--asset` or optional relative `locations` for directory discovery |
+| `download` | ID, kind, relative destination `path`, HTTPS `url`, SHA-256; optional `executable: true` for a trusted wrapper |
+| `archive` | ID, directory destination `path`, HTTPS tar `url`, SHA-256, required `strip_prefix`, `max_files`, and `max_bytes` |
+| `build` | ID, SIF destination `path`, HTTPS `repository`, full commit `revision`, relative `definition`; optional inline `definition_contents` creates a new file there in the private checkout, never overwriting source files |
+
+For archives, `max_files` bounds both tar members and materialized files/directories,
+including implicit parent directories. `max_bytes` bounds regular-file content
+bytes. Links, special files and path traversal are rejected.
+
+`bindings` maps plugin runtime path fields to asset IDs. A directory binding
+(`{directory: relative-directory}`) groups downloaded weight files.
+`settings` supplies runtime text fields, not scientific protocol overrides.
+Recipes cannot replace plugin code, install an unknown plugin or silently modify
+a user's model configuration. Unknown fields and unsafe paths are rejected.
+Repeat installation reuses matching recorded assets; conflicting project settings
+or existing installations are not silently overwritten.
+
+Agents must review build definitions and license terms, verify actual upstream
+URLs/revisions/checksums, and report whether testing was static or a real model
+execution. See [Adding a tool](adding-a-tool.md) for plugin and parser requirements.
+The existing `assets fetch` remains a low-level explicit image import; it does not
+register the full installation or obtain undeclared dependencies.
+
+## 3. Register a target
+
+```bash
+bindocracy target-add gfp --directory /shared/targets/gfp \
+  --structure gfp.cif --fasta gfp.fasta --chain A --hotspots A67
+```
+
+Paths and residue 67 above are examples; use your actual files and justified
+**author-numbered** hotspots. Files may remain in a shared target directory.
+Registration discovers files when unambiguous, asks otherwise, and can derive
+FASTA from the selected structure. `--hotspots ''` explicitly selects none.
+The manifest is `targets/gfp.yaml`; original input paths must remain accessible.
+An existing target registration is never silently overwritten.
+
+## 4. Create one target-scoped campaign
+
+```bash
+bindocracy new-campaign gfp-a67 --target gfp --hotspots A67 \
+  --tools rfd4_proteina --binder-length 80
+cd gfp-a67
+```
+
+Select multiple configured generators with `--tools rfd4_proteina,boltzgen`, or
+start without tools and add configurations later. Generator templates cover
+Mosaic, BoltzGen, BindCraft2, FreeBindCraft, Genie3, PXDesign, Protein Hunter,
+Proteina-Complexa and RFD4-Proteina. Each retains its model-specific input rules.
+
+```text
+gfp-a67/
+  campaign.yaml                   # one target and inherited campaign defaults
+  launches/
+    rfd4_proteina/config.yaml      # one editable tool configuration and its resources
+  runs/                           # created when a run is prepared
+    r0001/
+      manifest.json               # campaign/target/tool/config/run identity
+      inputs/                     # authoring snapshots and generated native inputs
+      plan/plan.json              # frozen, approved execution plan
+      results/r0001/              # task outputs, logs, collection and ingestion records
+  campaign.duckdb                  # created by result ingestion
+```
+
+Edit `campaign.yaml` for the campaign target/epitope and concurrency limits. Edit
+`launches/rfd4_proteina/config.yaml` for binder length, sampling, model settings and
+that launch's worker account/partition/GPU/CPU/memory/time. No duplicate native
+hotspot file needs editing. Native inputs are regenerated when checking/planning.
+For example, integer `67` or string `A67` is normalized using the selected chain.
+
+The campaign's target identity and source-file contents are fixed after its first
+run. Each launch can override hotspots for a different patch on that same target.
+Tool settings and worker resources remain editable for later runs; previous
+snapshots/results are never overwritten. Scorers use the source run's frozen
+hotspots, not whatever is currently in a generator's YAML.
+
+Add another configuration for the same target:
+
+```bash
+bindocracy launch-add patch-68 --tool rfd4_proteina --binder-length 100 \
+  --hotspots A68 --gpus 1 --cpus 8 --memory-gb 64 --walltime 01:00:00
+```
+
+Campaign creation also accepts partial YAML overrides with `--config` and `--site`.
+Resource precedence remains project defaults → project tool settings → campaign
+defaults → campaign tool settings → explicit CLI options. Worker `--account` and
+`--partition` never replace the inherited CPU controller settings.
+
+## 5. Check, launch and inspect
+
+```bash
+bindocracy launch-check rfd4_proteina
+bindocracy run rfd4_proteina
+# Or launch every generation configuration through a persistent CPU controller:
+bindocracy run --all
+bindocracy status
+bindocracy status --tool rfd4_proteina --config rfd4_proteina
+```
+
+`launch-check` validates generated native inputs and resource requests without
+submitting. It does not certify scheduler access or model execution.
+`run` uses the inherited CPU controller partition for a small planning allocation,
+then displays the workload and asks before submitting target jobs. Within an
+existing allocation it prepares locally. With one configuration, plain `run`
+selects it; with several, it asks which to use. No SHA copying is needed.
+
+Each invocation prepares a **new** run, even for the same configuration. Declining
+submission leaves that run `WAITING`: prepared, **not queued in Slurm**. Status
+rather than repeating `run` is the way to inspect an existing execution.
+Campaign-wide concurrency/GPU admission refuses another submission while capacity
+is occupied or uncertain. Prepared standalone runs are not automatically queued
+for later. `run --all` instead creates a persistent sequential generation pipeline:
+it runs each selected generation configuration, including every task requested by
+its sampling settings, and advances only after successful collection/ingestion.
+It survives closing the terminal and respects campaign worker/GPU ceilings.
+It does not include scorer configurations or make autonomous scientific choices.
+
+Status groups target/campaign and shows tool, configuration, run, stage, actual
+Slurm IDs, state, GPUs, elapsed time and available pending/failure reasons.
+Controller Slurm names are structured and bounded. Worker Slurm names retain the
+executor's workflow UUID: Snakemake needs it to recognize completion and submit
+the next task. Readable worker labels and complete launch identity live in the
+journal and `bindocracy status`, not in the worker's Slurm name. Missing
+scheduler evidence is `UNKNOWN`, never assumed complete. `NO_COLOR` disables
+terminal color; redirected output is plain text; `--json` is for programs.
+Project-directory status lists registered campaigns without recursively scanning
+large shared filesystems.
+
+### Agent/noninteractive interface
+
+```bash
+bindocracy --json launch-plan rfd4_proteina --on-compute
+bindocracy launch-submit r0001 --approve 'sha256:EXACT_RETURNED_PLAN_DIGEST'
+bindocracy --json status --config rfd4_proteina
+```
+
+Use the returned run ID and **plan** digest, not a design-set digest.
+`--on-compute` uses saved CPU controller settings; omit it to prepare on the current
+host. This is useful when DuckDB/filesystem locks are unsuitable on login nodes.
+Repeated `launch-submit` for the same prepared run does not duplicate submission.
+For cancellation, use `campaign cancel runs/rNNNN/plan/plan.json`; review its help
+and approval requirement. After a terminal failure/cancellation, prepare another
+run rather than overwriting results. Campaign admission limits apply to these
+launch commands; advanced direct backend submissions do not enforce cross-run
+admission. Autonomous experiment selection is not implemented here.
+
+## 6. Add, edit and run a scorer
+
+Create a named reusable scorer in the project, without writing a model YAML by
+hand or launching anything:
+
+```bash
+bindocracy add scorer boltz2 --preset boltz2-smoke
+```
+
+The command prints the editable `scorers/boltz2/config.yaml` path. The hyphenated
+alias is `bindocracy scorer-add`. The preset exposes the model, sampling,
+recycling, MSA policy, readers, sharding and worker resources; these remain normal
+editable settings. The smoke protocol explicitly disables target MSA and saves
+predicted structures. It is a small integration test, not a validated binding
+criterion or a production scoring recommendation.
+
+Configure the required scorer assets through project setup or `tools-link`
+before planning. Structural scoring drivers ship in the wheel; no source checkout
+or manual `driver.script` path is required for a built-in preset.
+
+From a campaign with a completed design run:
+
+```bash
+bindocracy score-run r0002 --scorer boltz2 --author-only
+# Edit launches/boltz2/config.yaml for this campaign.
+bindocracy score-run r0002 --scorer boltz2
+bindocracy status
+```
+
+The first command copies the project scorer into the campaign without planning
+or submission. Existing campaign launch configurations are never overwritten.
+Without `--author-only`, an absent campaign scorer is materialized before normal
+planning and approval. Later edits to a project preset do not silently replace
+the campaign's copy. Use a new scorer name to compare protocols.
+
+For CPU-only sequence properties, with no container or weights:
+
+```bash
+bindocracy add scorer sequence --preset sequence
+bindocracy score-run r0002 --scorer sequence
+```
+
+CPU defaults use the saved CPU controller account/partition for these worker
+jobs. Sequence properties are not evidence of binding. Other named presets cover
+supported Mosaic scoring models, Chai-1 and upstream OpenFold3; inspect
+`bindocracy add scorer --help`. AF3 still requires an explicit reviewed config,
+not a built-in smoke preset. Import an existing protocol with
+`bindocracy add scorer NAME --config model.yaml` or the existing campaign-local
+`launch-add NAME --tool TOOL --config model.yaml`.
+
+Scoring requires the source run's completed collection and ingestion, freezes
+its exact candidates and records a separate immutable execution linked by
+`parent_run_id`. Scores enter the same campaign database with source provenance.
+`score-run ... --plan-only` freezes without submission. For agents, after authoring
+use `launch-plan NAME --source-run r0002 --on-compute`, then approve its returned
+run ID and digest through `launch-submit`.
+
+## 7. An editable prediction → geometry → ranking pipeline
+
+First register the `scorer` runtime and its model weights through setup/tools.
+Sequence properties need no model; complex/monomer predictions use the
+Mosaic-backed scorer container. They are different measurements, not alternative
+names for the same score.
+
+Initialize the standard smoke pipeline directly inside the campaign:
+
+```bash
+bindocracy pipeline-init review --source-run r0002 --preset esmfold2-smoke
+bindocracy pipeline-run review
+```
+
+This creates editable prediction, geometry and ranking launch configurations and
+automatically wires structures and score inputs in
+`pipelines/review/pipeline.yaml`. No separate preset creation, UUID copying or
+manual dependency YAML is needed. Geometry is omitted when the source has no
+hotspots; ranking then uses confidence only. Each stage retains its own worker
+resources and scientific settings. To generate candidates first, replace
+`--source-run r0002` with `--design NAME`.
+
+Existing named project scorers remain supported:
+
+```bash
+bindocracy pipeline-init review --source-run r0002 \
+  --scorer folded --scorer geometry --scorer ranking
+```
+
+Dependencies are inferred from protocols and metrics, not those example names.
+Ambiguous custom inputs are never guessed: the error supplies a concrete
+`pipeline-repair` command. `pipeline-repair review` can wire an older, unfrozen
+standard pipeline while preserving edited settings. Frozen pipelines cannot be
+rewired; use a new pipeline name. Each scorer still evaluates the original
+candidates, with exact producer run UUIDs bound by the controller.
+
+Set `controller.account` and `controller.partition` to your CPU allocation.
+Increase `controller.walltime` and `deadline_seconds` for the whole pipeline:
+the deadline must be shorter than controller walltime and includes queue wait.
+Each stage also has a deadline. This controller profile also applies to each
+stage's scheduler controller; worker resources remain in the launch configs.
+New setup defaults provide a two-hour CPU controller; older project files may
+still contain a five-minute limit and need an explicit longer pipeline controller
+walltime. A deadline prevents further submissions; already submitted jobs are
+not automatically cancelled and retain their approved worker walltimes.
+
+The smoke prediction preset is deliberately small. Edit
+the generated prediction config for sample count, recycling, diffusion steps,
+MSA usage and resources before submitting. Complex and monomer readers perform
+separate inference. For custom Mosaic losses, author a scorer with
+`add scorer NAME --preset MODEL-smoke --custom-loss`; its editable `objective.py`
+reuses the predicted complex and emits scalar measurements. It does not optimize
+sequences or compute gradients.
+
+Smoke ranking combines negative confidence, negative hotspot coverage and
+`0.01 * epitope_offset` when hotspots exist, lower being better. These illustrative,
+unit-dependent weights are not a validated binding criterion. Epitope offset is
+mean hotspot-to-binder heavy-atom distance.
+Geometry uses complex replicate 0; if no usable PAE sidecar/contact exists,
+iPDAE stays unmeasured rather than becoming zero. Different models, conditions
+and replicates are never silently pooled.
+
+```bash
+bindocracy pipeline-run review                 # readable plan and one approval
+bindocracy pipeline-status review
+bindocracy pipeline-results review --stage review-ranking \
+  --metric weighted_objective_objective_loss --output ranked.csv
+```
+
+Use the exact stage identifier printed by `pipeline-status`, such as
+`review-ranking`, rather than the shorthand `ranking`.
+
+The persistent CPU controller survives closing the terminal. It advances only
+after a stage has finished, its outputs are collected, and database ingestion
+succeeded. Failed, partial or uncertain runs stop progression. To reconnect a
+stopped controller, use `pipeline-run review --resume`; this neither reruns
+failed scientific jobs nor extends the approved deadline.
+
+For scripts or an agent, use `pipeline-plan review`, read its `digest`, then
+`pipeline-run review --approve EXACT_DIGEST`. `--json` exposes structured
+output; status/results accept `--digest` to inspect an older revision. Changes
+to approved inputs/configs/scripts require a new plan. Custom Python callbacks
+are trusted code, not a sandbox. No autonomous experiment selection is enabled.
+
+Scientific metrics, poses, sidecars, input provenance and candidate IDs remain
+in the campaign database/run archives. The CSV is an export, not a replacement
+database. DIO3-style evaluation is now expressible as editable stages; reproducing
+a historical result still requires its exact target, model protocol, custom
+terms, weights and runtime.
+
+## 8. Update the database and safely remove execution caches
+
+```bash
+bindocracy db-update
+bindocracy status
+bindocracy clean                 # preview only
+bindocracy clean --apply --yes   # explicitly approve the previewed cleanup scope
+```
+
+`db-update` uses the existing model parsers and database lock; repeating it does
+not duplicate candidates or scores. Exact source-run provenance is retained.
+Incomplete or active executions are not presented as successful completed data;
+the report explains skipped/failed runs.
+
+`clean` is deliberately conservative. It removes only completed executions'
+disposable Snakemake I/O cache, not generated structures, scores, logs, inputs,
+database files, provenance or model weights. Active/unknown scheduler state,
+symlinks and paths outside the expected run layout are refused. It is not a
+general-purpose disk purge. Both commands accept an explicit campaign directory.
+Use `--json` for agents; inspect `check-install --probe-site` when diagnosing
+scheduler configuration without submitting a job.
+
+## Existing flat campaigns and CPU smoke tests
+
+Existing `index.yaml`/`site.yaml` workflows remain accessible through advanced
+`campaign plan`, `campaign submit`, `campaign status` and `campaign run` commands.
+They are not silently rewritten into the new layout. Preserve an old campaign;
+create a new target-scoped one and transfer intentional tool settings explicitly.
+The zero-GPU scheduler starter uses this advanced workflow:
+
+```bash
+bindocracy experiment init cpu-smoke --account YOUR_ACCOUNT --partition YOUR_CPU_PARTITION
+cd cpu-smoke
+bindocracy campaign run
+bindocracy experiment verify .
+```
+
+This tests scheduler execution/collection, not GPU inference. For the tested
+Kempner configuration, the CPU account is `kempner_bsabatini_lab`, partition `test`;
+GPU workers use their own permitted partition/QoS. Do not apply GPU-only settings
+to the CPU controller.

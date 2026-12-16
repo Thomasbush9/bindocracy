@@ -6,7 +6,27 @@ from typing import Annotated
 import typer
 
 from bindocracy.campaign.check import check_campaign
-from bindocracy.cli_output import emit, fail
+from bindocracy.cli_output import emit, fail, human_style
+
+
+def _summary(report: dict) -> str:
+    lines = [
+        human_style("Campaign readiness", bold=True),
+        f"Static inputs/resources: {report['static_status']}",
+        f"Scheduler visibility: {report['scheduler_status']}",
+    ]
+    for run in report["runs"]:
+        lines.append(f"  {run['name']}: {run['status']}")
+        lines.extend(
+            f"    {check['message']}" for check in run["checks"] if check["status"] != "ready"
+        )
+    lines.extend(
+        f"  {check['message']}"
+        for check in [*report["checks"], *report["scheduler_checks"]]
+        if check["status"] != "ready"
+    )
+    lines.extend(["", report["scope"], "Nothing submitted."])
+    return "\n".join(lines)
 
 
 def register(app: typer.Typer) -> None:
@@ -27,6 +47,6 @@ def register(app: typer.Typer) -> None:
             report = check_campaign(index, site, probe_site=probe_site)
         except (ValueError, RuntimeError, OSError) as error:
             fail(error)
-        emit(report)
+        emit(report, text=_summary(report))
         if report["status"] != "ready":
             raise typer.Exit(1)

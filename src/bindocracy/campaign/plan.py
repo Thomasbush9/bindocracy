@@ -14,6 +14,7 @@ import os
 import shutil
 import sys
 from collections import Counter
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -24,8 +25,9 @@ from bindocracy.benchmark.identity import execution_identity
 from bindocracy.campaign.models import Site
 from bindocracy.config.load import load_yaml, read_tool_name
 from bindocracy.config.models import GeneralConfig
+from bindocracy.paths import CHECKOUT_ROOT, DRIVER_ROOT, PACKAGE_ROOT, SNAKEFILE
 from bindocracy.runs.designset import DesignSet, read_fasta_entries
-from bindocracy.runs.index import load_workflow_index
+from bindocracy.runs.index import LaunchIdentity, load_workflow_index
 from bindocracy.runs.inputs import digest_of
 from bindocracy.runs.manifest import RunManifest, ToolPlan, plan_run, write_json_atomic
 from bindocracy.store.records import RunKind, canonical_json, sha256_text, stable_id
@@ -58,6 +60,23 @@ def _identity(plan: dict) -> str:
     return sha256_text(
         canonical_json({key: value for key, value in plan.items() if key != "digest"})
     )
+
+
+def _validate_launch(plan: dict) -> None:
+    if plan.get("launch") is None:
+        return
+    try:
+        launch = LaunchIdentity.model_validate(plan["launch"])
+    except ValueError as error:
+        raise PlanError(f"invalid launch identity: {error}") from error
+    runs = plan["runs"]
+    if (
+        len(runs) != 1
+        or runs[0]["name"] != launch.run_id
+        or runs[0]["tool"] != launch.tool
+        or runs[0]["kind"] != {"design": "generate", "score": "evaluate"}[launch.stage]
+    ):
+        raise PlanError("launch identity disagrees with the frozen execution")
 
 
 def _tree(root: Path) -> dict[str, str]:
@@ -255,6 +274,9 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
             raise PlanError("campaign run_root must be inside benchmark workspace")
     if plan_path.exists():
         existing = load_plan(plan_path)
+        launch = index.launch.model_dump(mode="json") if index.launch is not None else None
+        if existing.get("launch") != launch:
+            raise PlanError("plan belongs to a different launch")
         if any(existing.get(key) != value for key, value in identity.items()):
             raise PlanError("plan belongs to a different benchmark attempt")
         if existing["request"]["index"] != str(index_path) or existing["request"]["site"] != str(
@@ -308,6 +330,11 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
     general_source = index.general_config.resolve()
     capture(general_source, authored / "general.yaml")
     general = load_yaml(authored / "general.yaml", GeneralConfig)
+    if index.launch is not None and (
+        index.launch.campaign != general.campaign.name
+        or index.launch.target != general.target.name
+    ):
+        raise PlanError("launch campaign or target disagrees with general configuration")
     if workspace is not None and general.target != workspace.task.target:
         raise PlanError("campaign target differs from benchmark task")
     general_snapshot = snapshots / "general.yaml"
@@ -315,10 +342,10 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
     artifacts[str(general_snapshot)] = _hash(general_snapshot)
     prepared = []
     frozen_runs = []
-    trees = {str(Path(__file__).resolve().parents[1]): _tree(Path(__file__).resolve().parents[1])}
-    driver_root = Path(__file__).resolve().parents[3] / "drivers"
-    if driver_root.is_dir():
-        trees[str(driver_root)] = _tree(driver_root)
+    trees = {str(PACKAGE_ROOT): _tree(PACKAGE_ROOT)}
+    # Installed drivers are already part of the package source inventory.
+    if not DRIVER_ROOT.is_relative_to(PACKAGE_ROOT):
+        trees[str(DRIVER_ROOT)] = _tree(DRIVER_ROOT)
     assets: dict[str, dict] = {}
     references: dict[str, str] = {}
     for request in index.runs:
@@ -336,6 +363,24 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
         artifacts[str(snapshot)] = _hash(snapshot)
         loaded = load_configs(general_snapshot, snapshot)
         tool_plan = plugin.tool_plan(loaded)
+        if index.launch is not None and index.launch.parent_run_id is not None:
+            # The human launch ID identifies an exact immutable source, never
+            # whichever run of the configuration happened to finish last.
+            from bindocracy.launches.execution import _source
+
+            parent = _source(database.parent, index.launch.parent_run_id)
+            if tool_plan.kind != RunKind.EVALUATE:
+                raise PlanError("Only a scoring launch may declare a parent run")
+            tool_plan = replace(
+                tool_plan,
+                workflow={**tool_plan.workflow, "parent_run_id": parent.run_id},
+                inputs={**tool_plan.inputs, "parent_run_manifest": parent.directory / "run.json"},
+            )
+        if index.launch is not None and (
+            index.launch.tool != loaded.tool
+            or tool_plan.kind.value != {"design": "generate", "score": "evaluate"}[index.launch.stage]
+        ):
+            raise PlanError("launch tool or stage disagrees with model configuration")
         if tool_plan.jobs <= 0 or tool_plan.designs_per_task <= 0:
             raise PlanError(f"{request.name}: plugin must plan positive task and request counts")
         resolved = plugin.resources(loaded)
@@ -374,7 +419,7 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
         plugin_file = Path(inspect.getfile(type(plugin))).resolve()
         references[str(plugin_file)] = _hash(plugin_file)
         if (
-            not plugin_file.is_relative_to(Path(__file__).resolve().parents[1])
+            not plugin_file.is_relative_to(PACKAGE_ROOT)
             and (plugin_file.parent / "__init__.py").is_file()
         ):
             trees[str(plugin_file.parent)] = _tree(plugin_file.parent)
@@ -403,15 +448,15 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
                     trees[str(path)] = _tree(path)
                 elif str(path) not in references:
                     assets[str(path)] = _asset(path)
-    root = Path(__file__).resolve().parents[3]
-    workflow = root / "workflow" / "Snakefile"
     frozen_workflow = directory / "Snakefile"
-    workflow_text = workflow.read_text()
-    shutil.copyfile(workflow, frozen_workflow)
+    shutil.copyfile(SNAKEFILE, frozen_workflow)
+    workflow_text = frozen_workflow.read_text()
     artifacts[str(frozen_workflow)] = _hash(frozen_workflow)
-    for path in (root / "pyproject.toml", root / "uv.lock", Path(snakemake)):
-        if path.is_file():
-            references[str(path)] = _hash(path)
+    references[snakemake] = _hash(Path(snakemake))
+    if CHECKOUT_ROOT is not None:
+        for path in (CHECKOUT_ROOT / "pyproject.toml", CHECKOUT_ROOT / "uv.lock"):
+            if path.is_file():
+                references[str(path)] = _hash(path)
     assets[python] = _asset(Path(python))
     frozen_index = directory / "workflow.yaml"
     frozen_index.write_text(
@@ -422,6 +467,7 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
                 "general_config": str(general_snapshot),
                 "runs": frozen_runs,
                 "campaign_plan": str(plan_path),
+                **({"launch": index.launch.model_dump(mode="json")} if index.launch is not None else {}),
                 **({"workspace": str(workspace.root)} if workspace is not None else {}),
                 **({"attempt_id": identity["attempt_id"]} if identity else {}),
             },
@@ -482,6 +528,7 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
     plan = {
         "schema_version": 2,
         **identity,
+        **({"launch": index.launch.model_dump(mode="json")} if index.launch is not None else {}),
         **({"workspace": str(workspace.root)} if workspace is not None else {}),
         "plan_dir": str(directory),
         "workflow_index": str(frozen_index),
@@ -498,7 +545,7 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
         "source_trees": trees,
         "runtime_assets": assets,
         "plugin_modules": os.environ.get("BINDOCRACY_PLUGINS", ""),
-        "source_root": str(Path(__file__).resolve().parents[1]),
+        "source_root": str(PACKAGE_ROOT),
         "budget": {
             "total_tasks": total_tasks,
             "max_workers": min(site.max_workers, total_tasks),
@@ -527,7 +574,12 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
 
 
 def _verify(plan: dict) -> None:
-    if plan["source_root"] != str(Path(__file__).resolve().parents[1]):
+    _validate_launch(plan)
+    index = load_workflow_index(plan["workflow_index"])
+    launch = index.launch.model_dump(mode="json") if index.launch is not None else None
+    if launch != plan.get("launch"):
+        raise PlanError("frozen workflow index has a different launch identity")
+    if plan["source_root"] != str(PACKAGE_ROOT):
         raise PlanError("plan requires a different bindocracy installation")
     if plan["plugin_modules"] != os.environ.get("BINDOCRACY_PLUGINS", ""):
         raise PlanError("BINDOCRACY_PLUGINS differs from the frozen plan")
@@ -562,6 +614,7 @@ def load_plan(path: str | Path, verify: bool = True) -> dict:
             raise PlanError("campaign plan digest mismatch")
         if Path(path).resolve() != Path(plan["plan_dir"]) / "plan.json":
             raise PlanError("a frozen execution plan cannot be relocated")
+        _validate_launch(plan)
         if verify:
             _verify(plan)
         return plan

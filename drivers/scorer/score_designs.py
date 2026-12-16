@@ -466,6 +466,60 @@ def metrics(pssm, out, *, condition, binder_length, key):
     }
 
 
+def load_objective(script: Path, config: dict):
+    """Load trusted code only in the scoring process, verifying archived bytes."""
+    import hashlib
+    import types
+
+    source = script.read_bytes()
+    digest = "sha256:" + hashlib.sha256(source).hexdigest()
+    if digest != config["script_sha256"]:
+        raise ValueError("objective script digest differs from the frozen protocol")
+    module = types.ModuleType("bindocracy_objective_callback")
+    module.__file__ = str(script)
+    sys.modules[module.__name__] = module
+    exec(compile(source, str(script), "exec"), module.__dict__)  # noqa: S102 - trusted callback, execute verified bytes
+    callback = getattr(module, "evaluate", None)
+    if not callable(callback):
+        raise TypeError("objective script must export callable evaluate")
+    return callback
+
+
+def evaluate_objective(callback, config, *, pssm, output, key, condition,
+                       binder_length):
+    """Evaluate one fold; preserve native signs and reject incomplete results."""
+    from collections.abc import Mapping
+
+    import numpy as np
+
+    if condition not in config["conditions"]:
+        return {}
+    values = callback(
+        pssm=pssm, output=output, key=key, condition=condition,
+        binder_length=binder_length, target=config["target"],
+        parameters=config["parameters"],
+    )
+    if not isinstance(values, Mapping):
+        raise TypeError("objective evaluate must return a metric mapping")
+    declared = set(config["metrics"])
+    actual = set(values)
+    if actual != declared:
+        raise ValueError(
+            f"objective metrics differ: missing={sorted(declared - actual)}, "
+            f"undeclared={sorted(actual - declared, key=str)}"
+        )
+    scalars = {}
+    for name, value in values.items():
+        array = np.asarray(value)
+        if array.shape != () or array.dtype.kind not in "iuf":
+            raise ValueError(f"objective metric {name!r} must be a real scalar")
+        scalar = float(array)
+        if not math.isfinite(scalar):
+            raise ValueError(f"objective metric {name!r} must be finite")
+        scalars[name] = scalar
+    return scalars
+
+
 def write_status(save_dir: Path, payload: dict) -> None:
     tmp = save_dir / (STATUS_FILE + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2))
@@ -477,6 +531,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--design-set", required=True, help="design-set FASTA")
     p.add_argument("--target-fasta", required=True)
     p.add_argument("--target-msa", default=None)
+    p.add_argument("--objective-script", type=Path, default=None,
+                   help="archived trusted Python callback, executed in the container")
+    p.add_argument("--objective-config", default=None,
+                   help="frozen JSON declarations, parameters, target context and digest")
     p.add_argument("--model", required=True,
                    choices=["af2", "boltz1", "boltz2", "of3", "protenix",
                             "esmfold2", "promera"])
@@ -567,6 +625,22 @@ def main() -> int:
             if line.strip() and not line.startswith(">")
         )
 
+        objective = callback = objective_load_error = None
+        objective_failures = 0
+        if (a.objective_script is None) != (a.objective_config is None):
+            raise ValueError("--objective-script and --objective-config must be supplied together")
+        if a.objective_config is not None:
+            objective = json.loads(a.objective_config)
+            if not set(objective["conditions"]).issubset(readers):
+                raise ValueError("objective conditions must be enabled readers")
+            try:
+                callback = load_objective(a.objective_script, objective)
+            except (Exception, SystemExit) as exc:  # noqa: BLE001 - user callback boundary; retain scientific outputs
+                # A broken callback must not discard otherwise usable model
+                # predictions, built-in metrics or saved structures.
+                objective_load_error = f"{type(exc).__name__}: {exc}"
+                traceback.print_exc()
+
         entries = read_fasta(Path(a.design_set))
         indexed = []
         for header, seq in entries:
@@ -650,6 +724,7 @@ def main() -> int:
                 )
 
                 for condition in readers:
+                    sample = 0
                     try:
                         features, _writer = build_features(
                             model, name=a.model, seq=seq, target=target,
@@ -690,6 +765,22 @@ def main() -> int:
                                     interface_pae = save_interface_pae(
                                         output, structure_path, save_dir, len(seq),
                                     )
+                            objective_values = {}
+                            objective_error = None
+                            if objective is not None and condition in objective["conditions"]:
+                                try:
+                                    if objective_load_error is not None:
+                                        raise RuntimeError(objective_load_error)
+                                    objective_values = evaluate_objective(
+                                        callback, objective, pssm=pssm, output=output,
+                                        key=key, condition=condition, binder_length=len(seq),
+                                    )
+                                except (Exception, SystemExit) as exc:  # noqa: BLE001 - user callback boundary
+                                    objective_error = f"{type(exc).__name__}: {exc}"
+                                    objective_failures += 1
+                                    traceback.print_exc()
+                                    objective_values = dict.fromkeys(objective["metrics"])
+
                             record = {
                                 "index": index,
                                 "condition": condition,
@@ -707,6 +798,9 @@ def main() -> int:
                                 # geometry. None for a monomer fold.
                                 "interface_pae": interface_pae,
                             }
+                            if objective is not None and condition in objective["conditions"]:
+                                record["objective_metrics"] = objective_values
+                                record["objective_failed"] = objective_error
                             out_file.write(json.dumps(record) + "\n")
                             out_file.flush()
                             os.fsync(out_file.fileno())
@@ -716,7 +810,7 @@ def main() -> int:
                         print(f"  design {index} [{condition}] FAILED: "
                               f"{type(exc).__name__}: {str(exc)[:160]}", flush=True)
                         record = {"index": index, "condition": condition,
-                                  "replicate": 0, "metrics": {}, "seconds": 0.0,
+                                  "replicate": sample, "metrics": {}, "seconds": 0.0,
                                   "failed": f"{type(exc).__name__}: {str(exc)[:300]}"}
                         out_file.write(json.dumps(record) + "\n")
                         out_file.flush()
@@ -746,6 +840,17 @@ def main() -> int:
         else:
             status["status"] = "partial"
 
+        if objective is not None:
+            status["objective_failures"] = objective_failures
+            if objective_failures:
+                if status["status"] == "succeeded":
+                    status["status"] = "partial"
+                status["error"] = (
+                    (status["error"] + "; " if status["error"] else "")
+                    + f"{objective_failures} objective evaluation(s) failed; "
+                    "built-in metrics and structures were retained"
+                )
+
     except Exception as exc:  # noqa: BLE001 - always leave a status behind
         status["error"] = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
@@ -754,7 +859,7 @@ def main() -> int:
     write_status(save_dir, status)
     print(f"status={status['status']} attempted={status['n_attempted']} "
           f"produced={status['n_produced']}", flush=True)
-    return 0
+    return 1 if status.get("objective_failures") else 0
 
 
 if __name__ == "__main__":

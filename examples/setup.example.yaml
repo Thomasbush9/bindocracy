@@ -1,0 +1,32 @@
+# Copy into your project and replace site-specific paths/settings.
+# Relative paths are resolved from this file's directory.
+project_dir: .
+images_dir: /shared/bindocracy/images
+cluster:
+  executor: slurm
+  account: YOUR_ACCOUNT
+  default_partition: YOUR_GPU_PARTITION
+site:
+  controller:
+    account: YOUR_ACCOUNT
+    partition: YOUR_CPU_PARTITION
+    cpus: 1
+    memory_gb: 2
+    walltime: "02:00:00"
+    gpus: 0
+  max_workers: 1
+  max_total_gpus: 1
+  # worker_qos: YOUR_GPU_QOS
+resources:
+  gpus: 1
+  cpus: 8
+  memory_gb: 64
+  walltime: "01:00:00"
+tools:
+  # Auto-discovered at images_dir/boltzgen.sif or images_dir/boltzgen/boltzgen.sif.
+  boltzgen: {}
+  # Uncomment for RFD4; the checkpoint revision is required provenance, not a checksum.
+  # rfd4_proteina:
+  #   runtime:
+  #     checkpoint_dir: /shared/bindocracy/weights/rfd4
+  #     checkpoint_revision: YOUR_STAGED_REVISION

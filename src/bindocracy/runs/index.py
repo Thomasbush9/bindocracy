@@ -19,7 +19,7 @@ identifies an execution, not a configuration" was always supposed to mean.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 import yaml
 from pydantic import Field, model_validator
@@ -35,6 +35,18 @@ class RunRequest(ConfigModel):
     config: Path
 
 
+class LaunchIdentity(ConfigModel):
+    """Immutable campaign identity, independent of configuration filenames."""
+
+    campaign: str = Field(min_length=1)
+    target: str = Field(min_length=1)
+    tool: str = Field(min_length=1)
+    config: str = Field(min_length=1)
+    run_id: str = Field(min_length=1, pattern=r"^[A-Za-z0-9._-]+$")
+    stage: Literal["design", "score"]
+    parent_run_id: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z0-9._-]+$")
+
+
 class WorkflowIndex(ConfigModel):
     """An execution index. It holds no science, only what to run and where."""
 
@@ -45,6 +57,7 @@ class WorkflowIndex(ConfigModel):
     # Present only in a frozen campaign index. Native workflow indexes retain
     # their normal authored-config behavior.
     campaign_plan: Path | None = None
+    launch: LaunchIdentity | None = None
     workspace: Path | None = None
     attempt_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+$")
 
@@ -58,6 +71,10 @@ class WorkflowIndex(ConfigModel):
                     "run directory, so they would collide"
                 )
             seen.add(request.name)
+        if self.launch is not None and (
+            len(self.runs) != 1 or self.runs[0].name != self.launch.run_id
+        ):
+            raise ValueError("a launch must contain exactly its named execution")
         return self
 
     def run_dir(self, name: str) -> Path:

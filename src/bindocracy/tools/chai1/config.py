@@ -30,6 +30,7 @@ from typing import Any, Self
 from pydantic import Field, model_validator
 
 from bindocracy.config.models import ConfigModel, ToolConfig
+from bindocracy.paths import DRIVER_ROOT
 from bindocracy.store.records import canonical_json, sha256_text
 
 
@@ -118,7 +119,7 @@ class Chai1Config(ToolConfig):
     readers: Chai1Readers = Chai1Readers()
     sharding: Chai1Sharding
     runtime: Chai1Runtime
-    driver_script: Path
+    driver_script: Path = DRIVER_ROOT / "chai1" / "score_chai1.py"
 
     @property
     def metric_prefix(self) -> str:

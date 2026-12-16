@@ -1,0 +1,164 @@
+schema_version: 1
+id: scorer-mosaic-boltz2
+version: 2aa749e6-boltz2-public1-6fdef46d
+tool: scorer
+description: >-
+  Build the pinned public Mosaic CUDA 12 runtime and install Boltz2 confidence
+  prediction weights and molecular dictionaries. Requires network access,
+  permitted Singularity/Apptainer builds and about 40 GB temporary build space.
+  Installs Boltz2 only, not all Mosaic models. GPU execution is qualified separately.
+license:
+  name: MIT; bundled dependencies retain their upstream terms
+  url: https://github.com/Thomasbush9/mosaic
+  acceptance_required: false
+  notes: Boltz2 code and weights are MIT-licensed; https://github.com/jwohlwend/boltz.
+source:
+  url: https://github.com/Thomasbush9/mosaic
+  revision: 2aa749e6df696dd6c7360f36e3bc89dd0a49c9bf
+  evidence: >-
+    Public Mosaic source and execution wrapper. The inline Boltz2-only definition
+    uses public Boltz and Joltz commits and PyPI version constraints from this
+    revision's uv.lock, without installing unrelated Mosaic model backends.
+    Checkpoint and dictionaries are pinned independently below.
+assets:
+  - id: image
+    type: build
+    kind: sif
+    path: mosaic.sif
+    repository: https://github.com/Thomasbush9/mosaic.git
+    revision: 2aa749e6df696dd6c7360f36e3bc89dd0a49c9bf
+    definition: singularity/bindocracy-boltz2.def
+    definition_contents: |
+      Bootstrap: docker
+      From: ubuntu:24.04
+
+      %labels
+          Purpose Public Boltz2 scoring with unmodified Mosaic and Joltz
+          MosaicRevision 2aa749e6df696dd6c7360f36e3bc89dd0a49c9bf
+          BoltzRevision 1acc397b6e81f30dc07a80d17a26c38f9c6f6942
+          JoltzRevision f099dc4ea666d44974fc1a78e7d89bde1b8dbd10
+          JAXBackend cuda12
+
+      %files
+          pyproject.toml /opt/mosaic/pyproject.toml
+          uv.lock /opt/mosaic/uv.lock
+          README.md /opt/mosaic/README.md
+          LICENSE /opt/mosaic/LICENSE
+          src /opt/mosaic/src
+
+      %post
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          export GIT_TERMINAL_PROMPT=0
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          export SSL_CERT_DIR=/etc/ssl/certs
+          export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+          apt-get update
+          apt-get install -y --no-install-recommends \
+              ca-certificates git build-essential python3.12 python3.12-venv \
+              python3.12-dev libgomp1 libxrender1 libxext6 libsm6
+          rm -rf /var/lib/apt/lists/*
+          python3.12 -m venv /opt/mosaic/.venv
+          export PATH=/opt/mosaic/.venv/bin:$PATH
+          export PIP_NO_CACHE_DIR=1
+          export PIP_DISABLE_PIP_VERSION_CHECK=1
+          cd /opt/mosaic
+
+          # Reuse the audited lock's public registry pins as constraints, NOT as
+          # an install list. No private Git sources or unrelated model backends
+          # are resolved. Torch's Linux CPU build loads checkpoints; JAX runs CUDA.
+          python - <<'PY'
+      from pathlib import Path
+      import tomllib
+      lock = tomllib.loads(Path("uv.lock").read_text())
+      pins = sorted({
+          f"{package['name']}=={package['version']}"
+          for package in lock["package"]
+          if package["source"].get("registry") == "https://pypi.org/simple"
+      })
+      pins.append("torch==2.7.1+cpu")
+      Path("boltz2-constraints.txt").write_text("\n".join(pins) + "\n")
+      PY
+          python -m pip install -c boltz2-constraints.txt \
+              'https://download-r2.pytorch.org/whl/cpu/torch-2.7.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=8f8b3cfc53010a4b4a3c7ecb88c212e9decc4f5eeb6af75c3c803937d2d60947'
+          python -m pip install -c boltz2-constraints.txt \
+              'boltz @ git+https://github.com/escalante-bio/boltz.git@1acc397b6e81f30dc07a80d17a26c38f9c6f6942' \
+              'jax[cuda12]==0.11.0' 'equinox==0.13.8' jaxtyping
+          # Joltz's notebook UI and Mosaic's other backends are intentionally
+          # excluded. Their actual Boltz2 modules and prediction code are unchanged.
+          python -m pip install --no-deps \
+              'joltz @ git+https://github.com/nboyd/joltz.git@f099dc4ea666d44974fc1a78e7d89bde1b8dbd10'
+          python -m pip install --no-deps --editable /opt/mosaic
+          mkdir -p /jax_cache /work
+          chmod 1777 /jax_cache /work
+          ln -s /opt/mosaic/.venv/bin/python /usr/local/bin/mosaic-python
+
+      %environment
+          export PATH=/opt/mosaic/.venv/bin:$PATH
+          export PYTHONUNBUFFERED=1
+          export LC_ALL=C.UTF-8
+          export LANG=C.UTF-8
+          export XLA_PYTHON_CLIENT_MEM_FRACTION=0.95
+          # The image is read-only; the wrapper mounts this writable cache.
+          export NUMBA_CACHE_DIR=/jax_cache/numba
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          export SSL_CERT_DIR=/etc/ssl/certs
+          export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+
+      %runscript
+          exec /opt/mosaic/.venv/bin/python "$@"
+
+      %test
+          # Import the real scoring path without weights or a build-time GPU.
+          cache_dir=$(mktemp -d)
+          trap 'rm -rf "$cache_dir"' EXIT
+          NUMBA_CACHE_DIR="$cache_dir" JAX_PLATFORMS=cpu /opt/mosaic/.venv/bin/python - <<'PY'
+      from mosaic.models.boltz2 import Boltz2
+      from mosaic.structure_prediction import TargetChain
+      from mosaic.losses.structure_prediction import IPTMLoss
+      from mosaic.alphafold.common import protein, residue_constants
+      from joltz import Joltz2, from_torch
+      import boltz.main
+      import jax
+      import torch
+      assert torch.__version__ == "2.7.1+cpu"
+      assert jax.__version__ == "0.11.0"
+      print("Public Boltz2 scoring imports OK; GPU prediction is qualified separately")
+      PY
+
+      %help
+          Boltz2-only Mosaic scoring runtime, Python 3.12 and JAX CUDA 12.
+          Use the separately installed mosaic-exec.sh and Boltz2 weights.
+          Other Mosaic model backends and notebook interfaces are not installed.
+  - id: wrapper
+    type: download
+    kind: file
+    path: mosaic-exec.sh
+    url: https://raw.githubusercontent.com/Thomasbush9/mosaic/2aa749e6df696dd6c7360f36e3bc89dd0a49c9bf/singularity/mosaic-exec.sh
+    sha256: 0ee87c8ccb2b0ea039b2cc00caf9a89976e9a78d4c9c1c32ab01d527deb17204
+    executable: true
+  - id: checkpoint
+    type: download
+    kind: file
+    path: weights/boltz/boltz2_conf.ckpt
+    url: https://huggingface.co/boltz-community/boltz-2/resolve/6fdef46d763fee7fbb83ca5501ccceff43b85607/boltz2_conf.ckpt
+    sha256: 090e82ac8c92f5e943fa1b39e7410a44027bea7243c0bbb3caa67a77fc1428e1
+  - id: ccd
+    type: download
+    kind: file
+    path: weights/boltz/ccd.pkl
+    url: https://huggingface.co/boltz-community/boltz-1/resolve/7c1d83b779e4c65ecc37dfdf0c6b2788076f31e1/ccd.pkl
+    sha256: 2d3b2f03a3c5665944adba51e33263511e51b21c9cd05d902f9c4b7c1e58d2f4
+  - id: molecules
+    type: archive
+    path: weights/boltz/mols
+    url: https://huggingface.co/boltz-community/boltz-2/resolve/6fdef46d763fee7fbb83ca5501ccceff43b85607/mols.tar
+    sha256: 39e076d96dbec6b4e86982bbda16f3a53a2a60c9bdc17828d88f6f9a0c7d1fd7
+    strip_prefix: mols
+    max_files: 100000
+    max_bytes: 2147483648
+bindings:
+  runtime.container: image
+  runtime.exec_wrapper: wrapper
+  runtime.weights:
+    directory: weights

@@ -1,0 +1,48 @@
+schema_version: 1
+id: scorer-local
+version: '1'
+tool: scorer
+description: >-
+  Link user-supplied scoring image, model weights and execution wrapper. No image,
+  source revision, model version or license verification is implied. Review each
+  model's upstream terms and obtain permission before use. Use --directory for
+  declared locations or a previous project; override missing/ambiguous paths
+  with --asset. Scratch defaults to a private directory in the new project.
+  Selected model weights must already be present; static path checks do not
+  certify model compatibility.
+license:
+  name: User-supplied image and per-model upstream terms
+  url: https://github.com/jwohlwend/boltz
+  acceptance_required: true
+  notes: >-
+    The URL identifies the Boltz upstream for Boltz presets, not a license grant
+    for all models in your installation. Other scoring models have their own
+    terms. Confirm your image, wrapper and every selected model's authorization.
+assets:
+  - id: image
+    type: local
+    kind: sif
+    locations:
+      - scorer.sif
+      - mosaic.sif
+      - images/mosaic.sif
+      - mosaic_setup/images/mosaic.sif
+  - id: weights
+    type: local
+    kind: directory
+    locations:
+      - weights
+      - mosaic/weights
+      - mosaic_setup/weights
+  - id: wrapper
+    type: local
+    kind: file
+    locations:
+      - mosaic-exec.sh
+      - mosaic/singularity/mosaic-exec.sh
+      - mosaic_setup/mosaic/singularity/mosaic-exec.sh
+bindings:
+  runtime.container: image
+  runtime.weights: weights
+  runtime.exec_wrapper: wrapper
+settings: {}

@@ -284,6 +284,12 @@ def qualify(
                 )
                 if view["state"] in {"stopped", "cancelled"}:
                     states = {job["state"] for job in latest}
+                    if states == {"COMPLETED"} and any(
+                        run["task_state"] != "succeeded" for run in view["artifacts"]
+                    ):
+                        report["outcome"] = "failed"
+                        report["reason"] = "canary_tasks_did_not_succeed"
+                        break
                     failures = states & (
                         control._TERMINAL
                         - {"COMPLETED", "CANCELLED", "TIMEOUT", "DEADLINE", "NOT_SUBMITTED"}

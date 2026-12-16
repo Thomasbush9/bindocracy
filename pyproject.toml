@@ -1,11 +1,12 @@
 [project]
 name = "bindocracy"
-version = "0.1.0"
-description = "Run many binder-design models from one place, on one cluster, into one database."
-readme = "README.md"
+version = "0.2.0a11"
+description = "Plan and run Slurm campaigns and record their results in DuckDB."
+readme = "docs/install-slurm.md"
 requires-python = ">=3.12"
 
 dependencies = [
+    "certifi>=2026.10.19",
     # --- workflow engine -------------------------------------------------
     # Snakemake 9 moved its executors out of core, so the SLURM backend is a
     # separate plugin. It pulls snakemake-executor-plugin-slurm-jobstep in
@@ -23,6 +24,7 @@ dependencies = [
     # Parquet exports/materialization and validated structure conversion.
     "pyarrow>=17",
     "biotite>=1.7",
+    "numpy>=1.25",
 
     # --- configuration ---------------------------------------------------
     # pyyaml parses the configs; pydantic validates them at submit time, so a
@@ -64,6 +66,29 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bindocracy"]
+
+# Only harness-owned runtime data: no run archives, site configs or container images.
+[tool.hatch.build.targets.wheel.force-include]
+"workflow/Snakefile" = "bindocracy/workflow/Snakefile"
+"drivers/bindocracy_io.py" = "bindocracy/drivers/bindocracy_io.py"
+"drivers/functions/run_function.py" = "bindocracy/drivers/functions/run_function.py"
+"drivers/functions/sequence_metrics.py" = "bindocracy/drivers/functions/sequence_metrics.py"
+"drivers/functions/epitope_metrics.py" = "bindocracy/drivers/functions/epitope_metrics.py"
+"drivers/functions/weighted_objective.py" = "bindocracy/drivers/functions/weighted_objective.py"
+"drivers/optimize/run_optimizer.py" = "bindocracy/drivers/optimize/run_optimizer.py"
+"drivers/scorer/score_designs.py" = "bindocracy/drivers/scorer/score_designs.py"
+"drivers/af3/score_af3.py" = "bindocracy/drivers/af3/score_af3.py"
+"drivers/chai1/score_chai1.py" = "bindocracy/drivers/chai1/score_chai1.py"
+"drivers/of3_upstream/score_of3.py" = "bindocracy/drivers/of3_upstream/score_of3.py"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/pyproject.toml", "/uv.lock", "/docs/install-slurm.md",
+    "/src/bindocracy", "/workflow/Snakefile", "/drivers/bindocracy_io.py",
+    "/drivers/functions/*.py", "/drivers/optimize/run_optimizer.py",
+    "/drivers/scorer/*.py", "/drivers/af3/*.py", "/drivers/chai1/*.py",
+    "/drivers/of3_upstream/*.py",
+]
 
 [tool.ruff]
 line-length = 100

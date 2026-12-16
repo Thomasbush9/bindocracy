@@ -87,16 +87,96 @@ def result_of(result):
 
 
 def test_discovery_schema_can_validate_and_reject_real_configuration(configs):
-    names = result_of(invoke("tools", "list"))["tools"]
+    names = result_of(invoke("tools-list"))["tools"]
     assert "mosaic" in names
     schema = result_of(invoke("config", "schema", "--tool", "mosaic"))
     validator = Draft202012Validator(schema)
     authored = yaml.safe_load(configs[1].read_text())
     validator.validate(authored)
     assert list(validator.iter_errors({**authored, "misspelled_option": 1}))
-    described = result_of(invoke("tools", "describe", "mosaic"))
+    described = result_of(invoke("tools-describe", "mosaic"))
     assert described["availability"] == "registered"
     assert described["launchability"] == "requires_preflight"
+
+
+def test_rfd4_discovery_exposes_a_registered_configuration():
+    names = result_of(invoke("tools-list"))["tools"]
+    assert "rfd4_proteina" in names
+    described = result_of(invoke("tools-describe", "rfd4_proteina"))
+    assert described["availability"] == "registered"
+    schema = result_of(invoke("config", "schema", "--tool", "rfd4_proteina"))
+    assert schema == described["config_schema"]
+    assert schema["properties"]["tool"]["const"] == "rfd4_proteina"
+    assert {"spec", "sampling", "runtime"} <= set(schema["required"])
+
+
+def test_legacy_image_is_discoverable_but_not_a_campaign_tool():
+    inventory = result_of(invoke("tools-list"))
+    assert inventory["legacy_images"]["rfdiffusion"] == "rfd.sif"
+    assert "rfdiffusion" not in inventory["tools"]
+    assert result_of(invoke("tools-describe", "rfdiffusion"))["launchability"] == "no_registered_plugin"
+    assert invoke("config", "schema", "--tool", "rfdiffusion").exit_code != 0
+
+
+def test_human_tool_description_explains_fields_without_dumping_schema():
+    human = CliRunner().invoke(app, ["tools-describe", "rfd4_proteina"])
+    assert human.exit_code == 0, human.output
+    assert "Installation: not checked" in human.stdout
+    assert "$defs" not in human.stdout and "\x1b[" not in human.stdout
+    rows = {
+        line.split()[0]: line for line in human.stdout.splitlines()
+        if line.startswith(("runtime.", "sampling.", "spec."))
+    }
+    assert "required" in rows["runtime.container"]
+    assert "required" in rows["spec.template"]
+    assert "required" in rows["sampling.seed_base"]
+    assert "default:" in rows["runtime.node_tmp_root"]
+    assert "bindocracy launch-check" in human.stdout
+
+
+@pytest.mark.parametrize("no_color", [None, "", "1"])
+def test_terminal_color_never_contaminates_json_or_ignores_no_color(monkeypatch, no_color):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    if no_color is None:
+        monkeypatch.delenv("NO_COLOR", raising=False)
+    else:
+        monkeypatch.setenv("NO_COLOR", no_color)
+    runner = CliRunner()
+    human = runner.invoke(app, ["tools-describe", "rfd4_proteina"], color=True)
+    assert human.exit_code == 0, human.output
+    assert ("\x1b[" in human.stdout) is (no_color is None)
+    machine = runner.invoke(app, ["--json", "tools-describe", "rfd4_proteina"], color=True)
+    assert "\x1b[" not in machine.stdout
+    description = result_of(machine)
+    assert description["config_schema"]["properties"]["tool"]["const"] == "rfd4_proteina"
+
+
+def test_every_registered_tool_has_a_readable_description():
+    for tool in result_of(invoke("tools-list"))["tools"]:
+        human = CliRunner().invoke(app, ["tools-describe", tool])
+        assert human.exit_code == 0, (tool, human.output)
+        assert "Configuration fields" in human.stdout
+        assert "$defs" not in human.stdout
+        assert "bindocracy launch-check" in human.stdout
+
+
+def test_cpu_experiment_creates_valid_configs_and_refuses_overwrite(tmp_path):
+    work = tmp_path / "campaign with spaces"
+    result = result_of(invoke(
+        "experiment", "init", work, "--account", "lab", "--partition", "cpu"
+    ))
+    index = yaml.safe_load(Path(result["index"]).read_text())
+    loaded = load_configs(index["general_config"], index["runs"][0]["config"])
+    assert loaded.tool == "function"
+    assert loaded.general.cluster.account == "lab"
+    assert loaded.general.cluster.default_partition == "cpu"
+    assert loaded.model.resources.gpus == 0
+    assert Path(result["site"]).is_file()
+    before = {p: p.read_bytes() for p in work.rglob("*") if p.is_file()}
+    refused = invoke("experiment", "init", work, "--account", "different", "--partition", "gpu")
+    assert refused.exit_code == 2
+    assert json.loads(refused.stderr)["error"]["code"] == "experiment_init_error"
+    assert {p: p.read_bytes() for p in work.rglob("*") if p.is_file()} == before
 
 
 def test_parser_failure_is_json_on_stderr_not_a_success_document():

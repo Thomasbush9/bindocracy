@@ -1,0 +1,30 @@
+schema_version: 1
+id: chai1
+version: 0.6.1
+tool: chai1
+description: >-
+  Link an existing offline Chai-1 image with embedded assets. The source revision
+  is documented by containers/chai1.def, not verified from your image. That
+  definition also requires local manifests, locks and weights not distributed
+  here; this is not an automatic public download/build recipe. Link with
+  --directory or --asset image=PATH. Scratch defaults to a private project directory.
+license:
+  name: Apache-2.0
+  url: https://github.com/chaidiscovery/chai-lab/blob/8d5ac0f93e9b6ea4c3a6545c253a6381c0f3694b/LICENSE
+  acceptance_required: false
+  notes: The user must verify the license and provenance of their existing image and embedded assets.
+source:
+  url: https://github.com/chaidiscovery/chai-lab
+  revision: 8d5ac0f93e9b6ea4c3a6545c253a6381c0f3694b
+  evidence: containers/chai1.def SourceRevision and containers/README.md embedded-assets license policy
+assets:
+  - id: image
+    type: local
+    kind: sif
+    locations:
+      - chai1.sif
+      - images/chai1.sif
+      - chai1/chai1.sif
+bindings:
+  runtime.container: image
+settings: {}

@@ -25,7 +25,7 @@ Install from the committed lock before capturing the environment:
 
 ```sh
 uv sync --locked --group dev
-uv run bindocracy --json tools list
+uv run bindocracy --json tools-list
 uv run bindocracy --json config schema --kind environment
 uv run bindocracy --json config schema --kind task
 ```
@@ -163,7 +163,7 @@ Read the supplied prompt and policy first. Use the CLI's actual schemas and
 resource-managed campaign lifecycle rather than hand-written scheduler calls:
 
 ```sh
-bindocracy --json tools describe function
+bindocracy --json tools-describe function
 bindocracy --json config schema --kind function
 bindocracy --json campaign check work/attempt-001/workflow.yaml \
   --site work/attempt-001/site.yaml

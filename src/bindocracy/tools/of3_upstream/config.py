@@ -21,6 +21,7 @@ from typing import Any, Self
 from pydantic import Field, model_validator
 
 from bindocracy.config.models import ConfigModel, ToolConfig
+from bindocracy.paths import DRIVER_ROOT
 from bindocracy.store.records import canonical_json, sha256_text
 
 # The thirteen basenames `parse_msas_direct` accepts. Anything else is dropped
@@ -96,7 +97,7 @@ class OF3UpstreamConfig(ToolConfig):
     readers: OF3Readers = OF3Readers()
     sharding: OF3Sharding
     runtime: OF3Runtime
-    driver_script: Path
+    driver_script: Path = DRIVER_ROOT / "of3_upstream" / "score_of3.py"
 
     @property
     def metric_prefix(self) -> str:

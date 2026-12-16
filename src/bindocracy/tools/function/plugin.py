@@ -9,14 +9,14 @@ from bindocracy.config.load import sha256_file
 from bindocracy.functions.freeze import freeze_function
 from bindocracy.functions.models import CustomFunction
 from bindocracy.functions.run import FunctionRunConfig, FunctionRunError
-from bindocracy.functions.runner import IO_HELPER
+from bindocracy.paths import DRIVER_ROOT, IO_HELPER
 from bindocracy.runs.launch import LaunchSpec, slurm_resources, task_of
 from bindocracy.runs.manifest import ToolPlan
 from bindocracy.store.records import RunKind
 from bindocracy.tools.base import ToolPlugin
 from bindocracy.tools.function.adapter import FunctionOutputAdapter
 
-DRIVER = IO_HELPER.parent / "functions" / "run_function.py"
+DRIVER = DRIVER_ROOT / "functions" / "run_function.py"
 
 
 class FunctionPlugin(ToolPlugin):
@@ -74,6 +74,11 @@ class FunctionPlugin(ToolPlugin):
             archives[label] = path
             destinations[label] = f"structures/{design_id}{path.suffix}"
             structures[design_id] = {**source, "archive_label": label, "source_model": model}
+            if sidecar := source.get("interface_pae"):
+                sidecar_label = f"interface_pae:{design_id}"
+                archives[sidecar_label] = Path(sidecar["path"])
+                destinations[sidecar_label] = f"structures/{design_id}.pae.npz"
+                structures[design_id]["interface_pae"] = {**sidecar, "archive_label": sidecar_label}
         return ToolPlan(
             kind=RunKind.EVALUATE, jobs=1, designs_per_task=len(pre.rows), designs_file="result.json",
             archives=archives, archive_paths=destinations,

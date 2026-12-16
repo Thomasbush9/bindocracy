@@ -9,6 +9,7 @@ a `DesignRecord` would put a second copy of every design in the table.
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,15 +23,17 @@ from bindocracy.adapters.common import (
     run_window,
     unique_by_uri,
 )
-from bindocracy.adapters.scoring import metric_records
+from bindocracy.adapters.scoring import MetricSpec, metric_records, registered_keys
 from bindocracy.runs.designset import DesignSet
 from bindocracy.runs.status import read_task_status
 from bindocracy.store.records import (
     ArtifactRecord,
     CollectedRun,
+    MetricDirection,
     MetricRecord,
     MetricStatus,
     RunRecord,
+    RunStatus,
 )
 
 METRICS_FILE = "metrics.jsonl"
@@ -68,6 +71,7 @@ class ScorerOutputAdapter(OutputAdapter):
                 prefix=prefix,
                 run_id=run.run_id,
                 fallback_time=manifest.created_at,
+                objective=manifest.workflow.get("objective"),
             )
             metrics.extend(rows)
             n_attempted += counts["n_lines"]
@@ -134,7 +138,10 @@ class ScorerOutputAdapter(OutputAdapter):
                 run_dir,
                 run.run_id,
                 manifest,
-                {"driver": "driver_script", "general": "general_config", "model": "model_config"},
+                {
+                    "driver": "driver_script", "general": "general_config",
+                    "model": "model_config", "objective_script": "objective_script",
+                },
             )
         )
 
@@ -145,9 +152,12 @@ class ScorerOutputAdapter(OutputAdapter):
         complete = all(status is not None for status in statuses)
 
         n_requested = int(manifest.workflow["n_designs"])
+        collected_status = run_status(len(produced), statuses, complete)
+        if failures.get("objective", 0) and collected_status == RunStatus.SUCCEEDED:
+            collected_status = RunStatus.PARTIAL
         updated = run.model_copy(
             update={
-                "status": run_status(len(produced), statuses, complete),
+                "status": collected_status,
                 # The three numbers of harness-design §2, for a run that scores
                 # rather than generates: how many designs the set held, how
                 # many folds were attempted, how many designs came back with a
@@ -217,6 +227,7 @@ def _read_metrics(
     prefix: str,
     run_id: str,
     fallback_time: datetime,
+    objective: dict[str, Any] | None = None,
 ) -> tuple[list[MetricRecord], dict[str, Any]]:
     """One task's JSONL into metric rows, skipping what cannot be trusted."""
     records: list[MetricRecord] = []
@@ -227,6 +238,20 @@ def _read_metrics(
     # The same, for each pose's PAE sidecar.
     interface_paes: list[tuple[str, str, str | None, int]] = []
     n_lines = 0
+    objective_specs = {}
+    if objective is not None:
+        registered = set(registered_keys())
+        for condition in objective["conditions"]:
+            specs = {}
+            for name, declaration in objective["metrics"].items():
+                key = f"objective_{condition}_{name}"
+                if key in registered:
+                    raise CollectionError(f"objective metric collides with registry: {key}")
+                specs[key] = MetricSpec(
+                    key, MetricDirection(declaration["direction"]),
+                    declaration.get("unit"), declaration.get("description", ""),
+                )
+            objective_specs[condition] = specs
 
     if not path.is_file():
         return records, {
@@ -256,7 +281,6 @@ def _read_metrics(
         if row.get("failed"):
             reason = str(row["failed"]).split(":")[0][:60]
             failures[reason] = failures.get(reason, 0) + 1
-            continue
 
         # Recorded even when the metrics are empty: a pose that exists is
         # worth pointing at whether or not the numbers came out.
@@ -281,6 +305,44 @@ def _read_metrics(
                 int(row.get("replicate", 0)),
             ))
 
+        condition = row.get("condition")
+        specs = objective_specs.get(condition)
+        if specs is not None:
+            custom = row.get("objective_metrics")
+            error = row.get("objective_failed") or row.get("failed")
+            if not isinstance(custom, dict):
+                error = error or "missing objective metrics"
+            elif set(custom) != set(objective["metrics"]):
+                error = error or "missing or undeclared objective metrics"
+            elif any(
+                isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                for value in custom.values()
+            ):
+                error = error or "objective metrics must be finite real scalars"
+            if error:
+                failures["objective"] = failures.get("objective", 0) + 1
+            values = {
+                f"objective_{condition}_{name}": None if error else custom[name]
+                for name in objective["metrics"]
+            }
+            records.extend(metric_records(
+                run_id=run_id, design_id=index_to_design[index], model=prefix,
+                values=values, replicate=int(row.get("replicate", 0)),
+                measured_at=fallback_time, specs=specs,
+                details={
+                    "condition": condition, "seconds": row.get("seconds"),
+                    "objective_script_sha256": objective["script_sha256"],
+                    **({"error": str(error)} if error else {}),
+                },
+            ))
+        elif "objective_metrics" in row or "objective_failed" in row:
+            raise CollectionError(
+                f"objective output was not declared for condition {condition!r}"
+            )
+
+        if row.get("failed"):
+            continue
         values = row.get("metrics") or {}
         if not values:
             continue

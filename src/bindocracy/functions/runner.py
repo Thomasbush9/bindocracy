@@ -34,11 +34,11 @@ from bindocracy.functions.contract import (
     write_inputs,
 )
 from bindocracy.functions.models import ScoringFunction
+from bindocracy.paths import IO_HELPER
 from bindocracy.store.records import MetricRecord
 
 INPUT_FILE = "inputs.jsonl"
 OUTPUT_FILE = "metrics.jsonl"
-IO_HELPER = Path(__file__).resolve().parents[3] / "drivers" / "bindocracy_io.py"
 
 
 class FunctionError(RuntimeError):
@@ -121,6 +121,9 @@ def preflight_custom(function: ScoringFunction) -> str:
     which path they were read from. `runs.workflow_metadata` keeps it, so a
     script edited between two runs cannot make them look comparable.
     """
+    unknown_optional = set(function.optional_metrics) - function.specs.keys()
+    if unknown_optional:
+        raise FunctionError(f"optional_metrics contains undeclared names: {sorted(unknown_optional)}")
     if getattr(function, "kit_lock", None) is not None:
         from bindocracy.kits.scoring import validate_function_lock
 
@@ -244,6 +247,8 @@ def run_custom(
 
     by_index = {row.index: row for row in wanted}
     specs = function.specs
+    optional_metrics = frozenset(function.optional_metrics)
+    required_metrics = specs.keys() - optional_metrics
     records: list[MetricRecord] = []
     incomplete: dict[int, tuple[str, ...]] = {}
     scored: set[int] = set()
@@ -267,9 +272,12 @@ def run_custom(
                 details["failure_reason"] = output.failed
                 values = dict.fromkeys(specs)
             else:
-                missing = declared_but_absent(specs, output.metrics)
+                missing = declared_but_absent(required_metrics, output.metrics)
                 if missing:
                     incomplete[output.index] = missing
+                optional_absent = sorted(optional_metrics - output.metrics.keys())
+                if optional_absent:
+                    details["unmeasured_optional_metrics"] = optional_absent
                 unknown = sorted(set(output.metrics) - set(specs))
                 if unknown:
                     raise FunctionError(

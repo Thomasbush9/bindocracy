@@ -1,0 +1,41 @@
+schema_version: 1
+id: rfd4-weights
+version: a06e2509
+tool: rfd4_proteina
+description: >-
+  Download the public RFD4-Proteina checkpoint (about 1.75 GB) with pinned
+  revision and SHA-256 verification, and link an existing compatible image
+  supplied as --asset image=PATH. No container build is needed.
+license:
+  name: BSD-3-Clause
+  url: https://huggingface.co/nvidia/RFD4-Proteina
+  acceptance_required: false
+source:
+  url: https://huggingface.co/nvidia/RFD4-Proteina
+  revision: a06e2509c7033b010fc43614e9fd840303588502
+  evidence: Published model SHA-256 from the Hugging Face revision API; config.json SHA-256 calculated from that immutable revision.
+assets:
+  - id: image
+    type: local
+    kind: sif
+    locations:
+      - rfd4_proteina.sif
+      - rfd4-proteina-cu13.sif
+  - id: config
+    type: download
+    kind: file
+    path: weights/config.json
+    url: https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/config.json
+    sha256: 154ea927ab8005b7eac2d047a792147fb4606ab4878e496aa8414b6b40dad368
+  - id: model
+    type: download
+    kind: file
+    path: weights/model.safetensors
+    url: https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/model.safetensors
+    sha256: 5b549dd61adb2f6c6b5cb95bda13f40f5e31556b4e6c755edc0ca6f011c68fb0
+bindings:
+  runtime.container: image
+  runtime.checkpoint_dir:
+    directory: weights
+settings:
+  runtime.checkpoint_revision: a06e2509c7033b010fc43614e9fd840303588502

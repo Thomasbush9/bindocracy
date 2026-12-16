@@ -262,6 +262,68 @@ def apply(con) -> None:
         raise
 
 
+def _repair_run_parent(con, run_id: str, parent_run_id: str) -> None:
+    """Repair one legacy NULL under the writer lock, preserving every dependent row.
+
+    DuckDB rewrites indexed FK updates as DELETE/INSERT; an evaluator with
+    metrics or children therefore cannot be updated in place. Rebuild the
+    affected tables transactionally, as schema migrations do, only for this
+    historical repair. Ordinary ingestion never takes this path.
+    """
+    rebuilt = tuple(TABLE_ORDER[1:])
+    con.execute("BEGIN TRANSACTION")
+    try:
+        current = con.execute("SELECT parent_run_id FROM runs WHERE run_id = ?", [run_id]).fetchone()
+        if current == (parent_run_id,):
+            con.execute("COMMIT")
+            return
+        if current != (None,):
+            raise ValueError("Parent repair requires an existing run with no stored parent")
+        if run_id == parent_run_id or not con.execute(
+            "SELECT 1 FROM runs WHERE run_id = ?", [parent_run_id],
+        ).fetchone():
+            raise ValueError("Parent repair requires a different, already ingested source run")
+        for name in rebuilt:
+            con.execute(f"CREATE TEMP TABLE _parent_repair_{name} AS SELECT * FROM {name}")
+        con.execute(
+            "UPDATE _parent_repair_runs SET parent_run_id = ? WHERE run_id = ?",
+            [parent_run_id, run_id],
+        )
+        for name in VIEWS:
+            con.execute(f"DROP VIEW {name}")
+        for name in reversed(rebuilt):
+            con.execute(f"DROP TABLE {name}")
+        for name in rebuilt:
+            con.execute(TABLES[name])
+            if name in ("runs", "designs"):
+                key, parent = (("run_id", "parent_run_id") if name == "runs"
+                               else ("design_id", "parent_design_id"))
+                total = con.execute(f"SELECT count(*) FROM _parent_repair_{name}").fetchone()[0]
+                restored = 0
+                while restored < total:
+                    con.execute(
+                        f"INSERT INTO {name} SELECT * FROM _parent_repair_{name} "
+                        f"WHERE {key} NOT IN (SELECT {key} FROM {name}) "
+                        f"AND ({parent} IS NULL OR {parent} IN (SELECT {key} FROM {name}))"
+                    )
+                    count = con.execute(f"SELECT count(*) FROM {name}").fetchone()[0]
+                    if count == restored:
+                        raise ValueError(f"Parent repair would create cyclic or missing {name} provenance")
+                    restored = count
+            else:
+                con.execute(f"INSERT INTO {name} SELECT * FROM _parent_repair_{name}")
+        for ddl in INDEXES:
+            con.execute(ddl)
+        for ddl in VIEWS.values():
+            con.execute(ddl)
+        for name in rebuilt:
+            con.execute(f"DROP TABLE _parent_repair_{name}")
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
 def _current_version(con) -> int | None:
     row = con.execute("SELECT value FROM _meta WHERE key = 'schema_version'").fetchone()
     return None if row is None else int(row[0])

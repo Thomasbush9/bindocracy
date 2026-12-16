@@ -1,11 +1,16 @@
-# Adding a generation tool
+# Adding a tool: human and agent guide
 
-A guide for whoever does this next, human or agent. It covers **generation
-only** — filtering, clustering, evaluation, and optimization are not built.
+First distinguish an **installation** from a **plugin**. A supported tool with
+missing containers or weights needs installation, not new Python plugin code.
+A genuinely new model interface needs the typed config, launcher and output
+adapter described below. Evaluation plugins use the same execution and ingestion
+contracts; optimization has its own guide.
 
-Adding a tool is **one package and one line**. If you find yourself editing
-anything else under `src/bindocracy/`, stop: either the contract is missing
-something (say so, don't work around it) or the change belongs in the tool.
+A generation plugin implementation is **one package and one registration**.
+Keep model-specific behavior inside that package. If the common contract cannot
+represent the tool, extend the contract deliberately rather than introducing a
+special-case CLI execution path. Add an onboarding template and installation
+recipe so a user does not need your source checkout or cluster paths.
 
 ```text
 src/bindocracy/tools/<tool>/
@@ -26,6 +31,86 @@ register(YourPlugin)
 A tool outside this repository registers itself the same way, by being named in
 `BINDOCRACY_PLUGINS`. `tests/toytool/` is a complete worked example of exactly
 that, and `tests/test_third_tool.py` drives it through the real workflow.
+
+---
+
+## Optional onboarding template
+
+A binder generator can also supply `template.py` in its own plugin package and
+set `authoring = template` on its `ToolPlugin` subclass. Modules implement the
+`GeneratorTemplate` protocol in `bindocracy.onboarding.templates`:
+
+- `runtime_fields`: `RuntimeField(path, kind, required=True)` entries describing
+  installation inputs (`file`, `directory`, or `text`). List required drivers,
+  weights and provenance, not generated outputs or node-local scratch directories
+  as host-existing assets.
+- `render(target, settings, directory, resources, binder_length)`: returns the
+  model defaults, a mapping of relative supplementary filenames to contents, and
+  warnings. Contents may be text, bytes, or JSON/YAML data. `resources` is the
+  already-resolved effective request; do not reapply lower-priority settings.
+  `directory` is the generator's input directory inside the future campaign.
+
+The dispatcher validates the resulting typed config. The campaign writer creates
+all files and runs the plugin's normal preflight without launching anything.
+Templates must use the selected target and explicit binder length, preserve
+scientific overrides, and reject unsupported numbering or missing assets. Never
+invent hotspots, download models or execute containers during authoring.
+
+`setup`, `tools-list`, and `new-campaign` discover this optional hook through the
+registry; no CLI special cases or second generator catalog are needed. Evaluators
+and utilities keep `authoring = None`. See `tools/rfd4_proteina/template.py` and
+`tests/test_generator_templates.py` for native-spec and preflight examples.
+
+---
+
+## Agent rules for installations and recipes
+
+1. Discover the registered plugin and its typed configuration before writing
+   code. An installation recipe cannot register a new Python plugin.
+2. Inspect the installation catalog first. A link-only entry is not a public
+   image download. Never invent a download URL, digest, upstream commit or
+   license entitlement to make a tool appear installable.
+3. Prefer a trusted prebuilt image. Pin downloads by SHA-256 and source builds
+   by full commit ID. Declare separately downloaded weights and required host
+   wrappers; do not rely on a developer's home directory or a cluster mount.
+4. A build definition executes code. Review the recipe and its upstream
+   instructions, obtain explicit approval, and build without privilege escalation.
+   License acceptance must come from the user, not an agent's assumption.
+5. Keep code, weights and immutable installation receipts separate from writable
+   scratch and campaign results. Never modify a shared installation in place.
+6. Preserve existing project defaults and user-authored launches. Installation is
+   not permission to replace scientific protocols, resubmit jobs or upgrade an
+   environment used by active runs.
+7. Report three different facts separately: the plugin is registered, declared
+   assets pass static validation, and a real model execution was qualified.
+   A valid SIF header is not evidence of the expected model or CUDA compatibility.
+8. For unattended use, use JSON output and explicit approval options. Refuse
+   missing required inputs instead of guessing paths or answering prompts for
+   the user.
+
+For the user workflow, prefer `setup`, `target-add`, `new-campaign`,
+`tools-link`/`tools-install`, `launch-add`, `run`, and `pipeline-init`.
+`run --all` is a persistent sequential batch of generation configurations, not
+an autonomous research loop. `pipeline-init --preset MODEL-smoke` creates and
+wires standard scoring stages. Do not make the user write producer UUIDs or
+hand-wire an unambiguous standard pipeline. Preserve each source run's frozen
+hotspots when scoring; do not reuse a subsequently edited generator's target.
+
+Recipe `local` assets may declare finite relative `locations` for
+`tools-link --directory`. Missing/ambiguous assets must require an explicit
+choice; do not recursively scan shared filesystems or silently select the first
+image. A previous project's registered paths may be linked, but its scratch
+directory must not become the new user's scratch. Public RFD4 runtime/download
+and source-build recipes demonstrate acquisition. `scorer-mosaic-boltz2` supplies
+a public scoring build, executable wrapper, checkpoint and bounded molecular
+archive. Archive recipes must pin the downloaded tar, name its exact root prefix
+and impose file-count and unpacked-byte limits; links and special files are
+rejected. Their presence is not proof that another model is installable or that
+a particular cluster allows builds.
+
+Portable installation commands and recipe fields are documented in the
+[Slurm installation guide](install-slurm.md). GPU execution still uses Slurm;
+provisioning on another machine does not introduce a local execution backend.
 
 ---
 
@@ -256,33 +341,38 @@ successful run would fail Snakemake for want of a declared output.
 **Check your test fails.** Break the thing on purpose and confirm the right
 test goes red. Several bugs here survived a green suite.
 
-Then:
+Run the plugin's launch, preflight and adapter tests, plus onboarding,
+provisioning and workflow tests that exercise its callers. Build and install a
+wheel into an isolated environment; run the same path from outside the source
+checkout. A source-tree test alone cannot prove the driver or recipe ships.
 
-```bash
-./check.sh          # ruff, pytest, snakemake --lint
-```
+For a live qualification, use a small approved allocation and verify native
+outputs, parsed candidate identities, metrics and database provenance. Static
+path checks and mocked build/download tests are not GPU qualification.
 
 ---
 
 ## A first run
 
-```yaml
-# an execution index, kept beside the campaign data — not in this repository
-database: /absolute/path/to/campaign.duckdb
-run_root: /absolute/path/to/runs
-general_config: /absolute/path/to/configs/general_config.yaml
-runs:
-  - name: yourtool-smoke-01
-    config: /absolute/path/to/configs/yourtool/smoke.yaml
-```
+After installing the plugin, configuring its assets and registering a target,
+use the public campaign interface from the installed environment:
 
 ```bash
-uv run snakemake --dry-run --configfile <index>.yaml   # expect one job per task
-uv run snakemake --configfile <index>.yaml --profile workflow/profiles/slurm
+bindocracy tools-describe yourtool
+bindocracy new-campaign tool-smoke --target YOUR_REGISTERED_TARGET --tools yourtool
+cd tool-smoke
+# Edit launches/yourtool/config.yaml: one task, minimal supported output count,
+# explicit model protocol and site-approved per-worker resources.
+bindocracy launch-check yourtool
+bindocracy --json launch-plan yourtool --on-compute
+bindocracy launch-submit r0001 --approve 'sha256:EXACT_RETURNED_PLAN_DIGEST'
+bindocracy status
 ```
 
-Start with one task and one design. The first real run of a new tool is for
-finding out that the container starts, not for making binders.
+Do not hardcode `r0001` in an agent: use the run ID and digest returned by planning.
+The first real run qualifies the container/plugin boundary. Inspect task-level
+outputs and parsed records even if Slurm reports completion. A smoke run is not
+a scientific benchmark or proof that a generated binder works.
 
 Afterwards:
 
@@ -292,6 +382,39 @@ SELECT producing_tool, count(*) FROM design_history GROUP BY 1;
 ```
 
 ---
+
+## Scoring and pipeline agents
+
+Use existing scorer presets before adding a new container. Sequence properties,
+complex/monomer prediction, saved-structure geometry and custom objectives are
+different stages. Create editable presets with `add scorer`, then
+`pipeline-init`; do not write a second scheduler or silently choose newer runs.
+
+- `--custom-loss` copies a trusted Mosaic callback evaluated during prediction.
+  It must return the declared finite scalar metrics with explicit directions.
+  It does not optimize or differentiate sequences.
+- `--preset weighted-objective --term ALIAS=WEIGHT` creates a CPU score over
+  explicitly bound stored metrics. Required aliases must all be bound.
+- Keep `source` tied to the generator/source candidates. Use stage names in
+  pipeline `structures_from` and `metric_inputs`; the controller resolves exact
+  successfully ingested database run UUIDs.
+- Pin model protocol, conditions, replicate and objective units/weights. Do not
+  interpret smoke defaults as a validated scientific protocol.
+- Review per-launch resources and pipeline controller/deadline budgets.
+  `pipeline-plan` submits nothing. Noninteractive submission requires its exact
+  digest with `pipeline-run --approve`.
+- Poll `pipeline-status`; export an exact stage/metric using `pipeline-results`.
+  Failed, partial, missing and uncertain outcomes are not successful evidence.
+  Resume restarts only a controller under the original approval/deadline; do not
+  retry scientific stages or extend budgets without a new user-approved plan.
+- Registered complex PAE sidecars are frozen with their poses for epitope
+  analysis. Undefined iPDAE stays absent, never zero. Retain artifact and metric
+  provenance when adding derived measurements.
+
+Read [scoring functions](scoring-functions.md) and the
+[Slurm pipeline walkthrough](install-slurm.md#7-an-editable-prediction--geometry--ranking-pipeline)
+before authoring a new callback. Full autonomous decision-making is separate
+from this explicitly approved execution pipeline.
 
 ## Things that are not your job
 

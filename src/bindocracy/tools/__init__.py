@@ -33,6 +33,7 @@ from bindocracy.tools.registry import (
     resources,
     unregister,
 )
+from bindocracy.tools.rfd4_proteina import RFD4ProteinaPlugin
 from bindocracy.tools.scorer import ScorerPlugin
 
 register(MosaicPlugin)
@@ -42,6 +43,7 @@ register(Genie3Plugin)
 register(PXDesignPlugin)
 register(ProteinHunterPlugin)
 register(ProteinaComplexaPlugin)
+register(RFD4ProteinaPlugin)
 register(FreeBindCraftPlugin)
 register(ScorerPlugin)
 register(Chai1Plugin)
@@ -72,6 +74,7 @@ __all__ = [
     "PXDesignPlugin",
     "ProteinHunterPlugin",
     "ProteinaComplexaPlugin",
+    "RFD4ProteinaPlugin",
     "ScorerPlugin",
     "ToolPlugin",
     "UnknownToolError",

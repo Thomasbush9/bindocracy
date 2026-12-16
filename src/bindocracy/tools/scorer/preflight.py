@@ -41,6 +41,8 @@ class ScorerPreflight:
     # None when the run uses the image's own source. Otherwise a content hash
     # of the tree bound over it, so the run records what actually executed.
     dev_source_sha256: str | None = None
+    objective_sha256: str | None = None
+    epitope_idx: tuple[int, ...] = ()
 
     @property
     def target_length(self) -> int:
@@ -100,6 +102,23 @@ def preflight_scorer(general: GeneralConfig, model: ScorerConfig) -> ScorerPrefl
         )
 
     target_sequence = read_single_fasta(general.target.sequence_fasta)
+    objective_sha256 = None
+    epitope_idx = ()
+    if model.objective is not None:
+        import ast
+
+        from bindocracy.tools.mosaic.preflight import _epitope_indices
+
+        script = model.objective.script
+        try:
+            # Parse only. User code must never execute on the login node.
+            ast.parse(script.read_text(), filename=str(script))
+            objective_sha256 = sha256_file(script)
+        except (OSError, UnicodeError, SyntaxError) as exc:
+            raise ConfigPreflightError(f"cannot read objective script {script}: {exc}") from exc
+        if model.objective.script_sha256 not in (None, objective_sha256):
+            raise ConfigPreflightError("objective script differs from its declared digest")
+        epitope_idx = _epitope_indices(general, target_sequence)
 
     # The design set, and the FASTA beside it.
     manifest_path = Path(model.design_set)
@@ -186,4 +205,6 @@ def preflight_scorer(general: GeneralConfig, model: ScorerConfig) -> ScorerPrefl
         n_designs=design_set.n_designs,
         distinct_lengths=design_set.distinct_lengths,
         dev_source_sha256=dev_source_sha256,
+        objective_sha256=objective_sha256,
+        epitope_idx=epitope_idx,
     )

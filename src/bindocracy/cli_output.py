@@ -7,6 +7,7 @@ on stderr. Human output remains the default. Library functions never print.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from contextvars import ContextVar
 from dataclasses import asdict, is_dataclass
@@ -21,6 +22,18 @@ from typer._click.exceptions import ClickException
 from typer.core import TyperGroup
 
 _MACHINE = ContextVar("bindocracy_json_output", default=False)
+
+
+def human_style(text: str, *, fg: str = typer.colors.CYAN, bold: bool = False) -> str:
+    """Style human text; echo strips ANSI when redirected, NO_COLOR disables it."""
+    if "NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb":
+        return text
+    return typer.style(text, fg=fg, bold=bold)
+
+
+def can_prompt() -> bool:
+    """Only the human terminal interface may read answers interactively."""
+    return not _MACHINE.get() and sys.stdin.isatty()
 
 
 def _default(value: Any) -> Any:
@@ -92,7 +105,7 @@ class OutputGroup(TyperGroup):
         try:
             if "--help" in arguments:
                 raise typer.BadParameter(
-                    "Use --help without --json; tools list and config schema provide JSON discovery"
+                    "Use --help without --json; tools-list and config schema provide JSON discovery"
                 )
             result = super().main(args=arguments, standalone_mode=False, **kwargs)
             status = result if isinstance(result, int) else 0

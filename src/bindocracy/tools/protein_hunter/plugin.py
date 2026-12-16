@@ -18,6 +18,7 @@ from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
 from bindocracy.tools.base import ToolPlugin
+from bindocracy.tools.protein_hunter import template
 from bindocracy.tools.protein_hunter.adapter import (
     SUMMARY_FILE,
     ProteinHunterOutputAdapter,
@@ -31,6 +32,7 @@ from bindocracy.tools.protein_hunter.preflight import (
 
 
 class ProteinHunterPlugin(ToolPlugin):
+    authoring = template
     tool = "protein_hunter"
     config_type = ProteinHunterConfig
     adapter_type = ProteinHunterOutputAdapter

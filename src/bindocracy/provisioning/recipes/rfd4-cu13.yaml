@@ -1,0 +1,45 @@
+schema_version: 1
+id: rfd4-cu13
+version: f9c7483-a06e2509
+tool: rfd4_proteina
+description: >-
+  Build the public RFD4-Proteina CUDA 13 container from a pinned upstream commit
+  and download its SHA-256-verified checkpoint (about 1.75 GB). Requires an
+  approved Singularity/Apptainer build machine and a CUDA 13-compatible driver
+  for execution. The definition resolves upstream dependencies at build time;
+  this is not a bit-reproducible image or a prequalified GPU installation.
+license:
+  name: BSD-3-Clause
+  url: https://github.com/RosettaCommons/RFD4-Proteina/blob/f9c7483ecdb9057bd0d54b0ee6acc38c1903cc36/LICENSE
+  acceptance_required: false
+  notes: Review upstream code, model and transitive dependency terms before building.
+source:
+  url: https://github.com/RosettaCommons/RFD4-Proteina
+  revision: f9c7483ecdb9057bd0d54b0ee6acc38c1903cc36
+  evidence: Public apptainer/rfd4-proteina.def; model files pinned to nvidia/RFD4-Proteina revision a06e2509c7033b010fc43614e9fd840303588502.
+assets:
+  - id: image
+    type: build
+    kind: sif
+    path: rfd4_proteina.sif
+    repository: https://github.com/RosettaCommons/RFD4-Proteina.git
+    revision: f9c7483ecdb9057bd0d54b0ee6acc38c1903cc36
+    definition: apptainer/rfd4-proteina.def
+  - id: config
+    type: download
+    kind: file
+    path: weights/config.json
+    url: https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/config.json
+    sha256: 154ea927ab8005b7eac2d047a792147fb4606ab4878e496aa8414b6b40dad368
+  - id: model
+    type: download
+    kind: file
+    path: weights/model.safetensors
+    url: https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/model.safetensors
+    sha256: 5b549dd61adb2f6c6b5cb95bda13f40f5e31556b4e6c755edc0ca6f011c68fb0
+bindings:
+  runtime.container: image
+  runtime.checkpoint_dir:
+    directory: weights
+settings:
+  runtime.checkpoint_revision: a06e2509c7033b010fc43614e9fd840303588502

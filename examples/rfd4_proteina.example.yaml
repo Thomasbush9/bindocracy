@@ -1,0 +1,37 @@
+# Copy and edit this template. Paths are literal; ${VAR} is not expanded.
+schema_version: 1
+name: rfd4-proteina-run01
+tool: rfd4_proteina
+
+# Target geometry, contig and hotspot conditions. See the companion spec.
+spec:
+  template: /absolute/path/to/condition_spec.yaml
+
+sampling:
+  jobs: 1
+  designs_per_job: 1
+  batch_size: 1
+  seed_base: 0
+
+runtime:
+  container: /absolute/path/to/rfd4_proteina.sif
+  # Staged bundle containing config.json and model.safetensors, not a repo ID.
+  checkpoint_dir: /absolute/path/to/rfd4-weights
+  # Set this to the revision used to stage YOUR weights; the name is not a hash check.
+  checkpoint_revision: REPLACE_WITH_YOUR_STAGED_REVISION
+  recycle_strategy: thinking_medium
+  # Disable compilation for a first smoke run. Configured buckets must be multiples of 16.
+  compile_lengths: null
+  # Writable node-local scratch, not Lustre; runtime kernels use this directory.
+  node_tmp_root: /tmp
+  torch_deterministic: false
+
+resources:
+  gpus: 1
+  cpus: 8
+  memory_gb: 64
+  # Choose a walltime within your partition's limits; this is a ceiling, not a timing claim.
+  walltime: "01:00:00"
+
+# No inline oracle scoring: native CSV and CIF outputs are collected, n_passed is null.
+# Use a separate evaluator to score designs.

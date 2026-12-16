@@ -94,3 +94,21 @@ def test_an_index_round_trips_through_yaml(tmp_path: Path) -> None:
     path.write_text(yaml.safe_dump(mapping, sort_keys=False))
 
     assert load_workflow_index(path) == WorkflowIndex.model_validate(mapping)
+
+
+def test_launch_identity_is_frozen_and_names_exactly_one_execution(tmp_path):
+    mapping = index_mapping(tmp_path, [{"name": "r0001", "config": "model.yaml"}])
+    mapping["launch"] = {
+        "campaign": "campaign", "target": "target", "tool": "mosaic",
+        "config": "baseline", "run_id": "r0001", "stage": "design",
+    }
+    index = read_workflow_index(mapping)
+    with pytest.raises(ValueError, match="frozen"):
+        index.launch.config = "other"
+    mapping["launch"]["run_id"] = "r0002"
+    with pytest.raises(ConfigLoadError, match="exactly its named execution"):
+        read_workflow_index(mapping)
+    mapping["launch"]["run_id"] = "r0001"
+    mapping["runs"].append({"name": "r0002", "config": "model.yaml"})
+    with pytest.raises(ConfigLoadError, match="exactly its named execution"):
+        read_workflow_index(mapping)

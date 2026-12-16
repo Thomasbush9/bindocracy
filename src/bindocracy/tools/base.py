@@ -2,7 +2,8 @@
 
 A tool is four decisions the generic machinery cannot make for it: how its
 config validates, how many tasks a run splits into, what command runs one task,
-and how to read the result. `ToolPlugin` is those four and nothing else.
+and how to read the result. Binder generators may additionally opt into native
+campaign authoring; that hook never participates in executing an existing run.
 
 Adding a tool is one module implementing this, plus one line in the registry.
 """
@@ -12,7 +13,10 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from bindocracy.onboarding.templates import GeneratorTemplate
 
 from bindocracy.adapters.base import OutputAdapter
 from bindocracy.config.load import LoadedConfigs, load_pair
@@ -22,6 +26,8 @@ from bindocracy.runs.manifest import RunManifest, ToolPlan
 
 
 class ToolPlugin(ABC):
+    # Opt-in authoring is separate from execution; evaluators have no template.
+    authoring: GeneratorTemplate | None = None
     tool: str
     config_type: type[ToolConfig]
     adapter_type: type[OutputAdapter]

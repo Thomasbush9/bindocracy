@@ -17,6 +17,7 @@ from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import RunManifest, ToolPlan
 from bindocracy.tools.base import ToolPlugin
+from bindocracy.tools.boltzgen import template
 from bindocracy.tools.boltzgen.adapter import METRICS_FILE, BoltzGenOutputAdapter
 from bindocracy.tools.boltzgen.config import BoltzGenConfig
 from bindocracy.tools.boltzgen.launch import boltzgen_launch_spec
@@ -24,6 +25,7 @@ from bindocracy.tools.boltzgen.preflight import BoltzGenPreflight, preflight_bol
 
 
 class BoltzGenPlugin(ToolPlugin):
+    authoring = template
     tool = "boltzgen"
     config_type = BoltzGenConfig
     adapter_type = BoltzGenOutputAdapter

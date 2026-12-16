@@ -1,0 +1,45 @@
+schema_version: 1
+id: rfd4-cu13-runtime
+version: 5ec66c39-a06e2509
+tool: rfd4_proteina
+description: >-
+  Download the public Linux x86_64 CUDA 13 RFD4-Proteina runtime image and
+  matched native checkpoint (about 5.8 GB total). Every file has an immutable
+  revision and SHA-256 pin. No source checkout, container build or fakeroot
+  permission is needed. GPU execution requires a CUDA 13-compatible NVIDIA
+  driver; downloading the image does not qualify the host GPU.
+license:
+  name: BSD-3-Clause; bundled dependencies retain their upstream terms
+  url: https://huggingface.co/nvidia/RFD4-Proteina
+  acceptance_required: false
+source:
+  url: https://huggingface.co/nvidia/RFD4-Proteina
+  revision: 5ec66c399bf0b48727ab24e6b298dcf33864fa07
+  evidence: >-
+    Published runtime image SHA-256 from the Hugging Face revision API;
+    matched native checkpoint pinned separately to a06e2509c7033b010fc43614e9fd840303588502.
+assets:
+  - id: image
+    type: download
+    kind: sif
+    path: rfd4-proteina-cu13-amd64.sif
+    url: https://huggingface.co/nvidia/RFD4-Proteina/resolve/5ec66c399bf0b48727ab24e6b298dcf33864fa07/runtime/rfd4-proteina-cu13-amd64.sif
+    sha256: 058a27dff02778cd7304cf8955c73115f6baaa4dfc0202540c73a10a403fa957
+  - id: config
+    type: download
+    kind: file
+    path: weights/config.json
+    url: https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/config.json
+    sha256: 154ea927ab8005b7eac2d047a792147fb4606ab4878e496aa8414b6b40dad368
+  - id: model
+    type: download
+    kind: file
+    path: weights/model.safetensors
+    url: https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/model.safetensors
+    sha256: 5b549dd61adb2f6c6b5cb95bda13f40f5e31556b4e6c755edc0ca6f011c68fb0
+bindings:
+  runtime.container: image
+  runtime.checkpoint_dir:
+    directory: weights
+settings:
+  runtime.checkpoint_revision: a06e2509c7033b010fc43614e9fd840303588502

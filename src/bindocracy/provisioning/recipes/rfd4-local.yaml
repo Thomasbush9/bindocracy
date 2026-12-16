@@ -1,0 +1,34 @@
+schema_version: 1
+id: rfd4-local
+version: '1'
+tool: rfd4_proteina
+description: >-
+  Link an existing RFD4-Proteina image and checkpoint directory. Use --directory
+  for declared locations or a previous Bindocracy project, or explicit --asset
+  image=PATH --asset weights=PATH. Supply --set runtime.checkpoint_revision=COMMIT
+  unless the previous project already records it. Static checks do not verify
+  model provenance or image compatibility.
+license:
+  name: BSD-3-Clause; verify existing image and checkpoint provenance
+  url: https://huggingface.co/nvidia/RFD4-Proteina
+  acceptance_required: false
+assets:
+  - id: image
+    type: local
+    kind: sif
+    locations:
+      - rfd4_proteina.sif
+      - rfd4-proteina-cu13.sif
+      - images/rfd4_proteina.sif
+      - RFD4-Proteina/rfd4-proteina-cu13.sif
+  - id: weights
+    type: local
+    kind: directory
+    locations:
+      - weights
+      - rfd4_proteina/weights
+      - RFD4-Proteina/weights
+bindings:
+  runtime.container: image
+  runtime.checkpoint_dir: weights
+settings: {}

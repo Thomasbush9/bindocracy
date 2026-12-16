@@ -12,11 +12,9 @@ from bindocracy.cli_output import emit, fail
 app = typer.Typer(help="Freeze and inspect execution plans without submitting jobs.")
 
 
-def _summary(plan: dict) -> str:
+def workload_summary(plan: dict) -> str:
     site = plan["site"]
     lines = [
-        f"Plan: {Path(plan['plan_dir']) / 'plan.json'}",
-        f"Digest: {plan['digest']}",
         f"Database: {plan['database']}",
         (
             f"Controller: {site['controller']['gpus']} GPU(s), "
@@ -46,14 +44,20 @@ def _summary(plan: dict) -> str:
             f"{resources['runtime']} minutes; "
             f"{resources['slurm_account']}/{resources['slurm_partition']}"
         )
+    return "\n".join(lines)
+
+
+def _summary(plan: dict) -> str:
+    lines = [f"Plan: {Path(plan['plan_dir']) / 'plan.json'}", workload_summary(plan)]
+    for run in plan["runs"]:
+        scope = run["scope"]
         if scope.get("design_set_digest"):
-            lines.append(f"  Design set: {scope['design_set_digest']}")
+            lines.append(f"  {run['name']} input design set: {scope['design_set_digest']}")
             lines.append(
                 f"  By generator: {scope['by_generator']}; by source run: {scope['by_source_run']}"
             )
-    lines.append(
-        "Planning does not submit jobs. Submission requires --approve with this exact digest."
-    )
+    lines.append(f"Approval digest (for --approve): {plan['digest']}")
+    lines.append("Planning does not submit jobs.")
     return "\n".join(lines)
 
 

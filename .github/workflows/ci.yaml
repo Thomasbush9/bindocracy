@@ -30,3 +30,35 @@ jobs:
         run: uv run --locked ruff check src tests scripts
       - name: CPU regression suite
         run: uv run --locked pytest -q
+      - name: Install the release artifact outside the checkout
+        shell: bash
+        run: |
+          uv build --wheel
+          uv export --locked --no-dev --no-emit-project --no-hashes --no-header > "$RUNNER_TEMP/constraints.txt"
+          wheel=$(realpath dist/*.whl)
+          cd "$RUNNER_TEMP"
+          unset PYTHONPATH
+          for installer in pip uv; do
+            uv venv --python 3.12 --seed "env-$installer"
+            env="$PWD/env-$installer"
+            if [[ $installer == pip ]]; then
+              "$env/bin/python" -m pip install -c constraints.txt "$wheel"
+            else
+              uv pip install --python "$env/bin/python" -c constraints.txt "$wheel"
+            fi
+            "$env/bin/bindocracy" --json tools-describe rfd4_proteina > "rfd4-$installer.json"
+            "$env/bin/python" -c 'import json, sys; d=json.load(open(sys.argv[1]))["result"]; assert d["availability"] == "registered"; assert d["config_schema"]["properties"]["tool"]["const"] == "rfd4_proteina"' "rfd4-$installer.json"
+            "$env/bin/python" -m pip install pytest
+            "$env/bin/python" -m pytest -q \
+              "$GITHUB_WORKSPACE/tests/test_project_setup.py" \
+              "$GITHUB_WORKSPACE/tests/test_target_registration.py" \
+              "$GITHUB_WORKSPACE/tests/test_generator_templates.py" \
+              "$GITHUB_WORKSPACE/tests/test_onboarding_cli.py" \
+              "$GITHUB_WORKSPACE/tests/test_launch_execution.py" \
+              "$GITHUB_WORKSPACE/tests/test_launch_status.py"
+            work="$PWD/work-$installer"
+            "$env/bin/bindocracy" experiment init "$work" --account ci --partition cpu
+            "$env/bin/bindocracy" campaign plan "$work/index.yaml" --site "$work/site.yaml" --output-dir "$work/plan"
+            (cd "$work" && PATH="$env/bin:$PATH" "$env/bin/snakemake" --snakefile "$work/plan/Snakefile" --configfile "$work/plan/workflow.yaml" --executor local --cores 1 --resources db_writer=1)
+            "$env/bin/bindocracy" experiment verify "$work"
+          done

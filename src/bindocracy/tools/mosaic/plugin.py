@@ -12,6 +12,7 @@ from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources
 from bindocracy.runs.manifest import DESIGNS_FILE, RunManifest, ToolPlan
 from bindocracy.tools.base import ToolPlugin
+from bindocracy.tools.mosaic import template
 from bindocracy.tools.mosaic.adapter import MosaicOutputAdapter
 from bindocracy.tools.mosaic.config import MosaicConfig
 from bindocracy.tools.mosaic.launch import mosaic_launch_spec
@@ -19,6 +20,7 @@ from bindocracy.tools.mosaic.preflight import MosaicPreflight, preflight_mosaic
 
 
 class MosaicPlugin(ToolPlugin):
+    authoring = template
     tool = "mosaic"
     config_type = MosaicConfig
     adapter_type = MosaicOutputAdapter

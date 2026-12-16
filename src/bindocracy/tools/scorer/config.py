@@ -31,9 +31,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, JsonValue, model_validator
 
+from bindocracy.config.load import sha256_file
 from bindocracy.config.models import ConfigModel, ToolConfig
+from bindocracy.paths import DRIVER_ROOT
 from bindocracy.store.records import canonical_json, sha256_text
 
 # Models reachable through mosaic.sif today, confirmed by its own model audit.
@@ -255,7 +257,7 @@ class ScorerDriver(ConfigModel):
     number stays beside the number even after the working tree moves on.
     """
 
-    script: Path
+    script: Path = DRIVER_ROOT / "scorer" / "score_designs.py"
 
 
 class ScorerRuntime(ConfigModel):
@@ -296,6 +298,58 @@ class ScorerSharding(ConfigModel):
     jobs: int = Field(default=1, ge=1, le=256)
 
 
+class ObjectiveMetric(ConfigModel):
+    """A custom scalar's native direction; no sign conversion is performed."""
+
+    direction: Literal["min", "max"]
+    unit: str | None = None
+    description: str = ""
+
+
+class ScorerObjective(ConfigModel):
+    """Trusted container callback, evaluated on the already predicted output.
+
+    The script exports evaluate(*, pssm, output, key, condition, binder_length,
+    target, parameters), returning exactly the declared scalar metrics.
+    LossTerms may be composed and called inside evaluate; no gradients are
+    computed or stored by the scorer. Only this script is archived: keep local
+    helpers in it, and use imports supplied by the Mosaic container.
+    """
+
+    script: Path
+    parameters: dict[str, JsonValue] = Field(default_factory=dict)
+    metrics: dict[str, ObjectiveMetric] = Field(min_length=1)
+    conditions: tuple[Literal["complex", "monomer"], ...] = ("complex",)
+    # Filled by the plugin, making code edits change the stored config identity.
+    script_sha256: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def check_declarations(self) -> Self:
+        import json
+        import re
+
+        if not self.conditions or len(set(self.conditions)) != len(self.conditions):
+            raise ValueError("objective.conditions must be nonempty and unique")
+        for name in self.metrics:
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+                raise ValueError(f"objective metric {name!r} must be lower_snake_case")
+        # JSON permits NaN in Python by default, but it is not a reproducible
+        # callback parameter and cannot be passed as portable JSON.
+        json.dumps(self.parameters, allow_nan=False)
+        return self
+
+    @property
+    def protocol(self) -> dict[str, Any]:
+        return {
+            "script_sha256": self.script_sha256 or sha256_file(self.script),
+            "parameters": self.parameters,
+            "metrics": {
+                name: spec.model_dump(mode="json") for name, spec in self.metrics.items()
+            },
+            "conditions": list(self.conditions),
+        }
+
+
 class ScorerConfig(ToolConfig):
     """One scoring run: one model, one protocol, one design set."""
 
@@ -311,8 +365,9 @@ class ScorerConfig(ToolConfig):
     model: ScoringModel
     readers: Readers = Readers()
     sharding: ScorerSharding = ScorerSharding()
-    driver: ScorerDriver
+    driver: ScorerDriver = ScorerDriver()
     runtime: ScorerRuntime
+    objective: ScorerObjective | None = None
 
     # See SAVE_STRUCTURES_NOTE. Outside `protocol` on purpose.
     save_structures: bool = True
@@ -331,6 +386,12 @@ class ScorerConfig(ToolConfig):
     def check_runtime_fits(self) -> Self:
         if self.resources.gpus < 1:
             raise ValueError("a scoring run folds structures and needs a GPU")
+        if self.objective is not None:
+            disabled = [
+                name for name in self.objective.conditions if not getattr(self.readers, name)
+            ]
+            if disabled:
+                raise ValueError(f"objective conditions have no enabled reader: {disabled}")
         return self
 
     @property
@@ -343,10 +404,13 @@ class ScorerConfig(ToolConfig):
         -- which is what makes incremental scoring safe. Two runs that differ
         here are not comparable however similar the YAML looks.
         """
-        return {
+        protocol = {
             "model": self.model.model_dump(mode="json"),
             "readers": self.readers.model_dump(mode="json"),
         }
+        if self.objective is not None:
+            protocol["objective"] = self.objective.protocol
+        return protocol
 
     @property
     def protocol_hash(self) -> str:

@@ -92,6 +92,7 @@ class Canary:
                     attempt["id"],
                     [
                         "--parsable",
+                        "--job-name=executor-uuid",
                         "--comment=rule_generate_wildcards_canary_0000",
                         "--wrap=true",
                     ],
@@ -321,8 +322,9 @@ def test_confirmed_completion_is_honestly_labelled_injected(canary):
     )
 
 
-def test_completed_scheduler_does_not_qualify_failed_tool_outcomes(canary):
-    canary.task_status = "failed"
+@pytest.mark.parametrize("task_status", ["failed", "partial", "invalid"])
+def test_completed_scheduler_does_not_qualify_failed_tool_outcomes(canary, task_status):
+    canary.task_status = task_status
     report = canary.invoke()
     assert report["outcome"] == "failed"
     assert report["reason"] == "canary_tasks_did_not_succeed"

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from bindocracy.config.models import GeneralConfig
 from bindocracy.runs.launch import LaunchSpec, slurm_resources, task_of
 from bindocracy.runs.manifest import RunManifest
@@ -50,6 +52,14 @@ def scorer_launch_spec(
         "--save-dir",
         str(run_dir / task.directory),
     ]
+    objective = manifest.workflow.get("objective")
+    if objective is not None:
+        argv.extend((
+            "--objective-script",
+            str(run_dir / manifest.provenance["objective_script"].path),
+            "--objective-config",
+            json.dumps(objective, sort_keys=True, allow_nan=False),
+        ))
     if scorer.model.sampling_steps is not None:
         argv.extend(("--sampling-steps", str(scorer.model.sampling_steps)))
     if scorer.model.variant is not None:

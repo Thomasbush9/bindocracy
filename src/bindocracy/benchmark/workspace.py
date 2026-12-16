@@ -28,6 +28,7 @@ from bindocracy.benchmark.models import (
 )
 from bindocracy.config.models import GeneralConfig
 from bindocracy.config.preflight import parse_hotspots, read_single_fasta, require_alignment_of
+from bindocracy.paths import CHECKOUT_ROOT
 from bindocracy.publication import publish_directory
 from bindocracy.runs.index import WorkflowIndex
 from bindocracy.store import create_database
@@ -240,8 +241,9 @@ def _check_covered(paths: set[Path], assets: dict[str, AssetIdentity]) -> None:
 def _verify_environment(environment: EnvironmentManifest) -> None:
     if _harness_digest(environment.harness_path) != environment.harness_sha256:
         raise ValueError("Harness content identity changed")
-    installed = Path(__file__).resolve().parents[3]
-    if installed != environment.harness_path and _harness_digest(installed) != environment.harness_sha256:
+    if CHECKOUT_ROOT is None:
+        raise ValueError("Benchmark verification requires the captured source checkout, not a wheel")
+    if CHECKOUT_ROOT != environment.harness_path and _harness_digest(CHECKOUT_ROOT) != environment.harness_sha256:
         raise ValueError("Captured harness differs from the executing harness")
     if identify_asset(environment.lock_path).sha256 != environment.lock_sha256:
         raise ValueError("uv.lock content identity changed")

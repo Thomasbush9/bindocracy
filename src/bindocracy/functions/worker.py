@@ -64,6 +64,10 @@ def execute(manifest: RunManifest, task_id: int) -> int:
                 row["structure"] = manifest.path(manifest.provenance[source["archive_label"]].path)
                 if sha256_file(row["structure"]) != source["sha256"]:
                     raise FunctionError(f"structure changed while archiving: {source['artifact_id']}")
+                if sidecar := source.get("interface_pae"):
+                    path = manifest.path(manifest.provenance[sidecar["archive_label"]].path)
+                    if sha256_file(path) != sidecar["sha256"]:
+                        raise FunctionError(f"PAE changed while archiving: {sidecar['artifact_id']}")
             inputs.append(FunctionInput(**row))
         attempted = len(inputs)
         result = run_custom(function, inputs, run_id=manifest.run_id,
@@ -78,6 +82,12 @@ def execute(manifest: RunManifest, task_id: int) -> int:
             if metric.design_id in workflow["source_artifacts"]:
                 source = workflow["source_artifacts"][metric.design_id]
                 details["source_artifact"] = {**source, "consumed_path": str(manifest.path(manifest.provenance[source["archive_label"]].path))}
+                if sidecar := source.get("interface_pae"):
+                    details["source_artifact"]["interface_pae"] = {
+                        **sidecar, "consumed_path": str(manifest.path(
+                            manifest.provenance[sidecar["archive_label"]].path,
+                        )),
+                    }
             records.append(metric.model_copy(update={"details": details}).model_dump(mode="json"))
         payload["records"] = records
         payload["summary"] = {**result.summary, "skipped_metrics": skipped,

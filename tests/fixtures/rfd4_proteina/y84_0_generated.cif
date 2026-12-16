@@ -1,0 +1,796 @@
+data_y84_0_generated.cif
+#
+_entry.id       y84_0_generated.cif
+_entry.author   unknown_user
+_entry.date     2026-10-22
+_entry.time     19:22:05
+#
+loop_
+_entity.id 
+_entity.type 
+_entity.pdbx_description 
+0 polymer .
+1 polymer .
+#
+loop_
+_entity_poly.entity_id 
+_entity_poly.type 
+_entity_poly.nstd_linkage 
+_entity_poly.nstd_monomer 
+_entity_poly.pdbx_seq_one_letter_code 
+_entity_poly.pdbx_seq_one_letter_code_can 
+_entity_poly.pdbx_strand_id 
+_entity_poly.pdbx_target_identifier 
+0 polypeptide(L) no no 
+;DDNRLCTLASLKAVWHGQKLDFFKQAHEGGPAPNSEVVLPDGFQSQHILDYAQGNRPLVLNFGSCTCPPFMARMSAFQRL
+VTKYQRDVDFLIIYIEEAHPSDGWVTTDSPYIIPQHRSLEDRVSAARVLQQGAPGCALVLDTMANSSSSAYGAYFERLYV
+IQSGTIMYQGGRGPDGYQVSELRTWLERYDEQLHGARPRRV
+;
+ 
+;DDNRLCTLASLKAVWHGQKLDFFKQAHEGGPAPNSEVVLPDGFQSQHILDYAQGNRPLVLNFGSCTCPPFMARMSAFQRL
+VTKYQRDVDFLIIYIEEAHPSDGWVTTDSPYIIPQHRSLEDRVSAARVLQQGAPGCALVLDTMANSSSSAYGAYFERLYV
+IQSGTIMYQGGRGPDGYQVSELRTWLERYDEQLHGARPRRV
+;
+ A ?
+1 polypeptide(L) no no SPSWHGEVVHVDGTTVTLLLDEPAPLHPGDRVRLSSGSSSWLGTVVSAAPFGEVTLHLDSPPALHVGDHVTLTLL                                                                                                                                      SPSWHGEVVHVDGTTVTLLLDEPAPLHPGDRVRLSSGSSSWLGTVVSAAPFGEVTLHLDSPPALHVGDHVTLTLL                                                                                                                                      B ?
+#
+loop_
+_entity_poly_seq.entity_id 
+_entity_poly_seq.hetero 
+_entity_poly_seq.mon_id 
+_entity_poly_seq.num 
+0 n ASP 1
+0 n ASP 2
+0 n ASN 3
+0 n ARG 4
+0 n LEU 5
+0 n CYS 6
+0 n THR 7
+0 n LEU 8
+0 n ALA 9
+0 n SER 10
+0 n LEU 11
+0 n LYS 12
+0 n ALA 13
+0 n VAL 14
+0 n TRP 15
+0 n HIS 16
+0 n GLY 17
+0 n GLN 18
+0 n LYS 19
+0 n LEU 20
+0 n ASP 21
+0 n PHE 22
+0 n PHE 23
+0 n LYS 24
+0 n GLN 25
+0 n ALA 26
+0 n HIS 27
+0 n GLU 28
+0 n GLY 29
+0 n GLY 30
+0 n PRO 31
+0 n ALA 32
+0 n PRO 33
+0 n ASN 34
+0 n SER 35
+0 n GLU 36
+0 n VAL 37
+0 n VAL 38
+0 n LEU 39
+0 n PRO 40
+0 n ASP 41
+0 n GLY 42
+0 n PHE 43
+0 n GLN 44
+0 n SER 45
+0 n GLN 46
+0 n HIS 47
+0 n ILE 48
+0 n LEU 49
+0 n ASP 50
+0 n TYR 51
+0 n ALA 52
+0 n GLN 53
+0 n GLY 54
+0 n ASN 55
+0 n ARG 56
+0 n PRO 57
+0 n LEU 58
+0 n VAL 59
+0 n LEU 60
+0 n ASN 61
+0 n PHE 62
+0 n GLY 63
+0 n SER 64
+0 n CYS 65
+0 n THR 66
+0 n CYS 67
+0 n PRO 68
+0 n PRO 69
+0 n PHE 70
+0 n MET 71
+0 n ALA 72
+0 n ARG 73
+0 n MET 74
+0 n SER 75
+0 n ALA 76
+0 n PHE 77
+0 n GLN 78
+0 n ARG 79
+0 n LEU 80
+0 n VAL 81
+0 n THR 82
+0 n LYS 83
+0 n TYR 84
+0 n GLN 85
+0 n ARG 86
+0 n ASP 87
+0 n VAL 88
+0 n ASP 89
+0 n PHE 90
+0 n LEU 91
+0 n ILE 92
+0 n ILE 93
+0 n TYR 94
+0 n ILE 95
+0 n GLU 96
+0 n GLU 97
+0 n ALA 98
+0 n HIS 99
+0 n PRO 100
+0 n SER 101
+0 n ASP 102
+0 n GLY 103
+0 n TRP 104
+0 n VAL 105
+0 n THR 106
+0 n THR 107
+0 n ASP 108
+0 n SER 109
+0 n PRO 110
+0 n TYR 111
+0 n ILE 112
+0 n ILE 113
+0 n PRO 114
+0 n GLN 115
+0 n HIS 116
+0 n ARG 117
+0 n SER 118
+0 n LEU 119
+0 n GLU 120
+0 n ASP 121
+0 n ARG 122
+0 n VAL 123
+0 n SER 124
+0 n ALA 125
+0 n ALA 126
+0 n ARG 127
+0 n VAL 128
+0 n LEU 129
+0 n GLN 130
+0 n GLN 131
+0 n GLY 132
+0 n ALA 133
+0 n PRO 134
+0 n GLY 135
+0 n CYS 136
+0 n ALA 137
+0 n LEU 138
+0 n VAL 139
+0 n LEU 140
+0 n ASP 141
+0 n THR 142
+0 n MET 143
+0 n ALA 144
+0 n ASN 145
+0 n SER 146
+0 n SER 147
+0 n SER 148
+0 n SER 149
+0 n ALA 150
+0 n TYR 151
+0 n GLY 152
+0 n ALA 153
+0 n TYR 154
+0 n PHE 155
+0 n GLU 156
+0 n ARG 157
+0 n LEU 158
+0 n TYR 159
+0 n VAL 160
+0 n ILE 161
+0 n GLN 162
+0 n SER 163
+0 n GLY 164
+0 n THR 165
+0 n ILE 166
+0 n MET 167
+0 n TYR 168
+0 n GLN 169
+0 n GLY 170
+0 n GLY 171
+0 n ARG 172
+0 n GLY 173
+0 n PRO 174
+0 n ASP 175
+0 n GLY 176
+0 n TYR 177
+0 n GLN 178
+0 n VAL 179
+0 n SER 180
+0 n GLU 181
+0 n LEU 182
+0 n ARG 183
+0 n THR 184
+0 n TRP 185
+0 n LEU 186
+0 n GLU 187
+0 n ARG 188
+0 n TYR 189
+0 n ASP 190
+0 n GLU 191
+0 n GLN 192
+0 n LEU 193
+0 n HIS 194
+0 n GLY 195
+0 n ALA 196
+0 n ARG 197
+0 n PRO 198
+0 n ARG 199
+0 n ARG 200
+0 n VAL 201
+1 n SER 1
+1 n PRO 2
+1 n SER 3
+1 n TRP 4
+1 n HIS 5
+1 n GLY 6
+1 n GLU 7
+1 n VAL 8
+1 n VAL 9
+1 n HIS 10
+1 n VAL 11
+1 n ASP 12
+1 n GLY 13
+1 n THR 14
+1 n THR 15
+1 n VAL 16
+1 n THR 17
+1 n LEU 18
+1 n LEU 19
+1 n LEU 20
+1 n ASP 21
+1 n GLU 22
+1 n PRO 23
+1 n ALA 24
+1 n PRO 25
+1 n LEU 26
+1 n HIS 27
+1 n PRO 28
+1 n GLY 29
+1 n ASP 30
+1 n ARG 31
+1 n VAL 32
+1 n ARG 33
+1 n LEU 34
+1 n SER 35
+1 n SER 36
+1 n GLY 37
+1 n SER 38
+1 n SER 39
+1 n SER 40
+1 n TRP 41
+1 n LEU 42
+1 n GLY 43
+1 n THR 44
+1 n VAL 45
+1 n VAL 46
+1 n SER 47
+1 n ALA 48
+1 n ALA 49
+1 n PRO 50
+1 n PHE 51
+1 n GLY 52
+1 n GLU 53
+1 n VAL 54
+1 n THR 55
+1 n LEU 56
+1 n HIS 57
+1 n LEU 58
+1 n ASP 59
+1 n SER 60
+1 n PRO 61
+1 n PRO 62
+1 n ALA 63
+1 n LEU 64
+1 n HIS 65
+1 n VAL 66
+1 n GLY 67
+1 n ASP 68
+1 n HIS 69
+1 n VAL 70
+1 n THR 71
+1 n LEU 72
+1 n THR 73
+1 n LEU 74
+1 n LEU 75
+#
+loop_
+_chem_comp.id 
+_chem_comp.name 
+_chem_comp.type 
+_chem_comp.formula 
+_chem_comp.mon_nstd_parent_comp_id 
+_chem_comp.pdbx_synonyms 
+_chem_comp.formula_weight 
+ALA ALA 'L-PEPTIDE LINKING' ? ? ? ?
+ARG ARG 'L-PEPTIDE LINKING' ? ? ? ?
+ASN ASN 'L-PEPTIDE LINKING' ? ? ? ?
+ASP ASP 'L-PEPTIDE LINKING' ? ? ? ?
+CYS CYS 'L-PEPTIDE LINKING' ? ? ? ?
+GLN GLN 'L-PEPTIDE LINKING' ? ? ? ?
+GLU GLU 'L-PEPTIDE LINKING' ? ? ? ?
+GLY GLY 'PEPTIDE LINKING'   ? ? ? ?
+HIS HIS 'L-PEPTIDE LINKING' ? ? ? ?
+ILE ILE 'L-PEPTIDE LINKING' ? ? ? ?
+LEU LEU 'L-PEPTIDE LINKING' ? ? ? ?
+LYS LYS 'L-PEPTIDE LINKING' ? ? ? ?
+MET MET 'L-PEPTIDE LINKING' ? ? ? ?
+PHE PHE 'L-PEPTIDE LINKING' ? ? ? ?
+PRO PRO 'L-PEPTIDE LINKING' ? ? ? ?
+SER SER 'L-PEPTIDE LINKING' ? ? ? ?
+THR THR 'L-PEPTIDE LINKING' ? ? ? ?
+TRP TRP 'L-PEPTIDE LINKING' ? ? ? ?
+TYR TYR 'L-PEPTIDE LINKING' ? ? ? ?
+VAL VAL 'L-PEPTIDE LINKING' ? ? ? ?
+#
+loop_
+_chem_comp_bond.comp_id 
+_chem_comp_bond.atom_id_1 
+_chem_comp_bond.atom_id_2 
+_chem_comp_bond.value_order 
+_chem_comp_bond.pdbx_aromatic_flag 
+ALA N   CA   SING N
+ALA N   H    SING N
+ALA N   H2   SING N
+ALA CA  C    SING N
+ALA CA  CB   SING N
+ALA CA  HA   SING N
+ALA C   O    DOUB N
+ALA C   OXT  SING N
+ALA CB  HB1  SING N
+ALA CB  HB2  SING N
+ALA CB  HB3  SING N
+ALA OXT HXT  SING N
+ARG N   CA   SING N
+ARG N   H    SING N
+ARG N   H2   SING N
+ARG CA  C    SING N
+ARG CA  CB   SING N
+ARG CA  HA   SING N
+ARG C   O    DOUB N
+ARG C   OXT  SING N
+ARG CB  CG   SING N
+ARG CB  HB2  SING N
+ARG CB  HB3  SING N
+ARG CG  CD   SING N
+ARG CG  HG2  SING N
+ARG CG  HG3  SING N
+ARG CD  NE   SING N
+ARG CD  HD2  SING N
+ARG CD  HD3  SING N
+ARG NE  CZ   SING N
+ARG NE  HE   SING N
+ARG CZ  NH1  SING N
+ARG CZ  NH2  DOUB N
+ARG NH1 HH11 SING N
+ARG NH1 HH12 SING N
+ARG NH2 HH21 SING N
+ARG NH2 HH22 SING N
+ARG OXT HXT  SING N
+ASN N   CA   SING N
+ASN N   H    SING N
+ASN N   H2   SING N
+ASN CA  C    SING N
+ASN CA  CB   SING N
+ASN CA  HA   SING N
+ASN C   O    DOUB N
+ASN C   OXT  SING N
+ASN CB  CG   SING N
+ASN CB  HB2  SING N
+ASN CB  HB3  SING N
+ASN CG  OD1  DOUB N
+ASN CG  ND2  SING N
+ASN ND2 HD21 SING N
+ASN ND2 HD22 SING N
+ASN OXT HXT  SING N
+ASP N   CA   SING N
+ASP N   H    SING N
+ASP N   H2   SING N
+ASP CA  C    SING N
+ASP CA  CB   SING N
+ASP CA  HA   SING N
+ASP C   O    DOUB N
+ASP C   OXT  SING N
+ASP CB  CG   SING N
+ASP CB  HB2  SING N
+ASP CB  HB3  SING N
+ASP CG  OD1  DOUB N
+ASP CG  OD2  SING N
+ASP OD2 HD2  SING N
+ASP OXT HXT  SING N
+CYS N   CA   SING N
+CYS N   H    SING N
+CYS N   H2   SING N
+CYS CA  C    SING N
+CYS CA  CB   SING N
+CYS CA  HA   SING N
+CYS C   O    DOUB N
+CYS C   OXT  SING N
+CYS CB  SG   SING N
+CYS CB  HB2  SING N
+CYS CB  HB3  SING N
+CYS SG  HG   SING N
+CYS OXT HXT  SING N
+GLN N   CA   SING N
+GLN N   H    SING N
+GLN N   H2   SING N
+GLN CA  C    SING N
+GLN CA  CB   SING N
+GLN CA  HA   SING N
+GLN C   O    DOUB N
+GLN C   OXT  SING N
+GLN CB  CG   SING N
+GLN CB  HB2  SING N
+GLN CB  HB3  SING N
+GLN CG  CD   SING N
+GLN CG  HG2  SING N
+GLN CG  HG3  SING N
+GLN CD  OE1  DOUB N
+GLN CD  NE2  SING N
+GLN NE2 HE21 SING N
+GLN NE2 HE22 SING N
+GLN OXT HXT  SING N
+GLU N   CA   SING N
+GLU N   H    SING N
+GLU N   H2   SING N
+GLU CA  C    SING N
+GLU CA  CB   SING N
+GLU CA  HA   SING N
+GLU C   O    DOUB N
+GLU C   OXT  SING N
+GLU CB  CG   SING N
+GLU CB  HB2  SING N
+GLU CB  HB3  SING N
+GLU CG  CD   SING N
+GLU CG  HG2  SING N
+GLU CG  HG3  SING N
+GLU CD  OE1  DOUB N
+GLU CD  OE2  SING N
+GLU OE2 HE2  SING N
+GLU OXT HXT  SING N
+GLY N   CA   SING N
+GLY N   H    SING N
+GLY N   H2   SING N
+GLY CA  C    SING N
+GLY CA  HA2  SING N
+GLY CA  HA3  SING N
+GLY C   O    DOUB N
+GLY C   OXT  SING N
+GLY OXT HXT  SING N
+HIS N   CA   SING N
+HIS N   H    SING N
+HIS N   H2   SING N
+HIS CA  C    SING N
+HIS CA  CB   SING N
+HIS CA  HA   SING N
+HIS C   O    DOUB N
+HIS C   OXT  SING N
+HIS CB  CG   SING N
+HIS CB  HB2  SING N
+HIS CB  HB3  SING N
+HIS CG  ND1  SING Y
+HIS CG  CD2  DOUB Y
+HIS ND1 CE1  DOUB Y
+HIS ND1 HD1  SING N
+HIS CD2 NE2  SING Y
+HIS CD2 HD2  SING N
+HIS CE1 NE2  SING Y
+HIS CE1 HE1  SING N
+HIS NE2 HE2  SING N
+HIS OXT HXT  SING N
+ILE N   CA   SING N
+ILE N   H    SING N
+ILE N   H2   SING N
+ILE CA  C    SING N
+ILE CA  CB   SING N
+ILE CA  HA   SING N
+ILE C   O    DOUB N
+ILE C   OXT  SING N
+ILE CB  CG1  SING N
+ILE CB  CG2  SING N
+ILE CB  HB   SING N
+ILE CG1 CD1  SING N
+ILE CG1 HG12 SING N
+ILE CG1 HG13 SING N
+ILE CG2 HG21 SING N
+ILE CG2 HG22 SING N
+ILE CG2 HG23 SING N
+ILE CD1 HD11 SING N
+ILE CD1 HD12 SING N
+ILE CD1 HD13 SING N
+ILE OXT HXT  SING N
+LEU N   CA   SING N
+LEU N   H    SING N
+LEU N   H2   SING N
+LEU CA  C    SING N
+LEU CA  CB   SING N
+LEU CA  HA   SING N
+LEU C   O    DOUB N
+LEU C   OXT  SING N
+LEU CB  CG   SING N
+LEU CB  HB2  SING N
+LEU CB  HB3  SING N
+LEU CG  CD1  SING N
+LEU CG  CD2  SING N
+LEU CG  HG   SING N
+LEU CD1 HD11 SING N
+LEU CD1 HD12 SING N
+LEU CD1 HD13 SING N
+LEU CD2 HD21 SING N
+LEU CD2 HD22 SING N
+LEU CD2 HD23 SING N
+LEU OXT HXT  SING N
+LYS N   CA   SING N
+LYS N   H    SING N
+LYS N   H2   SING N
+LYS CA  C    SING N
+LYS CA  CB   SING N
+LYS CA  HA   SING N
+LYS C   O    DOUB N
+LYS C   OXT  SING N
+LYS CB  CG   SING N
+LYS CB  HB2  SING N
+LYS CB  HB3  SING N
+LYS CG  CD   SING N
+LYS CG  HG2  SING N
+LYS CG  HG3  SING N
+LYS CD  CE   SING N
+LYS CD  HD2  SING N
+LYS CD  HD3  SING N
+LYS CE  NZ   SING N
+LYS CE  HE2  SING N
+LYS CE  HE3  SING N
+LYS NZ  HZ1  SING N
+LYS NZ  HZ2  SING N
+LYS NZ  HZ3  SING N
+LYS OXT HXT  SING N
+MET N   CA   SING N
+MET N   H    SING N
+MET N   H2   SING N
+MET CA  C    SING N
+MET CA  CB   SING N
+MET CA  HA   SING N
+MET C   O    DOUB N
+MET C   OXT  SING N
+MET CB  CG   SING N
+MET CB  HB2  SING N
+MET CB  HB3  SING N
+MET CG  SD   SING N
+MET CG  HG2  SING N
+MET CG  HG3  SING N
+MET SD  CE   SING N
+MET CE  HE1  SING N
+MET CE  HE2  SING N
+MET CE  HE3  SING N
+MET OXT HXT  SING N
+PHE N   CA   SING N
+PHE N   H    SING N
+PHE N   H2   SING N
+PHE CA  C    SING N
+PHE CA  CB   SING N
+PHE CA  HA   SING N
+PHE C   O    DOUB N
+PHE C   OXT  SING N
+PHE CB  CG   SING N
+PHE CB  HB2  SING N
+PHE CB  HB3  SING N
+PHE CG  CD1  DOUB Y
+PHE CG  CD2  SING Y
+PHE CD1 CE1  SING Y
+PHE CD1 HD1  SING N
+PHE CD2 CE2  DOUB Y
+PHE CD2 HD2  SING N
+PHE CE1 CZ   DOUB Y
+PHE CE1 HE1  SING N
+PHE CE2 CZ   SING Y
+PHE CE2 HE2  SING N
+PHE CZ  HZ   SING N
+PHE OXT HXT  SING N
+PRO N   CA   SING N
+PRO N   CD   SING N
+PRO N   H    SING N
+PRO CA  C    SING N
+PRO CA  CB   SING N
+PRO CA  HA   SING N
+PRO C   O    DOUB N
+PRO C   OXT  SING N
+PRO CB  CG   SING N
+PRO CB  HB2  SING N
+PRO CB  HB3  SING N
+PRO CG  CD   SING N
+PRO CG  HG2  SING N
+PRO CG  HG3  SING N
+PRO CD  HD2  SING N
+PRO CD  HD3  SING N
+PRO OXT HXT  SING N
+SER N   CA   SING N
+SER N   H    SING N
+SER N   H2   SING N
+SER CA  C    SING N
+SER CA  CB   SING N
+SER CA  HA   SING N
+SER C   O    DOUB N
+SER C   OXT  SING N
+SER CB  OG   SING N
+SER CB  HB2  SING N
+SER CB  HB3  SING N
+SER OG  HG   SING N
+SER OXT HXT  SING N
+THR N   CA   SING N
+THR N   H    SING N
+THR N   H2   SING N
+THR CA  C    SING N
+THR CA  CB   SING N
+THR CA  HA   SING N
+THR C   O    DOUB N
+THR C   OXT  SING N
+THR CB  OG1  SING N
+THR CB  CG2  SING N
+THR CB  HB   SING N
+THR OG1 HG1  SING N
+THR CG2 HG21 SING N
+THR CG2 HG22 SING N
+THR CG2 HG23 SING N
+THR OXT HXT  SING N
+TRP N   CA   SING N
+TRP N   H    SING N
+TRP N   H2   SING N
+TRP CA  C    SING N
+TRP CA  CB   SING N
+TRP CA  HA   SING N
+TRP C   O    DOUB N
+TRP C   OXT  SING N
+TRP CB  CG   SING N
+TRP CB  HB2  SING N
+TRP CB  HB3  SING N
+TRP CG  CD1  DOUB Y
+TRP CG  CD2  SING Y
+TRP CD1 NE1  SING Y
+TRP CD1 HD1  SING N
+TRP CD2 CE2  DOUB Y
+TRP CD2 CE3  SING Y
+TRP NE1 CE2  SING Y
+TRP NE1 HE1  SING N
+TRP CE2 CZ2  SING Y
+TRP CE3 CZ3  DOUB Y
+TRP CE3 HE3  SING N
+TRP CZ2 CH2  DOUB Y
+TRP CZ2 HZ2  SING N
+TRP CZ3 CH2  SING Y
+TRP CZ3 HZ3  SING N
+TRP CH2 HH2  SING N
+TRP OXT HXT  SING N
+TYR N   CA   SING N
+TYR N   H    SING N
+TYR N   H2   SING N
+TYR CA  C    SING N
+TYR CA  CB   SING N
+TYR CA  HA   SING N
+TYR C   O    DOUB N
+TYR C   OXT  SING N
+TYR CB  CG   SING N
+TYR CB  HB2  SING N
+TYR CB  HB3  SING N
+TYR CG  CD1  DOUB Y
+TYR CG  CD2  SING Y
+TYR CD1 CE1  SING Y
+TYR CD1 HD1  SING N
+TYR CD2 CE2  DOUB Y
+TYR CD2 HD2  SING N
+TYR CE1 CZ   DOUB Y
+TYR CE1 HE1  SING N
+TYR CE2 CZ   SING Y
+TYR CE2 HE2  SING N
+TYR CZ  OH   SING N
+TYR OH  HH   SING N
+TYR OXT HXT  SING N
+VAL N   CA   SING N
+VAL N   H    SING N
+VAL N   H2   SING N
+VAL CA  C    SING N
+VAL CA  CB   SING N
+VAL CA  HA   SING N
+VAL C   O    DOUB N
+VAL C   OXT  SING N
+VAL CB  CG1  SING N
+VAL CB  CG2  SING N
+VAL CB  HB   SING N
+VAL CG1 HG11 SING N
+VAL CG1 HG12 SING N
+VAL CG1 HG13 SING N
+VAL CG2 HG21 SING N
+VAL CG2 HG22 SING N
+VAL CG2 HG23 SING N
+VAL OXT HXT  SING N
+#
+loop_
+_atom_site.group_PDB 
+_atom_site.type_symbol 
+_atom_site.label_atom_id 
+_atom_site.label_alt_id 
+_atom_site.label_comp_id 
+_atom_site.label_asym_id 
+_atom_site.label_entity_id 
+_atom_site.label_seq_id 
+_atom_site.pdbx_PDB_ins_code 
+_atom_site.auth_seq_id 
+_atom_site.auth_comp_id 
+_atom_site.auth_asym_id 
+_atom_site.auth_atom_id 
+_atom_site.B_iso_or_equiv 
+_atom_site.occupancy 
+_atom_site.pdbx_formal_charge 
+_atom_site.annotation_expsegmin_1_residue 
+_atom_site.annotation_expsegmax_1_residue 
+_atom_site.atomize 
+_atom_site.condition_sequence_1_residue 
+_atom_site.annotation_src-coordinate-conditioned-region_1_atom 
+_atom_site.annotation_src-component_1_atom 
+_atom_site.annotation_src-index-group_1_atom 
+_atom_site.is_unindexed_insertion 
+_atom_site.condition_hotspot_1_atom 
+_atom_site.condition_cath-label_1_residue 
+_atom_site.condition_CoordinateGroup_1_atom 
+_atom_site.condition_sequence-probability-ALA_1_residue 
+_atom_site.condition_sequence-probability-ARG_1_residue 
+_atom_site.condition_sequence-probability-ASN_1_residue 
+_atom_site.condition_sequence-probability-ASP_1_residue 
+_atom_site.condition_sequence-probability-CYS_1_residue 
+_atom_site.condition_sequence-probability-GLN_1_residue 
+_atom_site.condition_sequence-probability-GLU_1_residue 
+_atom_site.condition_sequence-probability-GLY_1_residue 
+_atom_site.condition_sequence-probability-HIS_1_residue 
+_atom_site.condition_sequence-probability-ILE_1_residue 
+_atom_site.condition_sequence-probability-LEU_1_residue 
+_atom_site.condition_sequence-probability-LYS_1_residue 
+_atom_site.condition_sequence-probability-MET_1_residue 
+_atom_site.condition_sequence-probability-PHE_1_residue 
+_atom_site.condition_sequence-probability-PRO_1_residue 
+_atom_site.condition_sequence-probability-SER_1_residue 
+_atom_site.condition_sequence-probability-THR_1_residue 
+_atom_site.condition_sequence-probability-TRP_1_residue 
+_atom_site.condition_sequence-probability-TYR_1_residue 
+_atom_site.condition_sequence-probability-VAL_1_residue 
+_atom_site.condition_sequence-probability-A_1_residue 
+_atom_site.condition_sequence-probability-C_1_residue 
+_atom_site.condition_sequence-probability-G_1_residue 
+_atom_site.condition_sequence-probability-U_1_residue 
+_atom_site.condition_sequence-probability-DA_1_residue 
+_atom_site.condition_sequence-probability-DC_1_residue 
+_atom_site.condition_sequence-probability-DG_1_residue 
+_atom_site.condition_sequence-probability-DT_1_residue 
+_atom_site.atom_array_index 
+_atom_site.Cartn_x 
+_atom_site.Cartn_y 
+_atom_site.Cartn_z 
+_atom_site.pdbx_PDB_model_num 
+_atom_site.id 
+ATOM N N   . ASP A 0 1   . 1   ASP A N   100.0 1.0 ?  -1 -1 False ASP A1   A1   -1 False False x.x.x.x 1  0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0    -2.361  -21.806 1.071   1 1
+ATOM C CA  . ASP A 0 1   . 1   ASP A CA  100.0 1.0 ?  -1 -1 False ASP A1   A1   -1 False False x.x.x.x 1  0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1    -2.366  -22.287 2.448   1 2
+ATOM C C   . ASP A 0 1   . 1   ASP A C   100.0 1.0 ?  -1 -1 False ASP A1   A1   -1 False False x.x.x.x 1  0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 2    -3.557  -23.18  2.765   1 3
+ATOM O O   . ASP A 0 1   . 1   ASP A O   100.0 1.0 ?  -1 -1 False ASP A1   A1   -1 False False x.x.x.x 1  0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 3    -3.601  -23.781 3.815   1 4
+ATOM C CB  . ASP A 0 1   . 1   ASP A CB  100.0 1.0 ?  -1 -1 False ASP .    A1   -1 False False x.x.x.x -1 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 4    -2.323  -21.11  3.424   1 5
+ATOM C CG  . ASP A 0 1   . 1   ASP A CG  100.0 1.0 ?  -1 -1 False ASP .    A1   -1 False False x.x.x.x -1 0.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 5    -0.989  -20.373 3.38    1 6
+#

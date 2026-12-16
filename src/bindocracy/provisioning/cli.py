@@ -20,7 +20,8 @@ from .service import install_recipe
 Project = Annotated[Path | None, typer.Option("--project", help="Existing project directory or bindocracy.yaml.")]
 Assets = Annotated[list[str] | None, typer.Option("--asset", help="Repeat ID=PATH for each local asset; paths are relative to the current directory, never copied.")]
 Settings = Annotated[list[str] | None, typer.Option("--set", help="Repeat RUNTIME.FIELD=TEXT for declared runtime text settings (for example runtime.scratch=/scratch).")]
-Root = Annotated[Path | None, typer.Option("--root", envvar="BINDOCRACY_IMAGE_ROOT", help="Managed installation root (default: project images_dir/.bindocracy-installed).")]
+Root = Annotated[Path | None, typer.Option("--root", envvar="BINDOCRACY_IMAGE_ROOT", help="Installation library root (default: project images_dir/tools); link records reference external assets without changing them.")]
+Replace = Annotated[bool, typer.Option("--replace-registration", help="Replace this tool's installation settings only; preserve scientific defaults, other tools and all existing assets.")]
 Accept = Annotated[bool, typer.Option("--accept-license", help="Acknowledge the recipe's license terms; does not grant authorization or bypass restricted access.")]
 
 
@@ -95,7 +96,7 @@ def _execute(recipe: str, project: Path | None, asset: list[str] | None, setting
              allow_build: bool = False, builder: str = "singularity", fakeroot: bool = False,
              local_build: bool = False, directory: Path | None = None,
              build_cpus: int = 8, build_memory_gb: int = 16,
-             build_walltime: str = "02:00:00") -> None:
+             build_walltime: str = "02:00:00", replace: bool = False) -> None:
     try:
         selected = _recipe(recipe)
         supplied = {key: Path(value) for key, value in _pairs(asset).items()}
@@ -104,7 +105,7 @@ def _execute(recipe: str, project: Path | None, asset: list[str] | None, setting
                                 directory=directory, accept_license=accept_license, allow_build=allow_build,
                                 builder=builder, fakeroot=fakeroot, local_build=local_build,
                                 build_cpus=build_cpus, build_memory_gb=build_memory_gb,
-                                build_walltime=build_walltime)
+                                build_walltime=build_walltime, replace=replace)
         emit(result, text=f"Registered {result['tool']} in {result['project']} ({result['mode']}).\n"
                           f"License: {result['license']['name']} — {result['license']['url']}\n"
                           + result["qualification"])
@@ -116,6 +117,7 @@ def tools_install(
     recipe: Annotated[str, typer.Argument(help="Reviewed local recipe YAML or shipped tools-catalog ID.")],
     project: Project = None, asset: Assets = None, settings: Settings = None, root: Root = None,
     accept_license: Accept = False,
+    replace_registration: Replace = False,
     allow_build: Annotated[bool, typer.Option("--allow-build", help="Approve trusted source build; Bindocracy requests a CPU Slurm allocation when needed.")] = False,
     local_build: Annotated[bool, typer.Option("--local-build", help="Explicitly authorize this non-Slurm build machine, together with --allow-build. Permission is not isolation; this does not enable local campaign execution.")] = False,
     builder: Annotated[str, typer.Option("--builder", help="singularity (default) or apptainer.")] = "singularity",
@@ -124,7 +126,7 @@ def tools_install(
     build_memory_gb: Annotated[int, typer.Option(min=1, help="RAM in GiB for the managed build allocation.")] = 16,
     build_walltime: Annotated[str, typer.Option(help="Time limit for the managed build allocation.")] = "02:00:00",
 ) -> None:
-    """Verify assets, then add missing project settings; never replace existing settings/assets.
+    """Verify assets, then register; replacing tool settings requires explicit approval.
 
     Prefer reviewed prebuilt images. Downloads require HTTPS and SHA-256. Builds
     require a full git commit and explicit approval. Outside an existing Slurm
@@ -138,22 +140,24 @@ def tools_install(
     """
     _execute(recipe, project, asset, settings, root, accept_license,
              allow_build=allow_build, builder=builder, fakeroot=fakeroot, local_build=local_build,
-             build_cpus=build_cpus, build_memory_gb=build_memory_gb, build_walltime=build_walltime)
+             build_cpus=build_cpus, build_memory_gb=build_memory_gb, build_walltime=build_walltime,
+             replace=replace_registration)
 
 
 def tools_link(
     recipe: Annotated[str, typer.Argument(help="Reviewed recipe YAML or shipped tools-catalog ID.")],
-    project: Project = None, asset: Assets = None, settings: Settings = None,
-    directory: Annotated[Path | None, typer.Option(help="Asset directory or previous project; defaults to images_dir when no --asset is supplied.")] = None,
+    project: Project = None, asset: Assets = None, settings: Settings = None, root: Root = None,
+    directory: Annotated[Path | None, typer.Option(help="Installation library, tool/version directory, asset directory or previous project; defaults to images_dir when no --asset is supplied.")] = None,
     accept_license: Accept = False,
+    replace_registration: Replace = False,
 ) -> None:
     """Link declared asset paths without copying, downloading or recursively searching.
 
     Use --directory for conventional layouts or a previous project's registered
     paths. Ambiguous/missing assets require an explicit --asset ID=PATH.
     Scratch defaults to a private project directory. Existing settings are
-    preserved; conflicting replacements are refused. Static path checks do not
+    preserved unless --replace-registration is supplied. Static path checks do not
     verify an existing image's model provenance or runtime compatibility.
     """
-    _execute(recipe, project, asset, settings, None, accept_license, link_only=True,
-             directory=directory)
+    _execute(recipe, project, asset, settings, root, accept_license, link_only=True,
+             directory=directory, replace=replace_registration)

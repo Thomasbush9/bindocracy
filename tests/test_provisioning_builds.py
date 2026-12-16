@@ -148,7 +148,7 @@ def test_pre_inline_field_receipt_reuses_without_rebuilding(build_project, monke
 
     runner(monkeypatch, prepare, lambda args, cwd: None)
     first = provision(build_recipe, build_project)
-    receipt_path = Path(first["assets"]["image"]).parent / "installation.json"
+    receipt_path = Path(first["receipt"])
     receipt = json.loads(receipt_path.read_text())
     # Reconstruct the identity emitted before definition_contents existed,
     # independently of the new serializer's output.

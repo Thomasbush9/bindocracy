@@ -77,8 +77,6 @@ def settings_for(tool: str, root: Path) -> dict:
             path = root / f"{key}.json"
             path.write_text(json.dumps(contents))
             settings[key] = {"template": str(path)}
-    if tool == "pxdesign":
-        settings["sampling"] = {"preset": "preview"}
     if tool == "protein_hunter":
         settings["msa"] = {"mode": "single"}
     return settings
@@ -138,6 +136,7 @@ def test_generated_native_inputs_pass_real_preflight(tmp_path: Path, tool: str) 
     elif tool == "pxdesign":
         assert checked.binder_length == 12
         assert checked.hotspots == (2, 5)
+        assert config["sampling"]["preset"] == "preview"
 
 
 @pytest.mark.parametrize("tool", TOOLS)

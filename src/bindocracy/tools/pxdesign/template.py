@@ -8,7 +8,6 @@ from bindocracy.onboarding.templates import (
     document,
     label_hotspots,
     require_label_chain,
-    require_settings,
     require_value,
     sequence,
     structure,
@@ -17,7 +16,6 @@ from bindocracy.tools.pxdesign.preflight import _require_cif_identifiers
 
 runtime_fields = (
     RuntimeField("runtime.container", "file"),
-    RuntimeField("sampling.preset", "text"),
     RuntimeField("spec.template", "file", required=False),
 )
 
@@ -53,7 +51,6 @@ def _alignment(target):
 
 
 def render(target, settings, directory, resources, binder_length):
-    require_settings(settings, "sampling.preset")
     path = structure(target, "cif")
     require_label_chain(target)
     chain = target.chain_id
@@ -77,6 +74,9 @@ def render(target, settings, directory, resources, binder_length):
         files["pxdesign/msa/non_pairing.a3m"] = nonpairing
         files["pxdesign/msa/pairing.a3m"] = pairing
         warnings = ("PXDesign offline MSA is materialized from the registered full-length alignment; pairing.a3m is query-only for the single MSA-bearing target entity, following the existing preparation recipe.",)
-    config = base_config("pxdesign", target, {"jobs": 1, "designs_per_job": 1, "seed_base": 0}, resources)
+    # Author an explicit safe preset; project and launch science override it.
+    config = base_config("pxdesign", target, {
+        "jobs": 1, "designs_per_job": 1, "seed_base": 0, "preset": "preview",
+    }, resources)
     config["spec"] = doc
     return config, files, warnings

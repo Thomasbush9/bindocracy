@@ -52,14 +52,16 @@ def test_regular_cli_does_not_import_textual():
     assert result.returncode == 0, result.stderr
 
 
-def test_arbitrary_image_name_needs_companion_checkpoint(tmp_path):
+def test_arbitrary_image_name_requires_explicit_selection_even_with_checkpoint(tmp_path):
     image = tmp_path / "my-container.sif"
     image.write_bytes(bytes(32) + b"SIF_MAGIC\0")
     recipe = _recipe("rfd4-local")
     with pytest.raises(ValueError, match="weights: not found"):
         discover_assets(recipe, tmp_path, {})
     (tmp_path / "weights").mkdir()
-    assets, settings = discover_assets(recipe, tmp_path, {})
+    with pytest.raises(ValueError, match="image: unrecognized image"):
+        discover_assets(recipe, tmp_path, {})
+    assets, settings = discover_assets(recipe, tmp_path, {"image": image})
     assert assets == {"image": image, "weights": tmp_path / "weights"}
     assert "runtime.checkpoint_revision" not in settings
 

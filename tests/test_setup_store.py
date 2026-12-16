@@ -64,10 +64,10 @@ def test_setup_links_without_copying_and_records_bundled_adapter(project, tmp_pa
     assert runtime["checkpoint_dir"] == str(weights)
     assert runtime["checkpoint_revision"] == revision
     assert not (Path(first["images_dir"]) / ".bindocracy-installed").exists()
-    receipt = json.loads((project.parent / ".bindocracy/tool-installations/rfd4_proteina.json").read_text())
-    assert receipt["registration"]["adapter"]["kind"] == "bundled"
-    assert receipt["registration"]["assets"]["image"] == str(image)
-    assert receipt["registration"]["runtime_qualified"] is False
+    receipt = json.loads(Path(first["installations"][0]["receipt"]).read_text())
+    assert receipt["adapter"]["kind"] == "bundled"
+    assert receipt["assets"]["image"] == str(image)
+    assert receipt["runtime_qualified"] is False
 
 
 def test_setup_installs_download_recipe_into_selected_new_directory(project, recipe_data, tmp_path, monkeypatch):
@@ -78,7 +78,7 @@ def test_setup_installs_download_recipe_into_selected_new_directory(project, rec
     args = ["setup", "--project-dir", project.parent, "--install", recipe, "--root", root]
     first = result_of(invoke(*args))
     again = result_of(invoke(*args))
-    image = root / "boltzgen-test-1/content/images/model.sif"
+    image = root / "boltzgen/boltzgen-test-1/content/images/model.sif"
     assert image.read_bytes() == SIF
     assert first["tools"] == ["boltzgen"]
     assert again["installations"][0]["reused"] and len(calls) == 1
@@ -195,7 +195,7 @@ def test_number_selection_links_only_selected_tool(project, tmp_path, monkeypatc
     image.write_bytes(SIF)
     rows = catalog_report(project)["tools"]
     number = next(index for index, row in enumerate(rows, 1) if row["id"] == "chai1")
-    wizard_answers(monkeypatch, [str(number), "existing", str(shared), "done"], [True])
+    wizard_answers(monkeypatch, [str(number), "existing", str(shared), str(image), "done"], [True])
     completed = setup_tools(project, interactive=True)
     assert [item["tool"] for item in completed] == ["chai1"]
     tools = yaml.safe_load(project.read_text())["tools"]
@@ -246,6 +246,7 @@ def test_interactive_invalid_input_returns_to_tool_selection(project, tmp_path, 
         answers[-1] = str(shared / "missing")
     elif problem == "invalid-sif":
         image.write_bytes(b"invalid SIF")
+        answers.append(str(image))
     else:
         (shared / "two.sif").write_bytes(SIF)
         answers.append(str(shared / "not-found.sif"))
@@ -286,7 +287,7 @@ def test_sif_only_requires_explicit_weights_recipe_and_install_approval(
 
     monkeypatch.setattr("bindocracy.provisioning.cli._recipe", fixture_recipe)
     wizard_answers(monkeypatch, [
-        "rfd4_proteina", "existing", str(shared), "download",
+        "rfd4_proteina", "existing", str(shared), str(image), "download",
         "rfd4-weights", str(root), "done",
     ], [approved])
     completed = setup_tools(project, interactive=True)

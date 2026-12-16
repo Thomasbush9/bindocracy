@@ -144,8 +144,9 @@ def test_cpu_allocation_uses_saved_controller_and_current_python(
     assert result["compute"]["result"] in output.err
 
 
+@pytest.mark.parametrize("replace", [False, True])
 def test_worker_forwards_canonical_assets_settings_and_build_options(
-    project, recipe, tmp_path, monkeypatch, provisioning,
+    project, recipe, tmp_path, monkeypatch, provisioning, replace,
 ):
     data = recipe.model_dump(mode="json")
     data["tool"] = "rfd4_proteina"
@@ -163,12 +164,12 @@ def test_worker_forwards_canonical_assets_settings_and_build_options(
     monkeypatch.setattr(compute.subprocess, "run", run)
     settings = {"runtime.checkpoint_revision": "reviewed release; not a shell command"}
     invoke(recipe, project, root=Path("managed images"),
-           local_assets={"checkpoints": Path("checkpoints with spaces")}, text_settings=settings)
+           local_assets={"checkpoints": Path("checkpoints with spaces")}, text_settings=settings, replace=replace)
     observed_recipe, args = provisioning[0]
     assert observed_recipe == recipe
     assert args == {"project_path": project, "root": root, "local_assets": {"checkpoints": checkpoints},
                     "text_settings": settings, "accept_license": True, "allow_build": True,
-                    "builder": "apptainer", "fakeroot": True}
+                    "builder": "apptainer", "fakeroot": True, "replace": replace}
 
 
 @pytest.mark.parametrize("changes", [

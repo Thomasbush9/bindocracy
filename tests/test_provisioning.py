@@ -78,7 +78,7 @@ def test_unchanged_download_reuses_receipt_from_before_executable_field(project,
     calls = mock_download(monkeypatch)
     recipe = Recipe.model_validate(recipe_data)
     result = provision(recipe, project)
-    receipt_path = Path(result["assets"]["image"]).parent.parent / "installation.json"
+    receipt_path = Path(result["receipt"])
     saved = json.loads(receipt_path.read_text())
     for asset in saved["recipe"]["assets"]:
         asset.pop("executable", None)
@@ -120,8 +120,8 @@ def test_download_failure_leaves_project_and_user_assets_unchanged(project, reci
     with pytest.raises(ValueError):
         provision(Recipe.model_validate(recipe_data), project, root=root)
     assert project.read_bytes() == before and user_file.read_bytes() == b"mine"
-    assert not list(root.glob(".stage-*"))
-    assert not (root / "boltzgen-test-1").exists()
+    assert not list((root / "boltzgen").glob(".stage-*"))
+    assert not (root / "boltzgen/boltzgen-test-1").exists()
 
 
 def test_interruption_cleans_private_stage(project, recipe_data, monkeypatch, tmp_path):
@@ -130,7 +130,7 @@ def test_interruption_cleans_private_stage(project, recipe_data, monkeypatch, tm
     before = project.read_bytes()
     with pytest.raises(KeyboardInterrupt):
         provision(Recipe.model_validate(recipe_data), project, root=root)
-    assert not list(root.glob(".stage-*")) and project.read_bytes() == before
+    assert not list((root / "boltzgen").glob(".stage-*")) and project.read_bytes() == before
 
 
 def test_local_link_uses_original_path_without_copying(project, recipe_data, tmp_path, monkeypatch):
@@ -145,7 +145,10 @@ def test_local_link_uses_original_path_without_copying(project, recipe_data, tmp
     result = json.loads(response.stdout)["result"]
     assert result["mode"] == "link" and result["assets"]["image"] == str(image)
     assert image.stat().st_ino == before.st_ino and image.stat().st_mtime_ns == before.st_mtime_ns
-    assert not list((tmp_path / "images").iterdir())
+    receipt = json.loads(Path(result["receipt"]).read_text())
+    assert receipt["assets"] == {"image": str(image)}
+    assert receipt["source"]["mode"] == "link"
+    assert not list(Path(result["installation"]).rglob("*.sif"))
     assert yaml.safe_load(project.read_text())["tools"]["boltzgen"]["runtime"]["container"] == str(image)
 
 
@@ -194,7 +197,8 @@ def test_registration_failure_keeps_verified_assets_for_retry(project, recipe_da
 def test_interrupted_or_user_destination_is_never_overwritten(project, recipe_data, tmp_path, occupied):
     root = tmp_path / "managed"
     root.mkdir()
-    target = root / "boltzgen-test-1"
+    target = root / "boltzgen/boltzgen-test-1"
+    target.parent.mkdir()
     if occupied == "empty":
         target.mkdir()
     else:

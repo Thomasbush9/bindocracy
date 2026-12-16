@@ -39,6 +39,7 @@ class _Request(RecipeModel):
     allow_build: Literal[True]
     builder: Literal["singularity", "apptainer"]
     fakeroot: bool
+    replace: bool = False
     build_cpus: int = Field(gt=0)
     build_memory_gb: int = Field(gt=0)
     build_walltime: str
@@ -195,7 +196,7 @@ def _worker(request_path: Path, request_sha256: str) -> int:
                           text_settings=request.text_settings,
                           root=Path(request.root) if request.root is not None else None,
                           accept_license=request.accept_license, allow_build=True,
-                          builder=request.builder, fakeroot=request.fakeroot)
+                          builder=request.builder, fakeroot=request.fakeroot, replace=request.replace)
         result.update(status="succeeded", value=value, error=None)
         exit_code = 0
     except (OSError, ValueError, HTTPException, subprocess.SubprocessError, KeyboardInterrupt) as error:
@@ -210,7 +211,8 @@ def _worker(request_path: Path, request_sha256: str) -> int:
 def install_on_compute(recipe: Recipe, *, project_path: Path, local_assets: dict[str, Path],
                        text_settings: dict[str, str], root: Path | None, accept_license: bool,
                        builder: str, fakeroot: bool, build_cpus: int = 8,
-                       build_memory_gb: int = 16, build_walltime: str = "02:00:00") -> dict:
+                       build_memory_gb: int = 16, build_walltime: str = "02:00:00",
+                       replace: bool = False) -> dict:
     """Install a caller-approved source build; never build on the submit host.
 
     The caller must obtain explicit source-build approval before calling. License
@@ -235,6 +237,7 @@ def install_on_compute(recipe: Recipe, *, project_path: Path, local_assets: dict
         "local_assets": {key: str(value.expanduser().resolve()) for key, value in local_assets.items()},
         "text_settings": text_settings, "root": str(root.expanduser().resolve()) if root is not None else None,
         "accept_license": accept_license, "allow_build": True, "builder": builder, "fakeroot": fakeroot,
+        "replace": replace,
         "build_cpus": build_cpus, "build_memory_gb": build_memory_gb, "build_walltime": build_walltime,
     })
     for asset in request.recipe.assets:

@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -176,6 +177,114 @@ def test_shared_directory_links_boltzgen_without_custom_recipe(project, tmp_path
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("preset", [None, "extended"])
+def test_pxdesign_image_only_setup_preserves_existing_launch_science(project, tmp_path, preset):
+    root = tmp_path / "pxdesign installation"
+    root.mkdir()
+    image = root / "pxdesign.sif"
+    image.write_bytes(SIF)
+    if preset is not None:
+        data = yaml.safe_load(project.read_text())
+        data["tools"]["pxdesign"] = {"sampling": {"preset": preset}}
+        project.write_text(yaml.safe_dump(data))
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=(80, 24)) as pilot:
+            set_input(app, "search", "pxdesign")
+            await pilot.pause()
+            await press_button(app, pilot, "choose-tool")
+            set_input(app, "directory", root)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            assert "sampling.preset" not in app.text_fields
+            await press_button(app, pilot, "use-existing")
+            await finish_operation(app)
+            assert app.step == "success", app.status_text
+            registered = load_project(project)[0].tools["pxdesign"]
+            assert registered["runtime"]["container"] == str(image)
+            assert registered.get("sampling", {}).get("preset") == preset
+            assert "--replace-registration" not in app.last_command
+            assert image.read_bytes() == SIF
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+def test_prior_registration_requires_explicit_replacement_and_fresh_review(project, tmp_path, size):
+    old = rfd4_assets(tmp_path)
+    new = tmp_path / "new installation"
+    new.mkdir()
+    (new / "rfd4_proteina.sif").write_bytes(SIF)
+    weights = new / "weights"
+    weights.mkdir()
+    (weights / "config.json").write_text("{}")
+    (weights / "model.safetensors").write_bytes(b"new fixture")
+    data = yaml.safe_load(project.read_text())
+    old_runtime = {"container": str(old / "rfd4_proteina.sif"),
+                   "checkpoint_dir": str(old / "weights"), "checkpoint_revision": "a" * 40}
+    data["tools"]["rfd4_proteina"] = {"runtime": old_runtime, "sampling": {"seed_base": 42}}
+    project.write_text(yaml.safe_dump(data))
+    before = project.read_bytes()
+    new_runtime = {"container": str(new / "rfd4_proteina.sif"),
+                   "checkpoint_dir": str(weights), "checkpoint_revision": "b" * 40}
+    prior = {**data, "project_dir": str(new),
+             "tools": {"rfd4_proteina": {"runtime": new_runtime}}}
+    (new / "bindocracy.yaml").write_text(yaml.safe_dump(prior))
+    old_files = {path: path.read_bytes() for path in old.rglob("*") if path.is_file()}
+    campaign = project.parent / "existing campaign.yaml"
+    campaign.write_text(yaml.safe_dump({"tools": data["tools"]}))
+    campaign_before = campaign.read_bytes()
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=size) as pilot:
+            await select_rfd4(app, pilot)
+            replacement = app.query_one("#replace-registration", Checkbox)
+            assert app.query_one("#replacement-section").display
+            assert not replacement.value
+            assert app.query_one(f"#{app.asset_fields['image']}", Input).value == old_runtime["container"]
+            set_input(app, "directory", new)
+            await pilot.pause()
+            assert app.query_one(f"#{app.asset_fields['image']}", Input).value == ""
+            assert app.query_one(f"#{app.text_fields['runtime.checkpoint_revision']}", Input).value == ""
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "configure"
+            assert "Refusing to overwrite" in app.status_text
+            assert project.read_bytes() == before
+            replacement.value = True
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            summary = str(app.query_one("#preview", Static).render())
+            for field in ("container", "checkpoint_dir", "checkpoint_revision"):
+                assert f"runtime.{field} (changed)" in summary
+                assert f"Old: {old_runtime[field]}" in summary
+                assert f"Proposed: {new_runtime[field]}" in summary
+            assert "Old assets and campaigns stay unchanged" in summary
+            assert app.query_one("#use-existing").region.right <= size[0]
+            assert app.query_one("#use-existing").region.bottom <= size[1]
+            replacement.value = False
+            await pilot.pause()
+            assert app.step == "configure" and not app.checked
+            app.action_link()
+            assert app.operation is None
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "configure"
+            replacement.value = True
+            await press_button(app, pilot, "preview-inputs")
+            await press_button(app, pilot, "use-existing")
+            await finish_operation(app)
+            assert app.step == "success", app.status_text
+            assert "--replace-registration" in app.last_command
+            saved = load_project(project)[0].tools["rfd4_proteina"]
+            assert saved["runtime"] == new_runtime
+            assert saved["sampling"]["seed_base"] == 42
+
+    asyncio.run(exercise())
+    assert {path: path.read_bytes() for path in old_files} == old_files
+    assert campaign.read_bytes() == campaign_before
+
+
 def test_only_image_reveals_missing_requirements_without_registration(project, tmp_path):
     root = tmp_path / "image only"
     root.mkdir()
@@ -207,6 +316,47 @@ def test_only_image_reveals_missing_requirements_without_registration(project, t
             assert load_project(project)[0].tools == {}
 
     asyncio.run(exercise())
+
+
+def test_registered_download_review_uses_new_layout_and_pinned_provenance(project, tmp_path):
+    old = rfd4_assets(tmp_path)
+    data = yaml.safe_load(project.read_text())
+    data["tools"]["rfd4_proteina"] = {"runtime": {
+        "container": str(old / "rfd4_proteina.sif"), "checkpoint_dir": str(old / "weights"),
+        "checkpoint_revision": "old-model-revision",
+    }}
+    project.write_text(yaml.safe_dump(data))
+    before = project.read_bytes()
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await select_rfd4(app, pilot)
+            set_input(app, "directory", old)
+            app.query_one("#mode", Select).value = "install"
+            await pilot.pause()
+            app.query_one("#recipe", Select).value = "rfd4-weights"
+            await pilot.pause()
+            expected_root = Path(data["images_dir"]) / "tools"
+            assert app.query_one("#root", Input).value == str(expected_root)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "configure"
+            assert "Refusing to overwrite" in app.status_text
+            app.query_one("#replace-registration", Checkbox).value = True
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            summary = str(app.query_one("#preview", Static).render())
+            content = expected_root / "rfd4_proteina" / f"{app.recipe.id}-{app.recipe.version}" / "content"
+            assert f"Install into: {content}" in summary
+            assert f"Old: {old / 'weights'}" in summary
+            assert f"Proposed: {content / 'weights'}" in summary
+            assert "Old: old-model-revision" in summary
+            assert f"Proposed: {app.recipe.settings['runtime.checkpoint_revision']}" in summary
+            assert not content.exists()
+            assert app.last_command is None and app.completed == []
+
+    asyncio.run(exercise())
+    assert project.read_bytes() == before
 
 
 def test_ambiguous_image_and_missing_revision_correct_then_register(project, tmp_path):
@@ -243,8 +393,9 @@ def test_ambiguous_image_and_missing_revision_correct_then_register(project, tmp
             assert runtime["container"] == str(root / "first.sif")
             assert runtime["checkpoint_dir"] == str(root / "weights")
             assert runtime["checkpoint_revision"] == "b" * 40
-            receipt = project.parent / ".bindocracy/tool-installations/rfd4_proteina.json"
-            assert json.loads(receipt.read_text())["registration"]["runtime_qualified"] is False
+            receipt = Path(app.completed[-1]["receipt"])
+            assert receipt.parent == Path(app.completed[-1]["installation"])
+            assert json.loads(receipt.read_text())["runtime_qualified"] is False
             assert (root / "first.sif").read_bytes() == SIF
             await press_button(app, pilot, "another")
             assert app.step == "browse"

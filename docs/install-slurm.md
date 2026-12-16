@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a15 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a16 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, campaign templates, structural scoring drivers and the execution backend;
 containers, weights and some generator-specific drivers are separate assets.
 Built-in scorer presets need no source checkout or host Torch installation.
@@ -15,14 +15,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a15-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a16-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a15-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a16-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -92,7 +92,7 @@ It asks for missing companion files rather than registering an incomplete tool.
 | Tool | Required local assets / settings |
 | --- | --- |
 | BindCraft 2, BoltzGen, Proteina Complexa | Matching `.sif` |
-| PXDesign | `.sif` and sampling preset |
+| PXDesign | Matching `.sif` with embedded inference weights; preset is a launch choice |
 | FreeBindCraft | `.sif`, driver, filters and advanced template |
 | Genie 3 | `.sif`, driver and three runtime overlay directories |
 | Mosaic design | `.sif`, weights, execution wrapper and driver |
@@ -341,8 +341,39 @@ requests its supported unprivileged build mode. Bindocracy does not run `sudo`
 or provide a sandbox for hostile build definitions.
 
 Adapters remain bundled in the wheel; setup never copies Python plugin files
-into the environment. Project-local registration receipts record the recipe,
-asset paths and Bindocracy adapter version under `.bindocracy/tool-installations/`.
+into the environment. Both linking and acquisition produce an installation
+record that identifies the tool independently of the image filename:
+
+```text
+images/tools/
+  <tool-id>/
+    <installation-id>/
+      installation.json
+      content/              # downloaded/built assets; linked assets stay in place
+```
+
+`installation.json` records the recipe, asset paths, runtime settings, provenance,
+adapter version and static validation. Selecting the installation directory, its
+tool directory or the library root discovers these records without recursively
+scanning shared storage. Multiple matching installations require a choice.
+Existing shared images and earlier managed installations remain supported;
+linking does not rename, move or copy them. Missing provenance is never invented.
+If the default shared library is read-only, linking saves its record in the
+project instead; `--root` explicitly selects another writable library.
+
+Replacing a project's registered tool requires explicit approval. In the TUI,
+select the replacement option, check the new installation, and review the old
+and proposed settings before confirming. For scripts, use
+`tools-install RECIPE --replace-registration` or
+`tools-link RECIPE --directory DIRECTORY --replace-registration`.
+This changes future project defaults only: old assets and frozen run inputs are
+not deleted or rewritten. Existing campaigns retain their captured settings.
+
+PXDesign's `preview` / `extended` preset belongs to launch science, not tool
+installation. New PXDesign launches default to `preview`; select `extended` in
+the launch config for both AF2-IG and Protenix confidence filters. Existing
+explicit presets remain respected.
+
 Presentation metadata is separate from acquisition identities, so updated store
 descriptions do not invalidate previously installed assets.
 
@@ -374,8 +405,9 @@ bytes. Links, special files and path traversal are rejected.
 `settings` supplies runtime text fields, not scientific protocol overrides.
 Recipes cannot replace plugin code, install an unknown plugin or silently modify
 a user's model configuration. Unknown fields and unsafe paths are rejected.
-Repeat installation reuses matching recorded assets; conflicting project settings
-or existing installations are not silently overwritten.
+Repeat installation reuses matching recorded assets. Conflicting project settings
+require explicit `--replace-registration`; conflicting installation contents are
+never silently overwritten.
 
 Agents must review build definitions and license terms, verify actual upstream
 URLs/revisions/checksums, and report whether testing was static or a real model

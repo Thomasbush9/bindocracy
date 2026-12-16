@@ -463,6 +463,57 @@ def test_imported_rfd4_native_inputs_become_target_independent_overrides(onboard
     assert example["input_as_annotated_cif"] is False
 
 
+@pytest.mark.parametrize("project_preset", [None, "extended"])
+def test_pxdesign_launch_preset_is_science_not_installation(onboarded, tmp_path, project_preset):
+    from test_generator_templates import make_target, materialize, preflight
+
+    project, assets = onboarded
+    target_root = tmp_path / "pxdesign target"
+    target_root.mkdir()
+    target = make_target(target_root).model_copy(update={"name": "pxdesign-target"})
+    (project / "targets" / "pxdesign-target.yaml").write_text(
+        yaml.safe_dump(target.model_dump(mode="json")))
+    image = assets / "pxdesign.sif"
+    image.write_bytes(b"\0" * 32 + b"SIF_MAGIC\0")
+    config = project / "bindocracy.yaml"
+    data = yaml.safe_load(config.read_text())
+    settings = {"runtime": {"container": str(image)}}
+    if project_preset is not None:
+        settings["sampling"] = {"preset": project_preset}
+    data["tools"]["pxdesign"] = settings
+    config.write_text(yaml.safe_dump(data))
+    before = config.read_bytes()
+    work = tmp_path / "pxdesign-campaign"
+    result_of(invoke("new-campaign", work, "--project", project, "--target", "pxdesign-target",
+                     "--tools", "pxdesign", "--binder-length", "12"))
+    launch = load_launch(work, "pxdesign")
+    assert launch.settings["sampling"]["preset"] == (project_preset or "preview")
+    assert config.read_bytes() == before
+
+    override = tmp_path / "pxdesign-override.yaml"
+    override.write_text(yaml.safe_dump({"sampling": {"preset": "extended"}}))
+    result_of(invoke("launch-add", "extended", "--directory", work, "--tool", "pxdesign",
+                     "--binder-length", "17", "--config", override))
+    extra = load_launch(work, "extended")
+    assert extra.settings["sampling"]["preset"] == "extended"
+    native_root = tmp_path / "native"
+    rendered, files, _ = render_template("pxdesign", target, extra.settings, native_root,
+                                         extra.resources.model_dump(mode="json"), extra.binder_length)
+    materialize(native_root, files)
+    checked = preflight("pxdesign", target, rendered)
+    assert rendered["sampling"]["preset"] == "extended"
+    assert checked.binder_length == 17
+    assert checked.hotspots == (2, 5)
+    assert (native_root / "pxdesign/msa/non_pairing.a3m").read_text().startswith(">target\nACDEFG\n")
+
+    override.write_text(yaml.safe_dump({"sampling": {"preset": "custom"}}))
+    invalid = invoke("launch-add", "invalid", "--directory", work, "--tool", "pxdesign",
+                     "--binder-length", "12", "--config", override)
+    assert invalid.exit_code != 0 and "preset" in invalid.output
+    assert not (work / "launches" / "invalid").exists()
+    assert config.read_bytes() == before
+
+
 def test_all_nine_generators_create_independent_editable_launches(tmp_path):
     from test_generator_templates import TOOLS, make_target, settings_for
 

@@ -37,6 +37,7 @@ from .catalog import _requirements_text, catalog_report
 from .cli import _recipe, _recipes
 from .discovery import AssetDiscoveryError, discover_assets
 from .install import _check_asset, _linked_directory, _merge_missing, _put
+from .layout import installation_root, managed_content
 from .schema import DirectoryBinding, Recipe
 from .setup import _prepare_inputs
 
@@ -197,6 +198,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.text_fields: dict[str, str] = {}
         self._discovered_assets: dict[str, str] = {}
         self._inherited_text: dict[str, str] = {}
+        self._registered_text: dict[str, str] = {}
         self.operation: asyncio.Task | None = None
         self.process: asyncio.subprocess.Process | None = None
         self.cancel_requested = False
@@ -241,6 +243,11 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                         yield Label("Installation option")
                         yield Select([], id="recipe", prompt="Choose an option")
                     yield Static("", id="requirements-help", markup=False)
+                    with Vertical(id="replacement-section", classes="section"):
+                        yield Checkbox("Replace this tool's project registration", id="replace-registration")
+                        yield Static(
+                            "Old assets and campaigns stay unchanged. Future launches use the new settings.",
+                            classes="hint", markup=False)
                     with Vertical(id="directory-section", classes="section"):
                         yield Label("Folder containing your .sif files (or a previous project)")
                         yield Input(id="directory", placeholder="/shared/images — select a directory, not a .sif")
@@ -406,7 +413,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self._show_step("browse")
         self.query_one("#directory", Input).value = str(self.project.images_dir)
         if not self.query_one("#root", Input).value:
-            self.query_one("#root", Input).value = str(self.project.images_dir / ".bindocracy-installed")
+            self.query_one("#root", Input).value = str(installation_root(self.project))
         self._filter_tools()
         if self.report["tools"]:
             await self.select_tool(self.selected_tool or self.report["tools"][0]["id"])
@@ -496,6 +503,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self.text_fields.clear()
             self._discovered_assets.clear()
             self._inherited_text.clear()
+            self._registered_text.clear()
         await self._recipe_options()
 
     @on(Select.Changed, "#mode")
@@ -543,14 +551,18 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         building = bool(not link and self.recipe and any(asset.type == "build" for asset in self.recipe.assets))
         self.query_one("#directory-section").display = link or local
         self.query_one("#destination-section").display = not link
+        self.query_one("#replacement-section").display = bool(
+            self.recipe and self.project and self.recipe.tool in self.project.tools)
         self.query_one("#build-settings").display = building
         self.query_one("#allow-build").display = building
         self.query_one("#accept-license").display = bool(self.recipe and self.recipe.license.acceptance_required)
         if self.recipe:
             self.query_one("#requirements-help", Static).update(
                 "Choose the folder containing your images, even if it contains several tools. "
-                "Check installation finds this tool's files and asks for anything missing; nothing is copied."
-                if link else "Choose a destination. Bindocracy acquires the listed files only after you confirm.")
+                "Check installation finds this tool's files and asks for anything missing; nothing is copied. "
+                "Shipped tools need no recipe authoring."
+                if link else "Choose a destination. Bindocracy acquires the listed files only after you confirm. "
+                "Shipped tools need no recipe authoring.")
             self.query_one("#license-terms", Static).update(
                 f"License: {self.recipe.license.name}\n{self.recipe.license.url}")
         self.query_one("#preview-inputs", Button).label = "Check installation" if link else "Review install"
@@ -573,11 +585,17 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         recipe = self.recipes[key]
         old_assets = {key: self.query_one(f"#{identifier}", Input).value for key, identifier in self.asset_fields.items()}
         old_text = {key: self.query_one(f"#{identifier}", Input).value for key, identifier in self.text_fields.items()}
+        discovered_assets = self._discovered_assets
+        inherited_text = self._inherited_text
+        registered_text = self._registered_text
         self.recipe, self.recipe_key = recipe, key
         self.checked = False
         self._field_issues.clear()
-        self._discovered_assets.clear()
-        self._inherited_text.clear()
+        self._discovered_assets = {}
+        self._inherited_text = {}
+        self._registered_text = {}
+        with self.query_one("#replace-registration", Checkbox).prevent(Checkbox.Changed):
+            self.query_one("#replace-registration", Checkbox).value = False
         self.query_one("#accept-license", Checkbox).value = False
         self.query_one("#allow-build", Checkbox).value = False
         self.query_one("#local-build", Checkbox).value = False
@@ -596,7 +614,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             description.append(f"  {asset.id}: {asset.kind}, {asset.type} — {source}")
         description.append(f"Full pinned recipe: bindocracy tools-catalog {key} --definition")
         self.query_one("#definition", Static).update("\n".join(description))
-        existing = self.project.tools.get(recipe.tool, {}) if self.project else {}
+        existing = (self.project.tools.get(recipe.tool, {})
+                    if self.project and self.query_one("#directory", Input).value == str(self.project.images_dir)
+                    else {})
         await self.query_one("#asset-fields").remove_children()
         await self.query_one("#text-fields").remove_children()
         self.asset_fields = {}
@@ -608,6 +628,10 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             if not value:
                 value = next((str(lookup(existing, field)) for field, binding in recipe.bindings.items()
                               if binding == asset.id and lookup(existing, field)), "")
+                if value:
+                    self._discovered_assets[asset.id] = value
+            elif value == discovered_assets.get(asset.id):
+                self._discovered_assets[asset.id] = value
             await self.query_one("#asset-fields").mount(
                 Vertical(Label(self._asset_label(asset)), Input(value, id=identifier),
                          Static("", id=f"{identifier}-error", classes="field-error", markup=False),
@@ -619,6 +643,11 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             identifier = f"setting-{index}"
             self.text_fields[field.path] = identifier
             value = recipe.settings.get(field.path) or old_text.get(field.path) or lookup(existing, field.path) or ""
+            if value and field.path not in recipe.settings:
+                if value == inherited_text.get(field.path):
+                    self._inherited_text[field.path] = str(value)
+                elif not old_text.get(field.path) or value == registered_text.get(field.path):
+                    self._registered_text[field.path] = str(value)
             await self.query_one("#text-fields").mount(
                 Vertical(Label(self._setting_label(field.path)),
                          Input(str(value), id=identifier),
@@ -713,14 +742,27 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 self._discovered_assets.pop(key, None)
                 invalidate_text = True
         if invalidate_text:
-            for key, value in self._inherited_text.items():
-                field = self.query_one(f"#{self.text_fields[key]}", Input)
-                if field.value == value:
-                    field.value = ""
-            self._inherited_text.clear()
+            for inherited in (self._inherited_text, self._registered_text):
+                for key, value in inherited.items():
+                    field = self.query_one(f"#{self.text_fields[key]}", Input)
+                    if field.value == value:
+                        field.value = ""
+                inherited.clear()
         for key, field_id in self.text_fields.items():
-            if identifier == field_id and event.value != self._inherited_text.get(key):
-                self._inherited_text.pop(key, None)
+            for inherited in (self._inherited_text, self._registered_text):
+                if identifier == field_id and event.value != inherited.get(key):
+                    inherited.pop(key, None)
+        if self.step == "review":
+            self._show_step("configure")
+        self._render_checklist()
+
+    @on(Checkbox.Changed, "#replace-registration")
+    @on(Checkbox.Changed, "#local-build")
+    @on(Checkbox.Changed, "#fakeroot")
+    def review_choice_changed(self) -> None:
+        if self._mounting_recipe:
+            return
+        self.checked = False
         if self.step == "review":
             self._show_step("configure")
         self._render_checklist()
@@ -794,9 +836,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
         # The same plugin checks used by registration, without writing or acquiring files.
         root = self.query_one("#root", Input).value.strip()
-        destination = (Path(root).expanduser().resolve() if root else
-                       self.project.images_dir / ".bindocracy-installed")
-        content = destination / f"{self.recipe.id}-{self.recipe.version}" / "content"
+        destination = installation_root(self.project, Path(root) if root else None)
+        content = managed_content(self.recipe, destination)
         combined = {}
         for field, binding in self.recipe.bindings.items():
             if isinstance(binding, DirectoryBinding):
@@ -812,7 +853,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 and not lookup(combined, "runtime.scratch")
                 and not lookup(self.project.tools.get(self.recipe.tool, {}), "runtime.scratch")):
             _put(combined, "runtime.scratch", str(self.project.project_dir / ".bindocracy/scratch" / self.recipe.tool))
-        combined = _merge_missing(self.project.tools.get(self.recipe.tool, {}), combined)
+        previous = self.project.tools.get(self.recipe.tool, {})
+        replacing = self.query_one("#replace-registration", Checkbox).value
+        combined = _merge_missing(previous, combined, replace=replacing)
         problems = await asyncio.to_thread(project_api.validate_tool_settings, self.recipe.tool,
                                             combined, validate_installation=link)
         if problems:
@@ -837,6 +880,19 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         summary.extend(f"{self._asset_label(asset)}: {assets.get(asset.id) or content / asset.path}"
                        for asset in self.recipe.assets)
         summary.extend(f"{self._setting_label(key)}: {value}" for key, value in settings.items())
+        if self.recipe.tool in self.project.tools:
+            summary.append("Project registration: replace explicitly approved" if replacing else
+                           "Project registration: keep existing; conflicting changes refused")
+            for field in dict.fromkeys([
+                *(field.path for field in fields), *self.recipe.bindings, *self.recipe.settings, *settings,
+            ]):
+                old, proposed = lookup(previous, field), lookup(combined, field)
+                if old is None and proposed is None:
+                    continue
+                summary.append(f"{field}{' (changed)' if old != proposed else ' (unchanged)'}\n"
+                               f"  Old: {old if old is not None else '(not registered)'}\n"
+                               f"  Proposed: {proposed if proposed is not None else '(not registered)'}")
+            summary.append("Old assets and campaigns stay unchanged. Future launches use the new settings.")
         if not link and any(asset.type == "build" for asset in self.recipe.assets):
             location = ("THIS machine" if self.query_one("#local-build", Checkbox).value else
                         f"Slurm {self.project.site.controller.account}/{self.project.site.controller.partition}")
@@ -902,10 +958,12 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 command.extend(["--set", f"{key}={value}"])
             if self.query_one("#accept-license", Checkbox).value:
                 command.append("--accept-license")
+            if self.query_one("#replace-registration", Checkbox).value:
+                command.append("--replace-registration")
+            root = self.query_one("#root", Input).value.strip()
+            if root and (not link or installation_root(self.project, Path(root)) != installation_root(self.project)):
+                command.extend(["--root", str(Path(root).expanduser())])
             if not link:
-                root = self.query_one("#root", Input).value.strip()
-                if root:
-                    command.extend(["--root", str(Path(root).expanduser())])
                 command.extend(["--builder", self.query_one("#builder", Input).value.strip(),
                                 "--build-cpus", self.query_one("#build-cpus", Input).value.strip(),
                                 "--build-memory-gb", self.query_one("#build-memory", Input).value.strip(),

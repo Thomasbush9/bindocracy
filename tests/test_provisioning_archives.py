@@ -87,8 +87,8 @@ def test_unsafe_archive_never_changes_project_or_escapes(project, tmp_path, monk
         acquire(recipe, project, assets)
     assert project.read_bytes() == before
     assert not (tmp_path / "outside").exists()
-    assert not list((tmp_path / "images/.bindocracy-installed").glob(".stage-*"))
-    assert not (tmp_path / "images/.bindocracy-installed/archive-fixture-1").exists()
+    assert not list((tmp_path / "images/tools/af3").glob(".stage-*"))
+    assert not (tmp_path / "images/tools/af3/archive-fixture-1").exists()
 
 
 @pytest.mark.parametrize("limits", [{"max_files": 1}, {"max_bytes": 3}])
@@ -112,7 +112,7 @@ def test_empty_or_colliding_archives_are_not_published(project, tmp_path, monkey
     with pytest.raises((ValueError, OSError)):
         acquire(recipe, project, assets)
     assert project.read_bytes() == before
-    assert not (tmp_path / "images/.bindocracy-installed/archive-fixture-1").exists()
+    assert not (tmp_path / "images/tools/af3/archive-fixture-1").exists()
 
 
 def test_truncated_tar_is_not_published_even_with_matching_download_hash(project, tmp_path, monkeypatch):
@@ -147,7 +147,7 @@ def test_archive_limit_counts_implicit_directories_before_installing(project, tm
     with pytest.raises(ValueError, match="limit"):
         acquire(recipe, project, assets)
     assert project.read_bytes() == before
-    assert not (tmp_path / "images/.bindocracy-installed/archive-fixture-1").exists()
+    assert not (tmp_path / "images/tools/af3/archive-fixture-1").exists()
 
 
 def test_direct_archive_download_preserves_existing_directory(tmp_path, monkeypatch):

@@ -34,7 +34,7 @@ def setup_command(
     link: Annotated[list[str] | None, typer.Option("--link", help="Link a store recipe; repeat for different tools.")] = None,
     install: Annotated[list[str] | None, typer.Option("--install", help="Install a store recipe; repeat for different tools.")] = None,
     directory: Annotated[Path | None, typer.Option(help="Existing project, repository or assets directory for linking.")] = None,
-    root: Annotated[Path | None, typer.Option(help="New managed installation location; defaults to images_dir/.bindocracy-installed.")] = None,
+    root: Annotated[Path | None, typer.Option(help="New managed installation library; defaults to images_dir/tools.")] = None,
     asset: Annotated[list[str] | None, typer.Option("--asset", help="ID=PATH override for a single selected recipe.")] = None,
     settings: Annotated[list[str] | None, typer.Option("--set", help="RUNTIME.FIELD=TEXT for a single selected recipe.")] = None,
     accept_license: Annotated[bool, typer.Option(help="Acknowledge selected recipes' license requirements; does not grant access.")] = False,

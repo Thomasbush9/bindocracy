@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import errno
 import fcntl
 import hashlib
 import json
@@ -18,9 +19,11 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, build_opener
 import certifi
 import yaml
 
+from bindocracy import __version__
 from bindocracy.assets import _check_sif
 
 from .archives import directory_digest, extract_tar
+from .layout import installation_root, managed_content
 from .schema import ArchiveAsset, BuildAsset, DirectoryBinding, DownloadAsset, Recipe, secure_url
 
 
@@ -165,15 +168,18 @@ def _put(settings: dict, dotted: str, value: str) -> None:
     target[key] = value
 
 
-def _merge_missing(existing: dict, supplied: dict, prefix: str = "") -> dict:
+def _merge_missing(existing: dict, supplied: dict, prefix: str = "", *, replace: bool = False) -> dict:
     result = copy.deepcopy(existing)
     for key, value in supplied.items():
         if key not in result:
             result[key] = value
         elif isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = _merge_missing(result[key], value, prefix + key + ".")
+            result[key] = _merge_missing(result[key], value, prefix + key + ".", replace=replace)
         elif result[key] != value:
-            raise ValueError(f"Refusing to overwrite project setting {prefix}{key}; edit the project explicitly")
+            if not replace:
+                raise ValueError(f"Refusing to overwrite project setting {prefix}{key}; "
+                                 "pass --replace-registration to replace this tool's installation settings")
+            result[key] = value
     return result
 
 
@@ -191,7 +197,7 @@ def _lock(directory: Path, name: str):
         os.close(descriptor)
 
 
-def _register(project_path: Path, tool: str, settings: dict) -> Path:
+def _register(project_path: Path, tool: str, settings: dict, *, replace: bool = False) -> Path:
     from bindocracy.onboarding.project import (
         CONFIG_NAME,
         load_project,
@@ -205,7 +211,7 @@ def _register(project_path: Path, tool: str, settings: dict) -> Path:
         if config != project.project_dir / CONFIG_NAME:
             raise ValueError("Register using the saved bindocracy.yaml in project_dir")
         existing = project.tools.get(tool, {})
-        combined = _merge_missing(existing, settings, f"tools.{tool}.")
+        combined = _merge_missing(existing, settings, f"tools.{tool}.", replace=replace)
         errors = validate_tool_settings(tool, combined)
         if errors:
             raise ValueError("\n".join(errors))
@@ -230,8 +236,9 @@ def _register(project_path: Path, tool: str, settings: dict) -> Path:
 def provision(recipe: Recipe, *, project_path: Path | None, local_assets: dict[str, Path],
               text_settings: dict[str, str], root: Path | None = None, link_only: bool = False,
               accept_license: bool = False, allow_build: bool = False,
-              builder: str = "singularity", fakeroot: bool = False, local_build: bool = False) -> dict:
-    from bindocracy.onboarding.project import load_project, validate_tool_settings
+              builder: str = "singularity", fakeroot: bool = False, local_build: bool = False,
+              replace: bool = False) -> dict:
+    from bindocracy.onboarding.project import _node_local, load_project, validate_tool_settings
     from bindocracy.onboarding.templates import lookup, runtime_fields
 
     if recipe.license.acceptance_required and not accept_license:
@@ -257,8 +264,29 @@ def provision(recipe: Recipe, *, project_path: Path | None, local_assets: dict[s
     if building and not os.environ.get("SLURM_JOB_ID") and not local_build:
         raise ValueError("Run --allow-build inside an allocated Slurm job, or explicitly authorize a build machine with --local-build; no jobs are submitted automatically")
     managed = [asset for asset in recipe.assets if asset.id not in supplied]
-    directory = (root.expanduser().resolve() if root is not None else project.images_dir / ".bindocracy-installed")
-    target = directory / f"{recipe.id}-{recipe.version}"
+    identity = {"recipe": recipe.model_dump(mode="json"), "local_assets": {key: str(value) for key, value in supplied.items()},
+                "text_settings": text_settings, "builder": builder if building else None, "fakeroot": fakeroot if building else False}
+    if not managed:
+        # A linked record may inherit required metadata from this project. Include
+        # that resolved provenance in its identity, but not project-local scratch.
+        declared_text = {**recipe.settings, **text_settings}
+        identity["resolved_text_settings"] = {
+            field.path: value for field in fields.values()
+            if field.kind == "text" and not _node_local(field.path)
+            and (value := declared_text.get(field.path, lookup(project.tools.get(recipe.tool, {}), field.path))) is not None
+        }
+    fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    library = installation_root(project, root)
+    target = managed_content(recipe, library).parent
+    if not managed:
+        target = target.with_name(f"{target.name}-link-{fingerprint}")
+    elif not os.path.lexists(target):
+        # Existing receipts keep their paths; only new acquisitions use the new layout.
+        legacy_root = root.expanduser().resolve() if root is not None else project.images_dir / ".bindocracy-installed"
+        legacy = legacy_root / f"{recipe.id}-{recipe.version}"
+        if (legacy / "content/installation.json").is_file():
+            target = legacy
+    directory = target.parent
     content = target / "content"
     asset_paths = {asset.id: supplied[asset.id] if asset.id in supplied else content / asset.path
                    for asset in recipe.assets}
@@ -278,73 +306,105 @@ def provision(recipe: Recipe, *, project_path: Path | None, local_assets: dict[s
             and lookup(existing, "runtime.scratch") in (None, "")):
         scratch_parent = project.project_dir / ".bindocracy" / "scratch"
         _put(settings, "runtime.scratch", str(scratch_parent / recipe.tool))
-    combined = _merge_missing(existing, settings, f"tools.{recipe.tool}.")
+    combined = _merge_missing(existing, settings, f"tools.{recipe.tool}.", replace=replace)
     missing = [field.path for field in fields.values() if field.required and lookup(combined, field.path) in (None, "")]
     errors = validate_tool_settings(recipe.tool, combined, validate_installation=False)
     if missing or errors:
         raise ValueError("Missing runtime settings: " + ", ".join(missing) + ("\n" + "\n".join(errors) if errors else ""))
-    identity = {"recipe": recipe.model_dump(mode="json"), "local_assets": {key: str(value) for key, value in supplied.items()},
-                "text_settings": text_settings, "builder": builder if building else None, "fakeroot": fakeroot if building else False}
-    fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-    reused = False
-    if managed:
+    resolved_settings = {}
+    for field in fields:
+        value = lookup(combined, field)
+        if value is not None:
+            _put(resolved_settings, field, value)
+    qualification = ("Paths, checksums for downloaded/built files, and SIF headers only; "
+                     "no GPU/runtime or linked-image source revision verification")
+    adapter = {"kind": "bundled", "bindocracy_version": __version__}
+    try:
         directory.mkdir(parents=True, exist_ok=True)
-        with _lock(directory, f".{recipe.id}-{recipe.version}.lock"):
-            if os.path.lexists(target):
-                receipt = content / "installation.json"
-                if target.is_symlink() or content.is_symlink() or receipt.is_symlink() or not receipt.is_file():
-                    raise ValueError(f"Unrecognized or interrupted installation: {target}. Nothing overwritten; inspect and move it aside before retrying")
-                try:
-                    saved = json.loads(receipt.read_text())
-                except (ValueError, UnicodeError) as error:
-                    raise ValueError(f"Invalid installation receipt at {target}; nothing overwritten") from error
-                if not isinstance(saved, dict) or not isinstance(saved.get("sha256"), dict):
-                    raise ValueError(f"Invalid installation receipt at {target}; nothing overwritten")
-                if saved.get("fingerprint") != fingerprint:
-                    raise ValueError(f"Installation identity conflicts at {target}; use a different recipe version/root")
+        if not os.access(directory, os.W_OK):
+            raise PermissionError(f"Installation library is not writable: {directory}")
+    except OSError as error:
+        if (managed or root is not None
+                or not (isinstance(error, PermissionError) or error.errno == errno.EROFS)):
+            raise
+        # Shared images need not be writable merely to register external paths.
+        target = project.project_dir / ".bindocracy" / "tools" / recipe.tool / target.name
+        directory = target.parent
+        content = target / "content"
+        directory.mkdir(parents=True, exist_ok=True)
+    receipt_path = target / "installation.json"
+    reused = False
+    with _lock(directory, f".{target.name}.lock"):
+        if os.path.lexists(target):
+            if not receipt_path.exists():
+                receipt_path = content / "installation.json"  # Previous managed receipt schema/layout.
+            if target.is_symlink() or content.is_symlink() or receipt_path.is_symlink() or not receipt_path.is_file():
+                raise ValueError(f"Unrecognized or interrupted installation: {target}. Nothing overwritten; inspect and move it aside before retrying")
+            try:
+                saved = json.loads(receipt_path.read_text())
+            except (ValueError, UnicodeError) as error:
+                raise ValueError(f"Invalid installation receipt at {target}; nothing overwritten") from error
+            if not isinstance(saved, dict) or not isinstance(saved.get("sha256"), dict):
+                raise ValueError(f"Invalid installation receipt at {target}; nothing overwritten")
+            if saved.get("fingerprint") != fingerprint:
+                raise ValueError(f"Installation identity conflicts at {target}; use a different recipe version/root")
+            for asset in managed:
+                path = asset_paths[asset.id]
+                if path.is_symlink() or not path.resolve().is_relative_to(content.resolve()):
+                    raise ValueError(f"Installed asset escapes its directory: {path}")
+                _check_asset(path, asset.kind)
+                expected = asset.sha256 if asset.type == "download" else saved["sha256"].get(asset.id)
+                observed = directory_digest(path, asset) if isinstance(asset, ArchiveAsset) else _digest(path)
+                if observed != expected:
+                    raise ValueError(f"Installed asset changed: {path}; nothing overwritten")
+                if isinstance(asset, DownloadAsset) and asset.executable and not os.access(path, os.X_OK):
+                    raise ValueError(f"Installed executable lost execution permission: {path}; nothing overwritten")
+            reused = True
+        else:
+            stage = Path(tempfile.mkdtemp(prefix=f".stage-{recipe.id}-", dir=directory))
+            reserved = False
+            try:
+                staged_content = stage / "content"
+                staged_content.mkdir()
+                digests = {}
                 for asset in managed:
-                    path = asset_paths[asset.id]
-                    if path.is_symlink() or not path.resolve().is_relative_to(content.resolve()):
-                        raise ValueError(f"Installed asset escapes its directory: {path}")
-                    _check_asset(path, asset.kind)
-                    expected = asset.sha256 if asset.type == "download" else saved["sha256"].get(asset.id)
-                    observed = directory_digest(path, asset) if isinstance(asset, ArchiveAsset) else _digest(path)
-                    if observed != expected:
-                        raise ValueError(f"Installed asset changed: {path}; nothing overwritten")
-                    if isinstance(asset, DownloadAsset) and asset.executable and not os.access(path, os.X_OK):
-                        raise ValueError(f"Installed executable lost execution permission: {path}; nothing overwritten")
-                reused = True
-            else:
-                stage = Path(tempfile.mkdtemp(prefix=f".stage-{recipe.id}-", dir=directory))
-                reserved = False
-                try:
-                    digests = {}
-                    for asset in managed:
-                        destination = stage / asset.path
-                        digests[asset.id] = (download(asset, destination) if isinstance(asset, (DownloadAsset, ArchiveAsset))
-                                             else build(asset, destination, builder=builder, fakeroot=fakeroot))
-                    receipt = {"schema_version": 1, "fingerprint": fingerprint, **identity, "sha256": digests,
-                               "runtime_qualified": False}
-                    (stage / "installation.json").write_text(json.dumps(receipt, indent=2) + "\n")
-                    target.mkdir(mode=0o700)  # Exclusive reservation; never replace even an empty user directory.
-                    reserved = True
-                    stage.rename(content)
-                except BaseException:
-                    if reserved:
-                        target.rmdir()
-                    raise
-                finally:
-                    if stage.exists():
-                        shutil.rmtree(stage)
+                    destination = staged_content / asset.path
+                    digests[asset.id] = (download(asset, destination) if isinstance(asset, (DownloadAsset, ArchiveAsset))
+                                         else build(asset, destination, builder=builder, fakeroot=fakeroot))
+                receipt = {
+                    "schema_version": 2, "fingerprint": fingerprint, **identity,
+                    "tool": recipe.tool, "assets": {key: str(value) for key, value in asset_paths.items()},
+                    "settings": resolved_settings, "sha256": digests, "adapter": adapter,
+                    "source": {"mode": "install" if managed else "link",
+                               "upstream": recipe.source.model_dump(mode="json") if recipe.source else None},
+                    "validation": {"static": True, "qualification": qualification},
+                    "runtime_qualified": False,
+                }
+                with (stage / "installation.json").open("x") as stream:
+                    json.dump(receipt, stream, indent=2)
+                    stream.write("\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                target.mkdir(mode=0o700)  # Exclusive reservation, including against empty user directories.
+                reserved = True
+                staged_content.rename(content)
+                (stage / "installation.json").rename(receipt_path)  # Receipt publishes the completed installation.
+            except BaseException:
+                if reserved and not content.exists():
+                    target.rmdir()
+                raise
+            finally:
+                shutil.rmtree(stage)
     try:
         if scratch_parent is not None:
             scratch_parent.mkdir(parents=True, exist_ok=True)
-        saved_config = _register(config, recipe.tool, settings)
+        saved_config = _register(config, recipe.tool, settings, replace=replace)
     except (OSError, ValueError) as error:
         suffix = f" Verified assets remain at {content}; repeat after correcting project settings." if managed else " No local assets were changed."
         raise ValueError(str(error) + suffix) from error
     return {"tool": recipe.tool, "recipe": recipe.id, "version": recipe.version,
             "mode": "link" if not managed else "install", "reused": reused,
             "project": str(saved_config), "assets": {key: str(value) for key, value in asset_paths.items()},
+            "installation": str(target), "receipt": str(receipt_path), "adapter": adapter,
             "license": recipe.license.model_dump(), "runtime_qualified": False,
-            "qualification": "Paths, checksums for downloaded/built files, and SIF headers only; no GPU/runtime or linked-image source revision verification"}
+            "qualification": qualification}

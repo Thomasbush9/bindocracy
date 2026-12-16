@@ -14,12 +14,17 @@ from bindocracy.onboarding.templates import lookup, runtime_fields
 
 from .catalog import catalog_report, render_catalog, render_tool_details
 from .discovery import discover_assets
+from .layout import installation_root, managed_content
 from .schema import DirectoryBinding, Recipe
 from .service import install_recipe
 
 
 class _DownloadRequested(Exception):
     """An explicit request to select acquisition instead of linking missing assets."""
+
+    def __init__(self, assets: dict[str, Path] | None = None):
+        self.assets = assets or {}
+        super().__init__()
 
 
 def _prompt(label: str, *, default: str | None = None) -> str:
@@ -60,9 +65,18 @@ def _prepare_inputs(recipe: Recipe, project_path: Path, *, link: bool, directory
                     assets: dict[str, Path], settings: dict[str, str], interactive: bool):
     project, _ = load_project(project_path, validate_installation=False)
     inherited = {}
+    selected = dict(assets)
+
+    def choose(asset, candidates, root):
+        try:
+            selected[asset.id] = _choose_asset(asset, candidates, root)
+        except _DownloadRequested as error:
+            raise _DownloadRequested(selected) from error
+        return selected[asset.id]
+
     if link:
         assets, inherited = discover_assets(recipe, directory or project.images_dir, assets,
-                                             choose=_choose_asset if interactive else None)
+                                             choose=choose if interactive else None)
     elif interactive:
         assets = dict(assets)
         local = [asset for asset in recipe.assets if asset.type == "local"]
@@ -76,7 +90,7 @@ def _prepare_inputs(recipe: Recipe, project_path: Path, *, link: bool, directory
                              if isinstance(value, str) and value in local_ids},
             })
             assets, _ = discover_assets(local_recipe, directory or project.images_dir, assets,
-                                        choose=_choose_asset)
+                                        choose=choose)
     values = {**inherited, **settings}
     if interactive:
         existing = project.tools.get(recipe.tool, {})
@@ -125,8 +139,7 @@ def _summary(recipe: Recipe, project_path: Path, *, link: bool, root: Path | Non
     console.print(f"Project: {project_path}\nTool: {recipe.tool}\nRecipe: {recipe.id} ({recipe.version})",
                   soft_wrap=True)
     console.print(f"Action: {'link existing assets (no copying or download)' if link else 'install and register'}")
-    installation_root = (root or project.images_dir / ".bindocracy-installed").expanduser().resolve()
-    content = installation_root / f"{recipe.id}-{recipe.version}" / "content"
+    content = managed_content(recipe, installation_root(project, root))
     paths = {key: value.expanduser().resolve() for key, value in assets.items()}
     if not link:
         console.print(f"Installation destination: {content}", soft_wrap=True)
@@ -206,6 +219,7 @@ def setup_tools(project_path: Path, *, links: list[str] | None = None,
         for tool, recipe, link in selections:
             try:
                 selected_directory, selected_root = directory, root
+                selected_assets = supplied
                 if recipe is None:
                     typer.echo(render_tool_details(report, tool))
                     action = _prompt("Use existing assets or install? (existing/install/back)", default="existing").lower()
@@ -221,7 +235,7 @@ def setup_tools(project_path: Path, *, links: list[str] | None = None,
                                                           default=str(directory or project.images_dir)))
                     else:
                         selected_root = Path(_prompt("Installation directory",
-                                                     default=str(root or project.images_dir / ".bindocracy-installed")))
+                                                     default=str(installation_root(project, root))))
                 while True:
                     if not link and all(asset.type == "local" for asset in recipe.assets):
                         raise ValueError(f"{recipe.id} links existing assets only; choose link, or an installable recipe")
@@ -244,15 +258,17 @@ def setup_tools(project_path: Path, *, links: list[str] | None = None,
                                 use_fakeroot = typer.confirm("Use the builder's unprivileged --fakeroot mode?", default=True)
                     try:
                         local, text = _prepare_inputs(recipe, project_path, link=link, directory=selected_directory,
-                                                      assets=supplied, settings=supplied_settings, interactive=interactive)
-                    except _DownloadRequested:
+                                                      assets=selected_assets, settings=supplied_settings, interactive=interactive)
+                    except _DownloadRequested as request:
                         typer.echo("Select a supported download recipe explicitly. An existing image does not prove "
                                    "checkpoint compatibility; review the recipe's pinned model before approval.")
                         recipe = _choose_recipe(catalog_report(project_path), tool, link=False, download=True)
+                        selected_assets = {asset.id: request.assets[asset.id] for asset in recipe.assets
+                                           if asset.type == "local" and asset.id in request.assets}
                         link = False
                         project, _ = load_project(project_path, validate_installation=False)
                         selected_root = Path(_prompt("Installation directory",
-                                                     default=str(root or project.images_dir / ".bindocracy-installed")))
+                                                     default=str(installation_root(project, root))))
                         continue
                     if interactive:
                         _summary(recipe, project_path, link=link, root=selected_root, assets=local, settings=text,

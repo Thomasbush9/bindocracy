@@ -1,4 +1,4 @@
-"""Headless real UI workflows; unit SIFs are never runtime qualification."""
+"""Guided terminal workflows; fixture SIFs are never runtime qualification."""
 import asyncio
 import json
 import os
@@ -9,7 +9,7 @@ import pytest
 import yaml
 from test_provisioning import SIF
 from test_provisioning import project as project  # noqa: PLC0414 -- expose pytest fixture
-from textual.widgets import Checkbox, DataTable, Input, Select, Static
+from textual.widgets import Checkbox, Collapsible, DataTable, Input, Select, Static
 
 from bindocracy.onboarding.project import load_project
 from bindocracy.provisioning import tui
@@ -21,11 +21,11 @@ def set_input(app, identifier, value):
 
 async def press_button(app, pilot, identifier):
     button = app.query_one(f"#{identifier}")
+    assert button.display
     button.scroll_visible(animate=False)
     button.focus()
     await pilot.pause()
     await pilot.press("enter")
-    # A button intentionally ignores another keypress during its active feedback.
     await pilot.pause(button.active_effect_duration)
 
 
@@ -35,10 +35,11 @@ async def finish_operation(app):
 
 
 async def select_rfd4(app, pilot):
-    await app.select_tool("rfd4_proteina")
+    await pilot.press("ctrl+f")
+    set_input(app, "search", "rfd4")
     await pilot.pause()
-    app.query_one("#recipe", Select).value = "rfd4-local"
-    await pilot.pause()
+    assert app.selected_tool == "rfd4_proteina"
+    await press_button(app, pilot, "choose-tool")
     assert app.recipe_key == "rfd4-local"
 
 
@@ -70,153 +71,157 @@ def local_recipe(tmp_path, *, build=False, license_required=False):
     return path
 
 
-async def load_recipe(app, pilot, path):
+async def load_recipe(app, pilot, path, *, install=False):
+    await press_button(app, pilot, "choose-tool")
+    if install:
+        app.query_one("#mode", Select).value = "install"
+        await pilot.pause()
+    app.query_one("#advanced", Collapsible).collapsed = False
     set_input(app, "recipe-path", path)
     await press_button(app, pilot, "load-recipe")
     assert app.recipe_key == str(path)
+    app.query_one("#advanced", Collapsible).collapsed = True
 
 
 def test_initial_partial_project_setup_and_cancel_before_save(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     partial = tmp_path / "partial.yaml"
-    partial.write_text("resources:\n  cpus: 3\n")
+    partial.write_text(yaml.safe_dump({"images_dir": "shared", "resources": {"cpus": 3}}))
+    (tmp_path / "shared").mkdir()
     destination = tmp_path / "new project"
 
     async def exercise():
         cancelled = tui.SetupApp(config=partial, project_dir=destination)
-        async with cancelled.run_test(size=(120, 44)) as pilot:
-            await pilot.pause()
+        async with cancelled.run_test(size=(80, 24)) as pilot:
             await pilot.press("escape")
-        assert not destination.exists()
+        assert not (destination / "bindocracy.yaml").exists()
         app = tui.SetupApp(config=partial, project_dir=destination)
-        async with app.run_test(size=(120, 44)) as pilot:
-            await pilot.pause()
+        async with app.run_test(size=(80, 24)) as pilot:
             set_input(app, "account", "workers")
             set_input(app, "partition", "gpu")
-            set_input(app, "controller-partition", "cpu")
+            set_input(app, "controller-partition", "test")
             await press_button(app, pilot, "save-project")
-            assert app.project_path == destination / "bindocracy.yaml"
-            saved, _ = load_project(app.project_path)
+            assert app.step == "browse", app.status_text
+            saved, _ = load_project(destination)
             assert saved.cluster.account == "workers"
-            assert saved.site.controller.account == "workers"
-            assert saved.site.controller.partition == "cpu"
-            assert saved.images_dir == destination / "images"
-            assert saved.images_dir.is_dir()
+            assert saved.site.controller.partition == "test"
             assert saved.resources.cpus == 3
-            assert saved.tools == {} and app.completed == []
-            assert app.query_one("#manager").display
+            assert saved.images_dir == tmp_path / "shared"
             await press_button(app, pilot, "done")
-        assert app.return_value[1] == destination / "bindocracy.yaml"
 
     asyncio.run(exercise())
 
 
-def test_search_has_one_row_per_tool_and_changes_details(project):
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+def test_search_navigation_and_single_primary_action(project, size):
     before = project.read_bytes()
 
     async def exercise():
         app = tui.SetupApp(config=project)
-        async with app.run_test(size=(130, 46)) as pilot:
-            await pilot.pause()
-            table = app.query_one("#tool-table", DataTable)
-            assert table.row_count == len(app.report["tools"])
-            assert len({row.key.value for row in table.ordered_rows}) == table.row_count
-            await pilot.press("ctrl+f")
-            await pilot.press(*"rfd4")
-            await pilot.pause()
-            assert table.row_count == 1
-            assert app.selected_tool == "rfd4_proteina"
-            details = str(app.query_one("#details", Static).render())
-            assert "rfd4_proteina" in details and "qualification" in details
-            assert "unknown" in details
+        async with app.run_test(size=size) as pilot:
+            assert app.step == "browse"
+            assert not app.query_one("#tool-form").display
+            assert app.query_one("#technical", Collapsible).collapsed
+            await select_rfd4(app, pilot)
+            assert not app.query_one("#inventory").display
+            assert not app.query_one("#review").display
+            assert not app.query_one("#destination-section").display
+            assert not app.query_one("#build-settings").display
+            assert app.query_one("#preview-inputs").region.right <= size[0]
+            assert app.query_one("#preview-inputs").region.bottom <= size[1]
+            assert "checkpoint" in str(app.query_one("#checklist", Static).render()).lower()
+            await pilot.press("escape")
+            assert app.step == "browse"
             set_input(app, "search", "chai")
             await pilot.pause()
-            assert table.row_count == 1
-            assert app.selected_tool == "chai1"
-            assert app.recipe.tool == "chai1"
-            set_input(app, "search", "nothing-matches-this")
+            assert app.query_one("#tool-table", DataTable).row_count == 1
+            set_input(app, "search", "no-such-tool")
             await pilot.pause()
-            assert table.row_count == 0
-            assert app.completed == []
+            assert app.query_one("#choose-tool").disabled
+            assert app.selected_tool is None
 
     asyncio.run(exercise())
     assert project.read_bytes() == before
 
 
-def test_only_sif_requires_weights_and_revision_and_offers_download_recipe(project, tmp_path):
+def test_only_image_reveals_missing_requirements_without_registration(project, tmp_path):
     root = tmp_path / "image only"
     root.mkdir()
     (root / "rfd4_proteina.sif").write_bytes(SIF)
-    before = project.read_bytes()
 
     async def exercise():
         app = tui.SetupApp(config=project)
-        async with app.run_test(size=(130, 46)) as pilot:
+        async with app.run_test(size=(80, 24)) as pilot:
             await select_rfd4(app, pilot)
             set_input(app, "directory", root)
-            assert "weights" in app.asset_fields
-            assert "runtime.checkpoint_revision" in app.text_fields
             await press_button(app, pilot, "preview-inputs")
-            assert "weights" in app.status_text
-            assert "weights-download" in app.status_text
-            await press_button(app, pilot, "use-existing")
-            await finish_operation(app)
-            assert "weights" in app.status_text and "failed" in app.status_text
-            assert app.last_command is None and app.completed == []
+            assert app.step == "configure"
+            assert app.query_one(f"#{app.asset_fields['weights']}-row").display
+            assert not app.query_one(f"#{app.asset_fields['image']}-row").display
+            assert app.query_one(f"#{app.asset_fields['image']}", Input).value == str(root / "rfd4_proteina.sif")
+            assert app.query_one(f"#{app.text_fields['runtime.checkpoint_revision']}-row").display
+            assert "not found" in str(app.query_one(f"#{app.asset_fields['weights']}-error", Static).render())
+            app.action_link()  # keyboard/programmatic action cannot bypass review
+            assert app.operation is None
+            app.query_one("#mode", Select).value = "install"
+            await pilot.pause()
             app.query_one("#recipe", Select).value = "rfd4-weights"
             await pilot.pause()
-            assert app.recipe_key == "rfd4-weights"
-            app.query_one("#mode", Select).value = "install"
             await press_button(app, pilot, "preview-inputs")
-            assert app.query_one(f"#{app.asset_fields['image']}", Input).value == str(root / "rfd4_proteina.sif")
-            assert app.query_one(f"#{app.text_fields['runtime.checkpoint_revision']}", Input).value == app.recipe.settings["runtime.checkpoint_revision"]
-            # A preview of an eligible download is never permission to download.
+            assert app.step == "review", app.status_text
+            assert "Will download" in str(app.query_one("#checklist", Static).render())
+            assert "a06e2509" in str(app.query_one("#preview", Static).render())
             assert app.completed == [] and app.last_command is None
+            assert load_project(project)[0].tools == {}
 
     asyncio.run(exercise())
-    assert project.read_bytes() == before
 
 
-def test_ambiguous_images_require_explicit_choice_then_real_cli_registers(project, tmp_path):
+def test_ambiguous_image_and_missing_revision_correct_then_register(project, tmp_path):
     root = rfd4_assets(tmp_path)
-    (root / "rfd4-proteina-cu13.sif").write_bytes(SIF)
-    revision = "b" * 40
+    (root / "rfd4_proteina.sif").rename(root / "first.sif")
+    (root / "second.sif").write_bytes(SIF)
 
     async def exercise():
         app = tui.SetupApp(config=project)
-        async with app.run_test(size=(130, 46)) as pilot:
+        async with app.run_test(size=(80, 24)) as pilot:
             await select_rfd4(app, pilot)
             set_input(app, "directory", root)
             await press_button(app, pilot, "preview-inputs")
-            assert "ambiguous" in app.status_text.lower()
-            assert app.query_one(f"#{app.asset_fields['image']}", Input).value == ""
-            set_input(app, app.asset_fields["image"], root / "rfd4_proteina.sif")
-            # Required provenance remains editable, and omission is a real core refusal.
+            image_field = app.asset_fields["image"]
+            assert app.query_one(f"#{image_field}", Input).value == ""
+            assert "ambiguous" in str(app.query_one(f"#{image_field}-error", Static).render())
+            set_input(app, image_field, root / "first.sif")
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "configure"
+            revision_field = app.text_fields["runtime.checkpoint_revision"]
+            set_input(app, revision_field, "${revision}")
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "configure"
+            assert app.query_one(f"#{revision_field}").has_class("invalid")
+            set_input(app, revision_field, "b" * 40)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            assert not app.query_one("#configure").display
+            assert not app.query_one("#install").display
             await press_button(app, pilot, "use-existing")
             await finish_operation(app)
-            assert "checkpoint_revision" in app.status_text
-            assert not app.completed and load_project(project)[0].tools == {}
-            set_input(app, app.text_fields["runtime.checkpoint_revision"], revision)
-            await press_button(app, pilot, "use-existing")
-            await finish_operation(app)
-            assert len(app.completed) == 1, app.status_text
-            assert app.last_command[:5] == [sys.executable, "-m", "bindocracy.cli", "--json", "tools-link"]
-            assert app.completed[0]["runtime_qualified"] is False
-            saved, _ = load_project(project)
-            runtime = saved.tools["rfd4_proteina"]["runtime"]
-            assert runtime["container"] == str(root / "rfd4_proteina.sif")
+            assert app.step == "success", app.status_text
+            runtime = load_project(project)[0].tools["rfd4_proteina"]["runtime"]
+            assert runtime["container"] == str(root / "first.sif")
             assert runtime["checkpoint_dir"] == str(root / "weights")
-            assert runtime["checkpoint_revision"] == revision
-            assert (root / "rfd4_proteina.sif").read_bytes() == SIF
-            receipt = project.parent / ".bindocracy" / "tool-installations" / "rfd4_proteina.json"
+            assert runtime["checkpoint_revision"] == "b" * 40
+            receipt = project.parent / ".bindocracy/tool-installations/rfd4_proteina.json"
             assert json.loads(receipt.read_text())["registration"]["runtime_qualified"] is False
-            assert "GPU/runtime qualification remains unverified" in app.status_text
+            assert (root / "first.sif").read_bytes() == SIF
+            await press_button(app, pilot, "another")
+            assert app.step == "browse"
 
     asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("source", ["previous-project", "managed-receipt"])
-def test_previous_project_preview_inherits_only_matching_revision(project, tmp_path, source):
+def test_matching_provenance_is_inherited_and_review_invalidated(project, tmp_path, source):
     root = rfd4_assets(tmp_path)
     prior = tmp_path / "previous"
     prior.mkdir()
@@ -240,18 +245,23 @@ def test_previous_project_preview_inherits_only_matching_revision(project, tmp_p
 
     async def exercise():
         app = tui.SetupApp(config=project)
-        async with app.run_test(size=(130, 46)) as pilot:
+        async with app.run_test(size=(80, 24)) as pilot:
             await select_rfd4(app, pilot)
             set_input(app, "directory", prior)
             await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
             assert app.query_one(f"#{app.asset_fields['weights']}", Input).value == str(root / "weights")
             assert app.query_one(f"#{app.text_fields['runtime.checkpoint_revision']}", Input).value == "c" * 40
             replacement = tmp_path / "other.sif"
             replacement.write_bytes(SIF)
             set_input(app, app.asset_fields["image"], replacement)
             await pilot.pause()
+            assert app.step == "configure"
             assert app.query_one(f"#{app.text_fields['runtime.checkpoint_revision']}", Input).value == ""
+            app.action_link()
             assert app.completed == [] and app.last_command is None
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "configure"
 
     asyncio.run(exercise())
 
@@ -263,113 +273,107 @@ def test_license_gate_then_real_install_of_local_assets(project, tmp_path):
 
     async def exercise():
         app = tui.SetupApp(config=project)
-        async with app.run_test(size=(130, 46)) as pilot:
-            await load_recipe(app, pilot, path)
-            set_input(app, app.asset_fields["image"], image)
-            set_input(app, "root", tmp_path / "managed")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await load_recipe(app, pilot, path, install=True)
+            set_input(app, "directory", tmp_path)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            assert not app.query_one("#allow-build").display
             await press_button(app, pilot, "install")
             assert "License approval required" in app.status_text
-            assert app.operation is None and app.last_command is None
+            assert app.operation is None
             app.query_one("#accept-license", Checkbox).value = True
             await press_button(app, pilot, "install")
             await finish_operation(app)
-            assert len(app.completed) == 1, app.status_text
-            assert app.last_command[4] == "tools-install"
-            assert "--local-build" not in app.last_command
+            assert app.step == "success", app.status_text
             assert load_project(project)[0].tools["boltzgen"]["runtime"]["container"] == str(image)
+            assert "tools-install" in app.last_command
+            assert "--accept-license" in app.last_command
+            assert "--local-build" not in app.last_command
 
     asyncio.run(exercise())
 
 
-def test_build_approval_and_real_backend_failure_allow_retry(project, tmp_path):
-    path = local_recipe(tmp_path, build=True)
-    before = project.read_bytes()
+def test_invalid_sif_is_inline_and_can_be_replaced(project, tmp_path):
+    path = local_recipe(tmp_path)
+    image = tmp_path / "model.sif"
+    image.write_text("not a container")
 
     async def exercise():
         app = tui.SetupApp(config=project)
-        async with app.run_test(size=(130, 46)) as pilot:
+        async with app.run_test(size=(80, 24)) as pilot:
             await load_recipe(app, pilot, path)
-            await press_button(app, pilot, "install")
-            assert "Build approval required" in app.status_text
-            assert app.operation is None and app.last_command is None
-            app.query_one("#allow-build", Checkbox).value = True
-            app.query_one("#local-build", Checkbox).value = True
-            app.query_one("#fakeroot", Checkbox).value = True
-            # Core rejects the invalid builder before cloning or building anything.
-            set_input(app, "builder", "not-a-container-builder")
-            await press_button(app, pilot, "install")
-            await finish_operation(app)
-            assert "Builder must be" in app.status_text
-            assert "Operation failed" in app.status_text
-            assert not app.busy and app.completed == []
-            assert "--allow-build" in app.last_command and "--local-build" in app.last_command
-            assert "--fakeroot" in app.last_command
-            assert "Builder must be" in "".join(app.stderr)
-            first = app.operation
-            await press_button(app, pilot, "install")
-            await finish_operation(app)
-            assert app.operation is not first and not app.completed
+            set_input(app, "directory", tmp_path)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "configure"
+            assert "SIF" in str(app.query_one("#asset-0-error", Static).render())
+            assert app.query_one("#asset-0-row").display
+            image.write_bytes(SIF)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            await pilot.press("escape")
+            assert app.step == "configure"
+            assert load_project(project)[0].tools == {}
 
     asyncio.run(exercise())
-    assert project.read_bytes() == before
 
 
 def test_success_envelope_without_registration_is_not_success(project, tmp_path, monkeypatch):
     path = local_recipe(tmp_path)
-    image = tmp_path / "model.sif"
-    image.write_bytes(SIF)
+    (tmp_path / "model.sif").write_bytes(SIF)
     real_spawn = asyncio.create_subprocess_exec
 
     async def spawn(*args, **kwargs):
-        return await real_spawn(
-            sys.executable, "-c",
-            "import json; print(json.dumps({'ok': True, 'result': {'tool': 'boltzgen'}}))",
-            **kwargs,
-        )
+        return await real_spawn(sys.executable, "-c",
+            "import json; print(json.dumps({'ok': True, 'result': {'tool': 'boltzgen'}}))", **kwargs)
 
     monkeypatch.setattr(tui.asyncio, "create_subprocess_exec", spawn)
 
     async def exercise():
         app = tui.SetupApp(config=project)
-        async with app.run_test(size=(130, 46)) as pilot:
+        async with app.run_test(size=(80, 24)) as pilot:
             await load_recipe(app, pilot, path)
-            set_input(app, app.asset_fields["image"], image)
+            set_input(app, "directory", tmp_path)
+            await press_button(app, pilot, "preview-inputs")
             await press_button(app, pilot, "use-existing")
             await finish_operation(app)
             assert "does not match a registered tool" in app.status_text
+            assert app.step == "configure" and not app.busy
             assert app.completed == [] and load_project(project)[0].tools == {}
-            assert not app.busy
 
     asyncio.run(exercise())
 
 
-def test_cancel_active_owned_process_group_keeps_ui_responsive(project, tmp_path, monkeypatch):
+def test_build_approval_cancel_process_and_return_to_search(project, tmp_path, monkeypatch):
     path = local_recipe(tmp_path, build=True)
     real_spawn = asyncio.create_subprocess_exec
-    started = None
-    child = None
     before = project.read_bytes()
 
     async def exercise():
-        nonlocal started, child
         started = asyncio.Event()
+        child = None
 
         async def spawn(*args, **kwargs):
             nonlocal child
             assert args[:5] == (sys.executable, "-m", "bindocracy.cli", "--json", "tools-install")
             assert "--allow-build" in args and "--local-build" not in args
             assert kwargs["start_new_session"] is True
-            # Stand-in for a running CLI/build: no real jobs, models or network.
             child = await real_spawn(sys.executable, "-c",
-                "import sys,time; sys.stderr.write('waiting for managed allocation\\n'); sys.stderr.flush(); time.sleep(60)",
+                "import sys,time; sys.stderr.write('waiting for allocation\\n'); sys.stderr.flush(); time.sleep(60)",
                 **kwargs)
             started.set()
             return child
 
         monkeypatch.setattr(tui.asyncio, "create_subprocess_exec", spawn)
         app = tui.SetupApp(config=project)
-        async with app.run_test(size=(130, 46)) as pilot:
-            await load_recipe(app, pilot, path)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await load_recipe(app, pilot, path, install=True)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            assert "controllers/cpu" in str(app.query_one("#preview", Static).render())
+            await press_button(app, pilot, "install")
+            assert "Build approval required" in app.status_text
+            assert app.operation is None
             app.query_one("#allow-build", Checkbox).value = True
             await press_button(app, pilot, "install")
             await asyncio.wait_for(started.wait(), timeout=5)
@@ -377,12 +381,12 @@ def test_cancel_active_owned_process_group_keeps_ui_responsive(project, tmp_path
             await finish_operation(app)
             assert child.returncode == -signal.SIGTERM
             assert app.completed == [] and not app.busy
+            assert app.step == "configure"
             assert "Cancelled" in app.status_text
             with pytest.raises(ProcessLookupError):
                 os.killpg(child.pid, 0)
-            # Cancelling did not leave the manager trapped or claim success.
             await pilot.press("ctrl+f")
-            await pilot.press(*"rfd4")
+            set_input(app, "search", "rfd4")
             await pilot.pause()
             assert app.selected_tool == "rfd4_proteina"
 

@@ -16,6 +16,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import (
     Button,
     Checkbox,
+    Collapsible,
     DataTable,
     Footer,
     Header,
@@ -32,11 +33,12 @@ from bindocracy.onboarding.templates import lookup, runtime_fields
 
 from .catalog import _requirements_text, catalog_report
 from .cli import _recipe, _recipes
-from .discovery import discover_assets
-from .schema import Recipe
+from .discovery import AssetDiscoveryError, discover_assets
+from .install import _check_asset, _linked_directory, _merge_missing, _put
+from .schema import DirectoryBinding, Recipe
 from .setup import _prepare_inputs
 
-# IDs are stable for keyboard automation and App.run_test/Pilot consumers.
+# Stable field IDs also identify inline validation messages.
 _PROJECT_FIELDS = (
     ("project_dir", "project-dir", "Project directory", str),
     ("images_dir", "images-dir", "Image / installation directory", str),
@@ -117,34 +119,37 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     terminal drivers may await the task; no polling of subprocesses is necessary.
     """
 
-    TITLE = "Bindocracy tool manager"
+    TITLE = "Bindocracy · Tools"
     CSS = """
-    #project-form, #manager { height: 1fr; }
-    #project-form { padding: 0 2; }
-    #inventory { width: 36%; min-width: 26; }
-    #tool-table { height: 1fr; }
-    #tool-form { width: 1fr; padding: 0 1; }
-    #details, #definition, #preview { height: auto; margin-bottom: 1; }
-    #asset-fields, #text-fields { height: auto; }
-    #status { height: 3; padding: 0 1; }
-    #logs { height: 6; border: solid $primary; }
-    #actions { height: 3; }
+    #project-form, #manager { height: 1fr; padding: 0 1; }
+    #inventory { height: 1fr; }
+    #tool-table { height: 1fr; min-height: 5; }
+    #tool-form { height: 1fr; }
+    #details, #definition, #preview, #checklist, #requirements-help, #outcome {
+        height: auto; margin-bottom: 1;
+    }
+    #step-title { text-style: bold; height: auto; margin: 0 1; }
+    #status { height: auto; max-height: 3; padding: 0 1; }
+    #status.error, .field-error { color: $error; }
+    #status.success { color: $success; }
+    #status.warning { color: $warning; }
+    #logs { height: 6; }
+    #technical { height: auto; max-height: 9; }
+    #actions { height: 3; padding: 0 1; }
     #actions Button { min-width: 8; width: auto; margin-right: 1; }
-    Label { height: auto; }
-    Input, Select { margin-bottom: 1; }
+    #asset-fields, #text-fields, .field-row, .section { height: auto; }
+    Label, .field-error { height: auto; }
+    Input, Select { height: 3; margin: 0; }
     Checkbox { height: auto; }
+    Collapsible { padding: 0; margin: 0; }
+    Input.invalid { border: tall $error; }
+    .hint { color: $text-muted; height: auto; }
     """
     BINDINGS = (
         Binding("ctrl+f", "search", "Search"),
-        Binding("f2", "recipe_focus", "Recipe"),
-        Binding("f3", "directory_focus", "Directory"),
-        Binding("f4", "asset_focus", "Assets"),
-        Binding("f5", "setting_focus", "Settings"),
-        Binding("f6", "preview", "Preview"),
-        Binding("f7", "link", "Use existing"),
-        Binding("f8", "install", "Install"),
-        Binding("escape", "cancel", "Cancel operation"),
-        Binding("ctrl+q,ctrl+c", "quit", "Done / quit", priority=True),
+        Binding("f6", "preview", "Check", show=False),
+        Binding("escape", "back", "Back / cancel"),
+        Binding("ctrl+q,ctrl+c", "quit", "Quit", priority=True),
     )
 
     def __init__(self, config: Path | None = None, project_dir: Path | None = None,
@@ -175,60 +180,148 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self._io_task: asyncio.Future | None = None
         self._stop_lock = asyncio.Lock()
         self._closing = False
+        self.step = "project"
+        self.checked = False
+        self._updating_inputs = False
+        self._mounting_recipe = False
+        self._field_issues: dict[str, str] = {}
 
     def compose(self) -> ComposeResult:
         yield Header()
+        yield Static("Project setup", id="step-title", markup=False)
         with VerticalScroll(id="project-form"):
-            yield Static("Project setup — saving config does not install tools.")
-            for _, identifier, label, _ in _PROJECT_FIELDS:
+            yield Static("Where should Bindocracy store your project and tools?", classes="hint")
+            for _, identifier, label, _ in _PROJECT_FIELDS[:6]:
                 yield Label(label)
                 yield Input(id=identifier)
-            yield Button("Save project", id="save-project", variant="primary")
-        with Horizontal(id="manager"):
+            with Collapsible(title="Advanced cluster defaults", collapsed=True):
+                for _, identifier, label, _ in _PROJECT_FIELDS[6:]:
+                    yield Label(label)
+                    yield Input(id=identifier)
+        with Vertical(id="manager"):
             with Vertical(id="inventory"):
-                yield Input(placeholder="Search tools…", id="search")
+                yield Input(placeholder="Search tools by name…", id="search")
                 yield DataTable(id="tool-table", cursor_type="row")
-            with VerticalScroll(id="tool-form"):
                 yield Static("Select a tool", id="details", markup=False)
-                yield Label("Acquisition recipe (local recipes are not runtime qualification)")
-                yield Select([], id="recipe", prompt="Select recipe")
-                yield Input(placeholder="Optional reviewed local recipe YAML", id="recipe-path")
-                yield Button("Load recipe", id="load-recipe")
-                yield Static("", id="definition", markup=False)
-                yield Label("Preview mode")
-                yield Select([("Use existing assets", "link"), ("Install / download / build", "install")],
-                             value="link", allow_blank=False, id="mode")
-                yield Label("Discover from directory, previous project, or managed receipts")
-                yield Input(id="directory")
-                with Vertical(id="asset-fields"):
-                    pass
-                with Vertical(id="text-fields"):
-                    pass
-                yield Label("Managed install root (blank: project default)")
-                yield Input(id="root")
-                yield Checkbox("I reviewed and accept the displayed license terms", id="accept-license")
-                yield Checkbox("I approve this trusted source build (managed CPU allocation)", id="allow-build")
-                yield Label("Container builder: singularity or apptainer")
-                yield Input("singularity", id="builder")
-                yield Checkbox("Use fakeroot for the approved build", id="fakeroot")
-                yield Checkbox("Explicitly authorize THIS machine instead of managed Slurm", id="local-build")
-                yield Label("Managed build CPUs / RAM GiB / walltime")
-                yield Input("8", id="build-cpus")
-                yield Input("16", id="build-memory")
-                yield Input("02:00:00", id="build-walltime")
-                yield Static("", id="preview", markup=False)
+            with VerticalScroll(id="tool-form"):
+                with Vertical(id="configure", classes="section"):
+                    yield Label("How would you like to add this tool?")
+                    yield Select([("Link existing installation", "link"),
+                                  ("Install new", "install")],
+                                 value="link", allow_blank=False, id="mode")
+                    with Vertical(id="recipe-choice", classes="section"):
+                        yield Label("Installation option")
+                        yield Select([], id="recipe", prompt="Choose an option")
+                    yield Static("", id="requirements-help", markup=False)
+                    with Vertical(id="directory-section", classes="section"):
+                        yield Label("Existing installation folder")
+                        yield Input(id="directory", placeholder="Folder with the image and model files")
+                        yield Static("", id="directory-error", classes="field-error", markup=False)
+                    with Vertical(id="destination-section", classes="section"):
+                        yield Label("Install into")
+                        yield Input(id="root")
+                    yield Static("", id="checklist", markup=False)
+                    with Vertical(id="asset-fields"):
+                        pass
+                    with Vertical(id="text-fields"):
+                        pass
+                    with Collapsible(title="Advanced settings", id="advanced", collapsed=True):
+                        yield Input(placeholder="Reviewed local recipe YAML", id="recipe-path")
+                        yield Button("Load recipe", id="load-recipe")
+                        yield Button("Edit all file paths", id="edit-paths")
+                        with Vertical(id="build-settings", classes="section"):
+                            yield Label("Container builder")
+                            yield Input("singularity", id="builder")
+                            yield Checkbox("Use fakeroot", id="fakeroot")
+                            yield Checkbox("Build on THIS machine, not Slurm", id="local-build")
+                            yield Label("Build CPUs")
+                            yield Input("8", id="build-cpus")
+                            yield Label("Build memory (GiB)")
+                            yield Input("16", id="build-memory")
+                            yield Label("Build walltime")
+                            yield Input("02:00:00", id="build-walltime")
+                with Vertical(id="review", classes="section"):
+                    yield Static("", id="preview", markup=False)
+                    yield Static("", id="license-terms", markup=False)
+                    yield Checkbox("I accept the displayed license terms", id="accept-license")
+                    yield Checkbox("I approve this source build on the displayed resources", id="allow-build")
+                with Collapsible(title="Tool details and sources", id="tool-details", collapsed=True):
+                    yield Static("", id="tool-info", markup=False)
+                    yield Static("", id="definition", markup=False)
+                yield Static("", id="outcome", markup=False)
         yield Static(self.status_text, id="status", markup=False)
-        yield RichLog(id="logs", markup=False, max_lines=1000, wrap=True)
+        with Collapsible(title="Technical details", id="technical", collapsed=True):
+            yield RichLog(id="logs", markup=False, max_lines=1000, wrap=True)
         with Horizontal(id="actions"):
-            yield Button("Preview", id="preview-inputs")
-            yield Button("Use existing", id="use-existing", variant="primary")
-            yield Button("Install", id="install", variant="warning")
+            yield Button("Back", id="back")
+            yield Button("Save project", id="save-project", variant="primary")
+            yield Button("Continue", id="choose-tool", variant="primary")
+            yield Button("Check installation", id="preview-inputs", variant="primary")
+            yield Button("Register tool", id="use-existing", variant="primary")
+            yield Button("Install and register", id="install", variant="primary")
             yield Button("Cancel", id="cancel")
+            yield Button("Add another tool", id="another", variant="primary")
             yield Button("Done", id="done")
         yield Footer()
 
+    def _show_step(self, step: str) -> None:
+        self.step = step
+        title = {"project": "Project setup", "browse": "1 · Choose a tool",
+                 "configure": "2 · Locate files or choose an installation",
+                 "review": "3 · Review and confirm", "running": "Adding tool…",
+                 "success": "Tool registered"}[step]
+        if self.recipe and step not in {"project", "browse"}:
+            title += f" — {self.recipe.tool}"
+        self.query_one("#step-title", Static).update(title)
+        self.query_one("#project-form").display = step == "project"
+        self.query_one("#manager").display = step != "project"
+        self.query_one("#inventory").display = step == "browse"
+        self.query_one("#tool-form").display = step not in {"project", "browse"}
+        self.query_one("#configure").display = step == "configure"
+        self.query_one("#review").display = step in {"review", "running"}
+        self.query_one("#outcome").display = step == "success"
+        self.query_one("#tool-details").display = step in {"configure", "review"}
+        link = self.query_one("#mode", Select).value == "link"
+        visible = {
+            "back": step in {"configure", "review"},
+            "save-project": step == "project", "choose-tool": step == "browse",
+            "preview-inputs": step == "configure" and self.recipe is not None,
+            "use-existing": step == "review" and link,
+            "install": step == "review" and not link,
+            "cancel": step == "running", "another": step == "success",
+            "done": step in {"browse", "success"},
+        }
+        for identifier, show in visible.items():
+            self.query_one(f"#{identifier}").display = show
+        self.query_one("#choose-tool").disabled = self.selected_tool is None
+
+    @on(Button.Pressed, "#choose-tool")
+    def choose_tool(self) -> None:
+        if self.selected_tool and not self.busy:
+            self._show_step("configure")
+            self._status("Choose Link existing or Install new. Nothing changes until confirmation.")
+            self.query_one("#mode").focus()
+
+    @on(Button.Pressed, "#back")
+    async def action_back(self) -> None:
+        if self.busy:
+            await self.action_cancel()
+        elif self.step == "project":
+            self.exit(None)
+        else:
+            self.checked = False
+            self._show_step("configure" if self.step == "review" else "browse")
+            self._status("No changes made. Adjust your selection, then check again.")
+
+    @on(Button.Pressed, "#another")
+    def another_tool(self) -> None:
+        self.checked = False
+        self._show_step("browse")
+        self.query_one("#search").focus()
+        self._status("Select another tool.")
+
     async def on_mount(self) -> None:
-        self.query_one("#manager").display = False
+        self._show_step("project")
         table = self.query_one("#tool-table", DataTable)
         table.add_columns("Tool", "Static registration")
         self._set_busy(True)
@@ -244,34 +337,40 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             else:
                 self._status("Complete the project fields, then Save project. No tools installed yet.")
         except (OSError, ValueError) as error:
-            self._status(f"Project needs attention: {error}")
+            self._status(f"Project needs attention: {error}", state="error")
         finally:
             self._set_busy(False)
 
-    def _status(self, text: str) -> None:
+    def _status(self, text: str, *, state: str = "") -> None:
         self.status_text = text
         if not self._closing:
-            self.query_one("#status", Static).update(text)
+            widget = self.query_one("#status", Static)
+            widget.set_classes(state)
+            widget.update(text.splitlines()[0])
             self.query_one("#logs", RichLog).write(text)
 
     def _set_busy(self, value: bool) -> None:
         self.busy = value
         if self._closing:
             return
-        for identifier in ("project-form", "manager", "preview-inputs", "use-existing", "install"):
+        for identifier in ("project-form", "manager", "save-project", "choose-tool",
+                           "back", "preview-inputs", "use-existing", "install", "another"):
             self.query_one(f"#{identifier}").disabled = value
+        if not value:
+            self.query_one("#choose-tool").disabled = self.selected_tool is None
 
     async def _show_manager(self) -> None:
         self.report = await asyncio.to_thread(catalog_report, self.project_path)
         if self._closing:
             return
-        self.query_one("#project-form").display = False
-        self.query_one("#manager").display = True
+        self._show_step("browse")
         self.query_one("#directory", Input).value = str(self.project.images_dir)
+        if not self.query_one("#root", Input).value:
+            self.query_one("#root", Input).value = str(self.project.images_dir / ".bindocracy-installed")
         self._filter_tools()
         if self.report["tools"]:
             await self.select_tool(self.selected_tool or self.report["tools"][0]["id"])
-        self._status("Select a tool. Static registration is not GPU/runtime qualification; unknown resources remain unknown.")
+        self._status("Choose a tool, then Continue. Registration checks files, not GPU execution.")
 
     @on(Button.Pressed, "#save-project")
     async def save_project(self) -> None:
@@ -288,7 +387,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 project_api.setup, self.config, self.project_dir, interactive=False, overrides=overrides)
             await self._show_manager()
         except (OSError, ValueError) as error:
-            self._status(f"Project needs attention: {error}")
+            self._status(f"Project needs attention: {error}", state="error")
         finally:
             self._set_busy(False)
 
@@ -303,7 +402,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         for row in self.report["tools"]:
             if query in " ".join(str(row.get(key, "")) for key in ("id", "display_name", "category", "description")).casefold():
                 table.add_row(row["display_name"], row["status"], key=row["id"])
-        self.query_one("#tool-form").display = bool(table.row_count)
+        self.query_one("#choose-tool").disabled = not bool(table.row_count)
         if not table.row_count:
             self.selected_tool = None
             self.recipe = None
@@ -342,12 +441,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             details.append(f"Documentation: {related[0]['documentation_url']}")
         else:
             details.append("Resource requirements: unknown. No shipped acquisition recipe; load a reviewed local recipe below.")
-        self.query_one("#details", Static).update("\n".join(details))
-        options = [(key, key) for key, recipe in self.recipes.items() if recipe.tool == tool]
-        options.sort(key=lambda pair: (not all(asset.type == "local" for asset in self.recipes[pair[1]].assets), pair[0]))
-        select = self.query_one("#recipe", Select)
-        select.set_options(options)
-        key = self.recipe_key if not changed and self.recipe_key in dict(options) else (options[0][1] if options else None)
+        self.query_one("#details", Static).update(
+            f"{row['display_name']} · {row['status']}\n{row['description']}")
+        self.query_one("#tool-info", Static).update("\n".join(details))
         if changed:
             self.recipe_key = None
             self.recipe = None
@@ -355,15 +451,61 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self.text_fields.clear()
             self._discovered_assets.clear()
             self._inherited_text.clear()
+        await self._recipe_options()
+
+    @on(Select.Changed, "#mode")
+    async def mode_changed(self) -> None:
+        if not self.busy:
+            await self._recipe_options()
+
+    async def _recipe_options(self) -> None:
+        link = self.query_one("#mode", Select).value == "link"
+        options = [(key, key) for key, recipe in self.recipes.items()
+                   if recipe.tool == self.selected_tool and
+                   (link or any(asset.type != "local" for asset in recipe.assets)
+                    or key.endswith((".yaml", ".yml")))]
+        local = [pair for pair in options
+                 if all(asset.type == "local" for asset in self.recipes[pair[1]].assets)]
+        if link and local:
+            options = local
+        options.sort()
+        select = self.query_one("#recipe", Select)
+        select.set_options(options)
+        key = self.recipe_key if self.recipe_key in dict(options) else (options[0][1] if options else None)
         if key is not None:
             select.value = key
             await self._select_recipe(key)
         else:
             self.recipe = None
             self.recipe_key = None
+            self.asset_fields.clear()
+            self.text_fields.clear()
             await self.query_one("#asset-fields").remove_children()
             await self.query_one("#text-fields").remove_children()
             self.query_one("#definition", Static).update("")
+            self.query_one("#checklist", Static).update("")
+            self.query_one("#requirements-help", Static).update(
+                "No supported recipe for this action. Choose another action or load a reviewed recipe in Advanced settings.")
+        self.query_one("#recipe-choice").display = len(options) > 1
+        self._mode_layout()
+        self._show_step(self.step)
+
+    def _mode_layout(self) -> None:
+        link = self.query_one("#mode", Select).value == "link"
+        local = bool(self.recipe and any(asset.type == "local" for asset in self.recipe.assets))
+        building = bool(not link and self.recipe and any(asset.type == "build" for asset in self.recipe.assets))
+        self.query_one("#directory-section").display = link or local
+        self.query_one("#destination-section").display = not link
+        self.query_one("#build-settings").display = building
+        self.query_one("#allow-build").display = building
+        self.query_one("#accept-license").display = bool(self.recipe and self.recipe.license.acceptance_required)
+        if self.recipe:
+            self.query_one("#requirements-help", Static).update(
+                "Point to an installation folder or a previous Bindocracy project. Check to discover the required files."
+                if link else "Choose a destination. Bindocracy acquires the listed files only after you confirm.")
+            self.query_one("#license-terms", Static).update(
+                f"License: {self.recipe.license.name}\n{self.recipe.license.url}")
+        self.query_one("#preview-inputs", Button).label = "Check installation" if link else "Review installation"
 
     @on(Select.Changed, "#recipe")
     async def recipe_changed(self, event: Select.Changed) -> None:
@@ -372,10 +514,20 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             await self._select_recipe(event.value)
 
     async def _select_recipe(self, key: str) -> None:
+        # CLI completion can refresh widgets while queued Input events are dispatched.
+        self._mounting_recipe = True
+        try:
+            await self._mount_recipe(key)
+        finally:
+            self._mounting_recipe = False
+
+    async def _mount_recipe(self, key: str) -> None:
         recipe = self.recipes[key]
         old_assets = {key: self.query_one(f"#{identifier}", Input).value for key, identifier in self.asset_fields.items()}
         old_text = {key: self.query_one(f"#{identifier}", Input).value for key, identifier in self.text_fields.items()}
         self.recipe, self.recipe_key = recipe, key
+        self.checked = False
+        self._field_issues.clear()
         self._discovered_assets.clear()
         self._inherited_text.clear()
         self.query_one("#accept-license", Checkbox).value = False
@@ -408,8 +560,11 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             if not value:
                 value = next((str(lookup(existing, field)) for field, binding in recipe.bindings.items()
                               if binding == asset.id and lookup(existing, field)), "")
-            label = f"{asset.id}: {asset.kind} ({asset.type}); " + ("required local input" if asset.type == "local" else "path for Use existing; Install acquires pinned asset")
-            await self.query_one("#asset-fields").mount(Label(label), Input(value, id=identifier))
+            await self.query_one("#asset-fields").mount(
+                Vertical(Label(self._asset_label(asset)), Input(value, id=identifier),
+                         Static("", id=f"{identifier}-error", classes="field-error", markup=False),
+                         id=f"{identifier}-row", classes="field-row"))
+            self.query_one(f"#{identifier}-row").display = False
         for index, field in enumerate(runtime_fields(recipe.tool)):
             if field.kind != "text":
                 continue
@@ -417,7 +572,62 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self.text_fields[field.path] = identifier
             value = recipe.settings.get(field.path) or old_text.get(field.path) or lookup(existing, field.path) or ""
             await self.query_one("#text-fields").mount(
-                Label(f"{field.path}" + (" (required)" if field.required else " (optional)")), Input(str(value), id=identifier))
+                Vertical(Label(self._setting_label(field.path)),
+                         Input(str(value), id=identifier),
+                         Static("", id=f"{identifier}-error", classes="field-error", markup=False),
+                         id=f"{identifier}-row", classes="field-row"))
+            self.query_one(f"#{identifier}-row").display = False
+        self._mode_layout()
+        self._render_checklist()
+
+    @staticmethod
+    def _asset_label(asset) -> str:
+        return {"image": "Container image (.sif)", "weights": "Model checkpoint directory",
+                "model": "Model checkpoint file", "config": "Model configuration file",
+                "wrapper": "Execution wrapper"}.get(asset.id, asset.id.replace("_", " ").capitalize())
+
+    @staticmethod
+    def _setting_label(field: str) -> str:
+        return {"runtime.checkpoint_revision": "Checkpoint revision (actual source version)",
+                "runtime.scratch": "Scratch directory (created automatically if blank)"}.get(
+                    field, field.split(".")[-1].replace("_", " ").capitalize())
+
+    def _render_checklist(self) -> None:
+        if not self.recipe or any(asset.id not in self.asset_fields for asset in self.recipe.assets):
+            return
+        if any(field.path not in self.text_fields for field in runtime_fields(self.recipe.tool)
+               if field.kind == "text"):
+            return
+        link = self.query_one("#mode", Select).value == "link"
+        lines = ["Required for this tool"]
+        for asset in self.recipe.assets:
+            if not link and asset.type != "local":
+                status = "Will build" if asset.type == "build" else "Will download"
+            elif asset.id in self._field_issues:
+                status = "Needs attention"
+            elif self.query_one(f"#{self.asset_fields[asset.id]}", Input).value:
+                status = "Found" if self.checked else "Path supplied; check required"
+            else:
+                status = "Not checked"
+            lines.append(f"  {self._asset_label(asset)} — {status}")
+        for field in runtime_fields(self.recipe.tool):
+            if field.kind == "text" and field.required and field.path != "runtime.scratch":
+                value = self.query_one(f"#{self.text_fields[field.path]}", Input).value
+                status = "Needs attention" if field.path in self._field_issues else ("Provided" if value else "Not checked")
+                lines.append(f"  {self._setting_label(field.path)} — {status}")
+        self.query_one("#checklist", Static).update("\n".join(lines))
+
+    @on(Button.Pressed, "#edit-paths")
+    def edit_paths(self) -> None:
+        self.checked = False
+        link = self.query_one("#mode", Select).value == "link"
+        if self.recipe:
+            for asset in self.recipe.assets:
+                self.query_one(f"#{self.asset_fields[asset.id]}-row").display = link or asset.type == "local"
+            for identifier in self.text_fields.values():
+                self.query_one(f"#{identifier}-row").display = True
+        self.query_one("#advanced", Collapsible).collapsed = True
+        self._status("Edit the required file paths below, then check again.")
 
     @on(Button.Pressed, "#load-recipe")
     async def load_local_recipe(self) -> None:
@@ -436,6 +646,12 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     @on(Input.Changed)
     def discovery_input_changed(self, event: Input.Changed) -> None:
         identifier = event.input.id
+        if identifier not in {"directory", "root", "builder", "build-cpus", "build-memory", "build-walltime",
+                              *self.asset_fields.values(), *self.text_fields.values()}:
+            return
+        if self._updating_inputs or self._mounting_recipe:
+            return
+        self.checked = False
         invalidate_text = identifier == "directory"
         if identifier == "directory":
             for key, value in self._discovered_assets.items():
@@ -457,6 +673,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         for key, field_id in self.text_fields.items():
             if identifier == field_id and event.value != self._inherited_text.get(key):
                 self._inherited_text.pop(key, None)
+        if self.step == "review":
+            self._show_step("configure")
+        self._render_checklist()
 
     def _values(self):
         assets = {key: Path(value).expanduser().absolute() for key, identifier in self.asset_fields.items()
@@ -469,40 +688,131 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     async def _prepare(self, link: bool):
         assets, settings, directory = self._values()
         explicit_assets = set(assets)
-        # Previously discovered provenance must be earned again by a complete
-        # match, not promoted to an explicit user assertion by a preview.
         settings = {key: value for key, value in settings.items() if value != self._inherited_text.get(key)}
         explicit_settings = set(settings)
-        assets, settings = await asyncio.to_thread(_inputs, self.recipe, self.project_path, link=link,
-                                                  directory=directory, assets=assets, settings=settings)
-        if self._closing:
-            return assets, settings
-        for key, value in assets.items():
-            if key not in explicit_assets:
-                self._discovered_assets[key] = str(value)
-            self.query_one(f"#{self.asset_fields[key]}", Input).value = str(value)
-        for key, value in settings.items():
-            if key in self.text_fields:
-                if key not in explicit_settings:
-                    self._inherited_text[key] = value
-                self.query_one(f"#{self.text_fields[key]}", Input).value = value
-        self.query_one("#preview", Static).update("\n".join([
-            "Existing installation" if link else "New installation",
-            *(f"{key}: {value}" for key, value in assets.items()),
-            *(f"{key}: {value}" for key, value in settings.items()),
-        ]))
+        self._field_issues.clear()
+        self.query_one("#directory-error", Static).update("")
+        for identifier in (*self.asset_fields.values(), *self.text_fields.values()):
+            self.query_one(f"#{identifier}-error", Static).update("")
+            self.query_one(f"#{identifier}", Input).remove_class("invalid")
+        try:
+            assets, settings = await asyncio.to_thread(
+                _inputs, self.recipe, self.project_path, link=link,
+                directory=directory, assets=assets, settings=settings)
+        except AssetDiscoveryError as error:
+            assets = error.assets
+            self._field_issues.update(error.issues)
+        except (OSError, ValueError) as error:
+            self.query_one("#directory-error", Static).update(str(error))
+            raise
+
+        self._updating_inputs = True
+        try:
+            for key, value in assets.items():
+                if key not in explicit_assets:
+                    self._discovered_assets[key] = str(value)
+                field = self.query_one(f"#{self.asset_fields[key]}", Input)
+                with field.prevent(Input.Changed):
+                    field.value = str(value)
+            for key, value in settings.items():
+                if key in self.text_fields:
+                    if key not in explicit_settings:
+                        self._inherited_text[key] = value
+                    field = self.query_one(f"#{self.text_fields[key]}", Input)
+                    with field.prevent(Input.Changed):
+                        field.value = value
+        finally:
+            self._updating_inputs = False
+
+        for asset in self.recipe.assets:
+            if asset.id in assets:
+                try:
+                    await asyncio.to_thread(_check_asset, assets[asset.id], asset.kind)
+                except (OSError, ValueError) as error:
+                    self._field_issues[asset.id] = str(error)
+        for field in runtime_fields(self.recipe.tool):
+            if (field.kind == "text" and field.required and field.path != "runtime.scratch"
+                    and not settings.get(field.path) and not self.recipe.settings.get(field.path)):
+                self._field_issues[field.path] = "Required: enter the actual source value; it cannot be inferred from the image name."
+        for key, message in self._field_issues.items():
+            identifier = self.asset_fields.get(key) or self.text_fields.get(key)
+            if identifier:
+                self.query_one(f"#{identifier}-row").display = True
+                self.query_one(f"#{identifier}-error", Static).update(message)
+                self.query_one(f"#{identifier}", Input).add_class("invalid")
+        if self._field_issues:
+            self._render_checklist()
+            raise ValueError("Some required files or settings need attention. Correct the highlighted fields, then check again.")
+
+        # The same plugin checks used by registration, without writing or acquiring files.
+        root = self.query_one("#root", Input).value.strip()
+        destination = (Path(root).expanduser().resolve() if root else
+                       self.project.images_dir / ".bindocracy-installed")
+        content = destination / f"{self.recipe.id}-{self.recipe.version}" / "content"
+        combined = {}
+        for field, binding in self.recipe.bindings.items():
+            if isinstance(binding, DirectoryBinding):
+                value = _linked_directory(self.recipe, binding, assets) if link else content / binding.directory
+            else:
+                asset = next(item for item in self.recipe.assets if item.id == binding)
+                value = assets.get(binding) or content / asset.path
+            _put(combined, field, str(value))
+        for field, value in {**self.recipe.settings, **settings}.items():
+            _put(combined, field, value)
+        fields = runtime_fields(self.recipe.tool)
+        if (any(field.path == "runtime.scratch" for field in fields)
+                and not lookup(combined, "runtime.scratch")
+                and not lookup(self.project.tools.get(self.recipe.tool, {}), "runtime.scratch")):
+            _put(combined, "runtime.scratch", str(self.project.project_dir / ".bindocracy/scratch" / self.recipe.tool))
+        combined = _merge_missing(self.project.tools.get(self.recipe.tool, {}), combined)
+        problems = await asyncio.to_thread(project_api.validate_tool_settings, self.recipe.tool,
+                                            combined, validate_installation=link)
+        if problems:
+            for key, identifier in self.text_fields.items():
+                messages = [message for message in problems if key in message]
+                if messages:
+                    self._field_issues[key] = "; ".join(messages)
+                    self.query_one(f"#{identifier}-row").display = True
+                    self.query_one(f"#{identifier}-error", Static).update(self._field_issues[key])
+                    self.query_one(f"#{identifier}", Input).add_class("invalid")
+            raise ValueError("\n".join(problems))
+        if not link and any(asset.type == "build" for asset in self.recipe.assets):
+            if self.query_one("#builder", Input).value.strip() not in {"singularity", "apptainer"}:
+                raise ValueError("Choose singularity or apptainer under Advanced settings.")
+            for identifier in ("build-cpus", "build-memory"):
+                if int(self.query_one(f"#{identifier}", Input).value) < 1:
+                    raise ValueError("Build CPUs and memory must be positive integers.")
+        self.checked = True
+        self._render_checklist()
+        summary = ["Link existing files; no copying or downloading." if link else
+                   f"Install into: {content}", f"Project: {self.project_path}"]
+        summary.extend(f"{self._asset_label(asset)}: {assets.get(asset.id) or content / asset.path}"
+                       for asset in self.recipe.assets)
+        summary.extend(f"{self._setting_label(key)}: {value}" for key, value in settings.items())
+        if not link and any(asset.type == "build" for asset in self.recipe.assets):
+            location = ("THIS machine" if self.query_one("#local-build", Checkbox).value else
+                        f"Slurm {self.project.site.controller.account}/{self.project.site.controller.partition}")
+            summary.append(f"Build: {location}; {self.query_one('#build-cpus', Input).value} CPUs, "
+                           f"{self.query_one('#build-memory', Input).value} GiB, "
+                           f"{self.query_one('#build-walltime', Input).value}; "
+                           f"{self.query_one('#builder', Input).value}, "
+                           f"fakeroot={self.query_one('#fakeroot', Checkbox).value}")
+        summary.append("File checks only. GPU execution and model compatibility remain untested.")
+        self.query_one("#preview", Static).update("\n".join(summary))
         return assets, settings
 
     @on(Button.Pressed, "#preview-inputs")
     async def action_preview(self) -> None:
-        if self.busy or self.recipe is None or self.project_path is None:
+        if self.busy or self.recipe is None or self.project_path is None or self.step != "configure":
             return
         self._set_busy(True)
         try:
             await self._prepare(self.query_one("#mode", Select).value == "link")
-            self._status("Discovery preview only. Review every required path and text field; final validation occurs on action.")
+            self._show_step("review")
+            self._status("Checks passed. Review the paths and approvals before confirming.", state="success")
         except (OSError, ValueError) as error:
-            self._status(f"Inputs need attention: {error}\nSupply missing weights/revision, or select an eligible weights-download recipe. Ambiguous paths require explicit input.")
+            self.checked = False
+            self._status(f"Needs attention: {error}", state="error")
         finally:
             self._set_busy(False)
 
@@ -515,17 +825,19 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self._start_operation(link=False)
 
     def _start_operation(self, *, link: bool) -> None:
-        if self.busy or self.recipe is None or self.project_path is None:
+        if (self.busy or self.recipe is None or self.project_path is None
+                or self.step != "review" or not self.checked
+                or link != (self.query_one("#mode", Select).value == "link")):
             return
         if self.recipe.license.acceptance_required and not self.query_one("#accept-license", Checkbox).value:
-            self._status("License approval required. Review the displayed terms and check acceptance; no operation started.")
+            self._status("License approval required. Read the terms above and check acceptance.", state="warning")
             return
         if not link and any(asset.type == "build" for asset in self.recipe.assets) and not self.query_one("#allow-build", Checkbox).value:
-            self._status("Build approval required. Review the pinned definition and explicitly approve; no operation started.")
+            self._status("Build approval required. Review the sources and resources above, then check approval.", state="warning")
             return
         self.cancel_requested = False
         self._set_busy(True)
-        self.query_one("#mode", Select).value = "link" if link else "install"
+        self._show_step("running")
         self.operation = asyncio.create_task(self._operate(link=link))
 
     async def _operate(self, *, link: bool) -> None:
@@ -555,7 +867,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                         command.append(f"--{identifier}")
             self.last_command = command
             self.stderr.clear()
-            self._status("Running managed CLI operation; Escape cancels its owned process group. Logs appear below.")
+            self._status("Adding tool. Downloads/builds may take time; open Technical details for logs. Esc cancels.")
             self.process = await asyncio.create_subprocess_exec(
                 *command, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE, start_new_session=True)
@@ -596,14 +908,21 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 self._status("Cancellation requested after CLI completion; registration may exist. Review the inventory before retrying. No success reported.")
                 return
             self.completed.append(result)
-            self._status(f"Registered {self.recipe.tool}: static paths validated. GPU/runtime qualification remains unverified.")
+            self.query_one("#outcome", Static).update(
+                f"Registered {self.recipe.tool}\n\nRequired files validated and saved to:\n{self.project_path}\n\n"
+                "GPU/runtime qualification remains unverified.\nNext: create a campaign and submit a small test run.")
+            self._show_step("success")
+            self._status(f"Registered {self.recipe.tool}: files validated. GPU execution not tested.", state="success")
         except (OSError, ValueError) as error:
-            self._status(f"Operation failed; correct inputs and retry: {error}")
+            self._status(f"Operation failed: {str(error).splitlines()[0]}\n{error}", state="error")
         finally:
             if self.process is not None and self.process.returncode is None:
                 await self._terminate_process()
             self.process = None
             self._io_task = None
+            self.checked = False
+            if self.step == "running":
+                self._show_step("configure")
             self._set_busy(False)
 
     async def _read_stderr(self) -> None:
@@ -659,25 +978,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
     def action_search(self) -> None:
         if self.project is not None and not self.busy:
+            self._show_step("browse")
             self.query_one("#search", Input).focus()
-
-    def _focus_input(self, identifier: str | None) -> None:
-        if self.project is not None and not self.busy and identifier is not None:
-            widget = self.query_one(f"#{identifier}")
-            widget.scroll_visible(animate=False)
-            widget.focus()
-
-    def action_recipe_focus(self) -> None:
-        self._focus_input("recipe")
-
-    def action_directory_focus(self) -> None:
-        self._focus_input("directory")
-
-    def action_asset_focus(self) -> None:
-        self._focus_input(next(iter(self.asset_fields.values()), None))
-
-    def action_setting_focus(self) -> None:
-        self._focus_input(next(iter(self.text_fields.values()), None))
 
     async def on_unmount(self) -> None:
         # Also cover programmatic App shutdown: never orphan an owned build.

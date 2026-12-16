@@ -1,6 +1,6 @@
 [project]
 name = "bindocracy"
-version = "0.2.0a13"
+version = "0.2.0a14"
 description = "Plan and run Slurm campaigns and record their results in DuckDB."
 readme = "docs/install-slurm.md"
 requires-python = ">=3.12"

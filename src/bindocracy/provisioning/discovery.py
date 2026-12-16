@@ -44,6 +44,15 @@ def _receipt_settings(root: Path, tool: str) -> list[dict]:
     return settings
 
 
+class AssetDiscoveryError(ValueError):
+    """Incomplete discovery, retaining resolved paths for interactive correction."""
+
+    def __init__(self, assets: dict[str, Path], issues: dict[str, str]):
+        self.assets = assets
+        self.issues = issues
+        super().__init__("Asset linking requires attention:\n- " + "\n- ".join(issues.values()))
+
+
 def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], *,
                     choose: Callable | None = None) -> tuple[dict[str, Path], dict[str, str]]:
     """Never scan recursively or choose between multiple matching installations."""
@@ -58,7 +67,7 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
     if not registrations:
         registrations = _receipt_settings(root, recipe.tool)
     assets = dict(explicit)
-    errors = []
+    errors = {}
     for asset in recipe.assets:
         if asset.id in assets:
             continue
@@ -90,13 +99,13 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
         elif choose is not None:
             assets[asset.id] = choose(asset, sorted(candidates), root)
         elif candidates:
-            errors.append(f"{asset.id}: ambiguous paths: {', '.join(map(str, sorted(candidates)))}; "
-                          f"choose --asset {asset.id}=PATH")
+            errors[asset.id] = (f"{asset.id}: ambiguous paths: {', '.join(map(str, sorted(candidates)))}; "
+                                f"choose --asset {asset.id}=PATH")
         else:
             searched = ", ".join(locations) or "no declared locations"
-            errors.append(f"{asset.id}: not found in {root} ({searched}); supply --asset {asset.id}=PATH")
+            errors[asset.id] = f"{asset.id}: not found in {root} ({searched}); supply --asset {asset.id}=PATH"
     if errors:
-        raise ValueError("Asset linking requires attention:\n- " + "\n- ".join(errors))
+        raise AssetDiscoveryError(assets, errors)
     # Only inherit provenance/settings from registrations matching ALL selected
     # assets. Never attach one checkpoint revision to another installation.
     matching = []

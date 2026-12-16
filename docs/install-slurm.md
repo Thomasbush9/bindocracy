@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a13 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a14 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, campaign templates, structural scoring drivers and the execution backend;
 containers, weights and some generator-specific drivers are separate assets.
 Built-in scorer presets need no source checkout or host Torch installation.
@@ -15,14 +15,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a13-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a14-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a13-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a14-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -61,12 +61,34 @@ For an optional full-screen interface, use:
 bindocracy setup --tui
 ```
 
-The TUI uses the same recipes and installation validation as the regular CLI.
-Search for a tool, review its details, select existing assets or a new
-installation, fill the requested fields and explicitly approve the operation.
+The TUI guides you through **Choose tool → Locate/install → Check → Confirm**:
+
+1. Search for a tool and choose **Continue**.
+2. Choose **Link existing installation** and enter its directory (or a previous
+   Bindocracy project's directory). Choose **Check installation**: the required
+   files are discovered automatically. Only missing, ambiguous or invalid inputs
+   open editable fields, with an explanation beside each field.
+3. Alternatively, choose **Install new**, select an installation option and set
+   its destination. **Review installation** checks local prerequisites without
+   downloading or building anything.
+4. Review the paths, license and build resources. Choose **Register tool** or
+   **Install and register**. Required license/build approvals appear here only.
+5. The confirmation names the project where the registration was saved.
+   Choose **Add another tool** or **Done**.
+
+For RFD4, a `.sif` alone is insufficient: linking also needs its checkpoint
+directory and actual checkpoint revision. A registered project or managed
+installation receipt can supply that provenance automatically; an arbitrary image
+filename cannot. Missing inputs appear in the requirements checklist.
+
+Advanced settings and technical logs start collapsed. **Esc** goes back or
+cancels an active operation; **Ctrl+F** returns to search; **Ctrl+Q** exits
+(cancelling first if necessary). The interface works in an 80×24 terminal.
 Browsing does not launch a container, load a model or poll Slurm. Approved source
-builds run in CPU Slurm allocations, not on the login node. An interactive terminal
-is required; scripts and agents should keep using explicit flags and `--json`.
+builds run in CPU Slurm allocations, not on the login node unless explicitly
+overridden under Advanced settings. File validation is **not** GPU/model
+qualification. An interactive terminal is required; scripts and agents should
+keep using explicit flags and `--json`.
 
 After initial setup, open either manager from the project directory:
 

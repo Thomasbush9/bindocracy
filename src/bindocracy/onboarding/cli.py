@@ -2,6 +2,7 @@
 
 import shlex
 import subprocess
+import sys
 from http.client import HTTPException
 from pathlib import Path
 from typing import Annotated
@@ -29,6 +30,7 @@ def setup_command(
     max_workers: Annotated[int | None, typer.Option(min=1, help="Concurrent workers within a campaign (default 1).")] = None,
     max_gpus: Annotated[int | None, typer.Option(min=0, help="Campaign GPU admission ceiling (default 1).")] = None,
     non_interactive: Annotated[bool, typer.Option(help="Report missing values instead of asking questions.")] = False,
+    tui: Annotated[bool, typer.Option("--tui", help="Open the optional terminal setup interface. Requires an interactive terminal.")] = False,
     link: Annotated[list[str] | None, typer.Option("--link", help="Link a store recipe; repeat for different tools.")] = None,
     install: Annotated[list[str] | None, typer.Option("--install", help="Install a store recipe; repeat for different tools.")] = None,
     directory: Annotated[Path | None, typer.Option(help="Existing project, repository or assets directory for linking.")] = None,
@@ -57,16 +59,29 @@ def setup_command(
             }.items() if value is not None
         }
         interactive = can_prompt() and not non_interactive
-        project, path = setup(config, project_dir, interactive=interactive, overrides=overrides)
-        from bindocracy.provisioning.setup import setup_tools
+        if tui:
+            if not interactive or not sys.stdout.isatty():
+                raise ValueError("--tui requires an interactive terminal; do not combine it with --json or --non-interactive")
+            if (link or install or directory or root or asset or settings or accept_license
+                    or allow_build or fakeroot or builder != "singularity"
+                    or build_cpus != 8 or build_memory_gb != 16 or build_walltime != "02:00:00"):
+                raise ValueError("--tui uses its own tool/asset/build forms; use explicit installation flags without --tui")
+            from bindocracy.provisioning.tui import run_setup_tui
 
-        installations = setup_tools(
-            path, links=link, installs=install, directory=directory, root=root,
-            assets=asset, settings=settings, interactive=interactive,
-            accept_license=accept_license, allow_build=allow_build, builder=builder,
-            fakeroot=fakeroot, build_cpus=build_cpus, build_memory_gb=build_memory_gb,
-            build_walltime=build_walltime,
-        )
+            project, path, installations = run_setup_tui(
+                config=config, project_dir=project_dir, overrides=overrides,
+            )
+        else:
+            project, path = setup(config, project_dir, interactive=interactive, overrides=overrides)
+            from bindocracy.provisioning.setup import setup_tools
+
+            installations = setup_tools(
+                path, links=link, installs=install, directory=directory, root=root,
+                assets=asset, settings=settings, interactive=interactive,
+                accept_license=accept_license, allow_build=allow_build, builder=builder,
+                fakeroot=fakeroot, build_cpus=build_cpus, build_memory_gb=build_memory_gb,
+                build_walltime=build_walltime,
+            )
         project, _ = load_project(path)
     except (OSError, HTTPException, ValueError, KeyError, yaml.YAMLError, subprocess.SubprocessError) as error:
         fail(error, code="setup_error")
@@ -78,11 +93,39 @@ def setup_command(
         + "\nPaths and container headers checked; model execution and GPU scheduler access are not tested.\n"
         + f"\nNext:\n  cd {shlex.quote(str(project.project_dir))}\n"
           "  bindocracy check-install\n"
-          "  bindocracy tools-list\n"
+          "  bindocracy tools\n"
         + ("  bindocracy setup  # browse the store to link or install tools\n" if not project.tools else "")
         + "  bindocracy target-add NAME --directory /path/to/target\n"
           "  bindocracy new-campaign"
     ))
+
+
+def tools_command(
+    project: ProjectOption = None,
+    tui: Annotated[bool, typer.Option("--tui", help="Open the optional terminal tool manager.")] = False,
+) -> None:
+    """Browse or add tools using saved project settings; no cluster setup repetition."""
+    from bindocracy.provisioning.catalog import catalog_report, render_catalog
+    from bindocracy.provisioning.setup import setup_tools
+
+    try:
+        if tui and (not can_prompt() or not sys.stdout.isatty()):
+            raise ValueError("--tui requires an interactive terminal; use tools-list or tools-catalog for scripts")
+        _, path = load_project(project, validate_installation=False)
+        if tui:
+            from bindocracy.provisioning.tui import run_setup_tui
+
+            _, path, installations = run_setup_tui(config=path)
+        elif can_prompt():
+            installations = setup_tools(path, interactive=True)
+        else:
+            report = catalog_report(path)
+            emit(report, text=render_catalog(report))
+            return
+        emit({"project": path, "installations": installations},
+             text=f"Tool settings saved: {path}\nRun bindocracy tools to add tools or review registrations.")
+    except (OSError, HTTPException, ValueError, KeyError, yaml.YAMLError, subprocess.SubprocessError) as error:
+        fail(error, code="setup_error")
 
 
 def target_add_command(
@@ -251,6 +294,7 @@ def scorer_add_command(
 
 def register(root: typer.Typer) -> None:
     root.command("setup")(setup_command)
+    root.command("tools")(tools_command)
     root.command("target-add")(target_add_command)
     root.command("new-campaign")(new_campaign)
     root.command("scorer-add")(scorer_add_command)

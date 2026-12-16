@@ -13,7 +13,7 @@ import yaml
 
 from bindocracy.cli_output import emit, fail
 
-from .catalog import catalog_report, render_catalog
+from .catalog import catalog_report, render_catalog, render_tool_details
 from .schema import Recipe, load_recipe
 from .service import install_recipe
 
@@ -75,7 +75,7 @@ def tools_catalog(
                 if rows:
                     report["recipes"] = rows
                     report["tools"] = [row for row in report["tools"] if row["id"] == selected.tool]
-                    text = render_catalog(report)
+                    text = render_tool_details(report, selected.tool)
                 else:
                     text = f"{selected.id} ({selected.version}) — {selected.tool}\n{selected.description}"
                 builds = [asset for asset in selected.assets if asset.type == "build"]

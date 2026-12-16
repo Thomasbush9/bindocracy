@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a12 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a13 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, campaign templates, structural scoring drivers and the execution backend;
 containers, weights and some generator-specific drivers are separate assets.
 Built-in scorer presets need no source checkout or host Torch installation.
@@ -15,14 +15,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a12-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a13-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a12-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a13-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -47,11 +47,37 @@ bindocracy setup --account YOUR_ACCOUNT \
 ```
 
 Without those flags, a terminal asks for missing account and partition choices.
-It then displays the categorized tool store: descriptions, upstream links,
-resource requirements (or explicit unknowns), acquisition methods and local
-registration health. Choose **link**, **install**, or **done**, then one or more
-recipe IDs or displayed numbers. Setup asks for missing asset paths and provenance
-rather than requiring manual YAML repairs.
+It then displays a compact Rich table with **one entry per tool**, grouped by
+category. Select a tool to see its description, upstream links, CPU RAM, GPU VRAM,
+storage requirements (including explicit unknowns), installation methods and
+registration health. Choose **existing** to link assets or **install** to acquire
+them. Setup asks for missing asset paths and provenance instead of requiring
+manual YAML repairs. Plugins without an acquisition recipe are clearly marked;
+their presence does not mean an installer exists.
+
+For an optional full-screen interface, use:
+
+```bash
+bindocracy setup --tui
+```
+
+The TUI uses the same recipes and installation validation as the regular CLI.
+Search for a tool, review its details, select existing assets or a new
+installation, fill the requested fields and explicitly approve the operation.
+Browsing does not launch a container, load a model or poll Slurm. Approved source
+builds run in CPU Slurm allocations, not on the login node. An interactive terminal
+is required; scripts and agents should keep using explicit flags and `--json`.
+
+After initial setup, open either manager from the project directory:
+
+```bash
+bindocracy tools          # Rich prompts; add tools or review registrations
+bindocracy tools --tui    # optional full-screen tool manager
+bindocracy tools-list    # compact read-only inventory, no prompts
+```
+
+Both managers can be reopened at any time; there is no need to repeat cluster
+choices. `tools --project /path/to/project` also works outside the project.
 
 The project defaults to the current directory, images to `./images`, and execution
 to one worker/one GPU at a time. The CPU controller inherits the account and
@@ -157,6 +183,18 @@ bindocracy check-install
 A previous project supplies its registered runtime paths. An asset directory uses
 the finite `locations` declared in the recipe, or managed installation receipts
 at their documented directory depths; no recursive cluster scan occurs.
+A differently named `.sif` immediately inside the supplied directory can also be
+selected. Multiple images require a choice. Image names and SIF headers alone
+cannot prove model identity or compatibility.
+
+**A `.sif` is not always a complete installation.** For example, RFD4 also needs
+a checkpoint directory and its actual revision. The manager asks for missing
+companions; when a supported download recipe exists, it can supply missing
+weights instead. Other tools may need wrappers or their own weight layout.
+Existing managed installations retain their receipts so these inputs can be
+discovered without being re-entered. The link confirmation shows the selected
+paths before anything is registered.
+
 With no `--directory` or `--asset`, linking looks in the current project's
 `images_dir`. Ambiguous/missing paths produce an explicit `--asset ID=PATH`
 instruction rather than choosing arbitrarily. Relative asset paths use the

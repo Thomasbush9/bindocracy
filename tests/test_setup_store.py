@@ -117,7 +117,7 @@ def test_interactive_setup_resolves_repository_paths_and_missing_metadata(projec
     (shared / "rfd4-proteina-cu13.sif").write_bytes(SIF + b"other")
     monkeypatch.setattr("bindocracy.onboarding.cli.can_prompt", lambda: True)
     response = CliRunner().invoke(app, ["setup", "--project-dir", str(project.parent)], input=(
-        f"link\nrfd4-local\n{shared}\n{shared / 'rfd4_proteina.sif'}\n{'a' * 40}\ndone\n"
+        f"rfd4_proteina\nexisting\n{shared}\n{shared / 'rfd4_proteina.sif'}\n{'a' * 40}\ny\ndone\n"
     ))
     assert response.exit_code == 0, response.output
     assert "multiple installations" in response.stdout
@@ -174,3 +174,133 @@ def test_missing_and_malformed_assets_fail_without_registration(project, tmp_pat
     missing = invoke(*args)
     assert missing.exit_code != 0 and "not found" in missing.stderr
     assert project.read_bytes() == before
+
+
+def wizard_answers(monkeypatch, answers, approvals=()):
+    prompts = iter(answers)
+    confirmations = iter(approvals)
+    monkeypatch.setattr("bindocracy.provisioning.setup.typer.prompt",
+                        lambda *args, **kwargs: next(prompts))
+    monkeypatch.setattr("bindocracy.provisioning.setup.typer.confirm",
+                        lambda *args, **kwargs: next(confirmations))
+
+
+def test_number_selection_links_only_selected_tool(project, tmp_path, monkeypatch):
+    from bindocracy.provisioning.catalog import catalog_report
+    from bindocracy.provisioning.setup import setup_tools
+
+    shared = tmp_path / "single image"
+    shared.mkdir()
+    image = shared / "supplied.sif"
+    image.write_bytes(SIF)
+    rows = catalog_report(project)["tools"]
+    number = next(index for index, row in enumerate(rows, 1) if row["id"] == "chai1")
+    wizard_answers(monkeypatch, [str(number), "existing", str(shared), "done"], [True])
+    completed = setup_tools(project, interactive=True)
+    assert [item["tool"] for item in completed] == ["chai1"]
+    tools = yaml.safe_load(project.read_text())["tools"]
+    assert set(tools) == {"chai1"}
+    assert tools["chai1"]["runtime"]["container"] == str(image)
+
+
+@pytest.mark.parametrize("stop", ["cancel", "eof", "decline"])
+def test_cancelled_registration_never_changes_project(project, tmp_path, monkeypatch, stop):
+    import typer
+
+    from bindocracy.provisioning.setup import setup_tools
+
+    shared = rfd4_assets(tmp_path / "assets")
+    before = project.read_bytes()
+    if stop == "cancel":
+        wizard_answers(monkeypatch, ["rfd4_proteina", "existing", str(shared), "cancel"])
+    elif stop == "eof":
+        answers = iter(["rfd4_proteina", "existing", str(shared)])
+
+        def prompt(*args, **kwargs):
+            try:
+                return next(answers)
+            except StopIteration:
+                raise typer.Abort() from None
+
+        monkeypatch.setattr("bindocracy.provisioning.setup.typer.prompt", prompt)
+    else:
+        wizard_answers(monkeypatch, ["rfd4_proteina", "existing", str(shared), "a" * 40, "done"], [False])
+    assert setup_tools(project, interactive=True) == []
+    assert project.read_bytes() == before
+    assert not (project.parent / ".bindocracy/tool-installations").exists()
+
+
+@pytest.mark.parametrize("problem", ["unknown-tool", "missing-directory", "invalid-sif", "ambiguous"])
+def test_interactive_invalid_input_returns_to_tool_selection(project, tmp_path, monkeypatch, capsys, problem):
+    from bindocracy.provisioning.setup import setup_tools
+
+    shared = tmp_path / "assets"
+    shared.mkdir()
+    before = project.read_bytes()
+    image = shared / "one.sif"
+    image.write_bytes(SIF)
+    answers = ["chai1", "existing", str(shared)]
+    if problem == "unknown-tool":
+        answers = ["not-a-tool"]
+    elif problem == "missing-directory":
+        answers[-1] = str(shared / "missing")
+    elif problem == "invalid-sif":
+        image.write_bytes(b"invalid SIF")
+    else:
+        (shared / "two.sif").write_bytes(SIF)
+        answers.append(str(shared / "not-found.sif"))
+    wizard_answers(monkeypatch, [*answers, "done"], [True])
+    assert setup_tools(project, interactive=True) == []
+    assert project.read_bytes() == before
+    output = capsys.readouterr()
+    assert "Unknown selection" in output.err or "Could not register chai1" in output.err
+    assert output.out.count("Bindocracy tool store") == 2
+
+
+@pytest.mark.parametrize("approved", [False, True])
+def test_sif_only_requires_explicit_weights_recipe_and_install_approval(
+        project, tmp_path, monkeypatch, capsys, approved):
+    import hashlib
+
+    from bindocracy.provisioning.setup import setup_tools
+
+    shared = tmp_path / "image only"
+    shared.mkdir()
+    image = shared / "existing.sif"
+    image.write_bytes(SIF)
+    root = tmp_path / "downloaded"
+    before = project.read_bytes()
+    # Tiny deterministic network bytes replace actual checkpoint downloads.
+    data = b"{}"
+    calls = mock_download(monkeypatch, data)
+    original_recipe = _recipe
+
+    def fixture_recipe(value):
+        recipe = original_recipe(value)
+        if value == "rfd4-weights":
+            recipe = recipe.model_copy(update={"assets": [
+                asset.model_copy(update={"sha256": hashlib.sha256(data).hexdigest()})
+                if asset.type == "download" else asset for asset in recipe.assets
+            ]})
+        return recipe
+
+    monkeypatch.setattr("bindocracy.provisioning.cli._recipe", fixture_recipe)
+    wizard_answers(monkeypatch, [
+        "rfd4_proteina", "existing", str(shared), "download",
+        "rfd4-weights", str(root), "done",
+    ], [approved])
+    completed = setup_tools(project, interactive=True)
+    output = capsys.readouterr().out
+    assert "checkpoint compatibility" in output
+    assert "Registration summary" in output
+    if approved:
+        assert [item["tool"] for item in completed] == ["rfd4_proteina"]
+        assert len(calls) == 2
+        runtime = yaml.safe_load(project.read_text())["tools"]["rfd4_proteina"]["runtime"]
+        assert runtime["container"] == str(image)
+        assert runtime["checkpoint_revision"] == original_recipe("rfd4-weights").settings["runtime.checkpoint_revision"]
+        assert Path(runtime["checkpoint_dir"]).is_dir()
+    else:
+        assert completed == [] and calls == []
+        assert project.read_bytes() == before
+        assert not root.exists()

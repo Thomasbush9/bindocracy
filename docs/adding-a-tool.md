@@ -67,8 +67,9 @@ and utilities keep `authoring = None`. See `tools/rfd4_proteina/template.py` and
 
 1. Discover the registered plugin and its typed configuration before writing
    code. An installation recipe cannot register a new Python plugin.
-2. Inspect the installation catalog first. `tools-catalog` presents descriptions,
-   upstream URLs, resource requirements and local path validation; use
+2. Inspect the installation catalog first. `tools-catalog` and `tools-list`
+   show one entry per tool; `tools-catalog RECIPE` shows descriptions, upstream
+   URLs, resource requirements and local path validation. Use
    `tools-catalog RECIPE --definition` to review exact acquisition inputs.
    A link-only entry is not a public image download. Never invent a download URL,
    digest, upstream commit or license entitlement to make a tool appear installable.
@@ -91,8 +92,14 @@ and utilities keep `authoring = None`. See `tools/rfd4_proteina/template.py` and
    the user.
 
 `setup --link RECIPE --directory PATH` and `setup --install RECIPE` are the primary
-onboarding paths. In a terminal, plain `setup` offers the store and asks for
-missing inputs. Agents should use explicit selections and `--non-interactive`.
+onboarding paths. In a terminal, plain `setup` offers the Rich store and asks for
+missing inputs. `tools` reopens that manager; `setup --tui` and `tools --tui`
+are optional human-facing interfaces backed by the same recipes. Agents should
+use explicit selections and `--non-interactive`, not automate the TUI.
+A directory containing an image may still be missing weights, wrappers or revision
+metadata. Never treat successful image discovery as complete installation or GPU
+qualification. Missing inputs must be collected or acquired through a supported
+recipe before registration.
 Approved source builds acquire CPU Slurm resources automatically; do not ask the
 user to write an `srun` command or run a build on a login node. A failed allocation
 or build is a failure, never permission to use an unapproved fallback.

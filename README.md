@@ -66,8 +66,11 @@ setup or manual native template copying. The [installation guide](docs/install-s
 covers public recipes, shared assets, editable protocols and the noninteractive
 JSON planning/submission interface.
 
-`bindocracy tools-list` shows generator templates and project installation checks,
-separately from registered evaluators/utilities and known legacy images.
+`bindocracy setup` offers a compact Rich tool store. After setup,
+`bindocracy tools` reopens it to add existing or new installations; append `--tui`
+to either command for an optional full-screen manager. `bindocracy tools-list`
+shows one row per tool, with installation health and acquisition availability.
+A container alone may still require weights, wrappers or revision metadata.
 For example, `bindocracy tools-describe rfdiffusion` identifies the
 historical `rfd.sif`; that listing does not check local installation or enable
 RFdiffusion in a campaign.

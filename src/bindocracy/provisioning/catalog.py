@@ -7,14 +7,17 @@ from __future__ import annotations
 
 import sys
 from importlib.resources import files
+from io import StringIO
 from pathlib import Path
 
-import typer
 import yaml
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
 
 from bindocracy import __version__
-from bindocracy.cli_output import human_style
 from bindocracy.onboarding.project import find_project, load_project, validate_tool_settings
+from bindocracy.onboarding.templates import runtime_fields
 from bindocracy.tools import registered_tools
 
 from .schema import Recipe
@@ -56,6 +59,13 @@ def _recipe_info(recipe_id: str, metadata: dict) -> dict:
         "link_only": capabilities == ["local"],
         "license": recipe.license.model_dump(mode="json"),
         "runtime_qualified": False,
+        "assets": [asset.model_dump(mode="json") for asset in recipe.assets],
+        "bindings": recipe.model_dump(mode="json")["bindings"],
+        "settings": recipe.settings,
+        "source": recipe.source.model_dump(mode="json") if recipe.source else None,
+        "required_metadata": [field.path for field in runtime_fields(recipe.tool)
+                              if field.required and field.kind == "text"
+                              and field.path != "runtime.scratch" and field.path not in recipe.settings],
     }
 
 
@@ -105,6 +115,9 @@ def catalog_report(project_path: Path | None = None) -> dict:
             "issues": issues,
             "settings": settings,
             "runtime_qualified": False,
+            "requirements": presentation.get("requirements", metadata["requirements"]),
+            "repository_url": presentation.get("repository_url"),
+            "documentation_url": presentation.get("documentation_url"),
         })
     tools.sort(key=lambda row: (row["category"], row["display_name"], row["id"]))
     return {
@@ -120,8 +133,11 @@ def catalog_report(project_path: Path | None = None) -> dict:
     }
 
 
-def _style(text: str, *, fg: str = typer.colors.CYAN, bold: bool = False) -> str:
-    return human_style(text, fg=fg, bold=bold) if sys.stdout.isatty() else text
+def _console() -> tuple[Console, StringIO]:
+    stream = StringIO()
+    terminal = sys.stdout.isatty()
+    return Console(file=stream, force_terminal=terminal, width=None if terminal else 80,
+                   markup=False, highlight=False), stream
 
 
 def _requirements_text(requirements: dict) -> str:
@@ -136,60 +152,97 @@ def _requirements_text(requirements: dict) -> str:
 
 
 def render_catalog(report: dict) -> str:
-    """Render numbered acquisition choices separately from registered runtime state."""
-    compatibility = report["adapter_compatibility"]
-    lines = [
-        _style("Bindocracy tool store", bold=True),
-        f"Project: {report['project'] or 'none — browsing without a project'}",
-        f"Bundled adapters: Bindocracy {compatibility['bindocracy_version']}",
-        compatibility["note"],
-        report["note"],
-    ]
+    """Render one selectable inventory row per tool, never per recipe."""
+    console, stream = _console()
+    console.print("Bindocracy tool store", style="bold cyan")
+    console.print(f"Project: {report['project'] or 'none — browsing without a project'}", soft_wrap=True)
+    console.print(f"Bundled adapters: Bindocracy {report['adapter_compatibility']['bindocracy_version']}")
+    table = Table(box=None, padding=(0, 1), collapse_padding=True)
+    for heading in ("#", "Category", "Tool ID", "Registration", "Acquisition"):
+        table.add_column(heading, no_wrap=True)
     category = None
-    for number, recipe in enumerate(report["recipes"], 1):
-        if recipe["category"] != category:
-            category = recipe["category"]
-            lines.extend(["", _style(f"{category} recipes", bold=True)])
-        methods = f"Methods: {', '.join(recipe['install_methods'])}. Link uses existing assets."
-        if "build" in recipe["install_methods"]:
-            methods += " Build needs explicit approval."
-        lines.extend([
-            f"  {number}. {recipe['display_name']} [{recipe['id']}]",
-            f"     {recipe['description']}",
-            f"     {methods}",
-            f"     {_requirements_text(recipe['requirements'])}",
-            f"     Repository: {recipe['repository_url']}",
-            f"     Docs: {recipe['documentation_url']}",
-        ])
+    for number, tool in enumerate(report["tools"], 1):
+        methods = sorted({method for recipe in report["recipes"] if recipe["tool"] == tool["id"]
+                          for method in recipe["install_methods"]})
+        group = tool["category"] if tool["category"] != category else ""
+        if group and category is not None:
+            table.add_section()
+        category = tool["category"]
+        state = Text(tool["status"], style={"invalid": "red", "registered valid": "green"}.get(
+            tool["status"], "cyan"))
+        table.add_row(str(number), group, tool["id"], state,
+                      ", ".join(methods) if methods else "adapter only")
+    console.print(table)
+    console.print(report["adapter_compatibility"]["note"], soft_wrap=True)
+    console.print(report["note"], soft_wrap=True)
+    console.print("Resources: unknown unless a tested profile is documented in tool details.", soft_wrap=True)
+    console.print("Next: bindocracy setup; select a tool to review its details and acquisition recipes.",
+                  soft_wrap=True)
+    return stream.getvalue().rstrip()
+
+
+def render_tool_details(report: dict, tool_id: str) -> str:
+    """Show selected-tool requirements, acquisition choices and static registration."""
+    tool = next((row for row in report["tools"] if row["id"] == tool_id), None)
+    if tool is None:
+        raise ValueError(f"Unknown tool: {tool_id}")
+    console, stream = _console()
+    console.print(f"{tool['display_name']} [{tool_id}]", style="bold cyan", soft_wrap=True)
+    console.print(tool["description"], soft_wrap=True)
+    console.print(f"Registration: {tool['status']}; GPU execution not tested.", soft_wrap=True)
+    console.print("Static path/header checks do not establish image/model compatibility.", soft_wrap=True)
+
+    def settings_lines(settings: dict, prefix: str = "") -> None:
+        for key, value in settings.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                settings_lines(value, path)
+            else:
+                console.print(f"  {path}: {value}", soft_wrap=True)
+
+    if tool["settings"]:
+        console.print("Registered paths and settings:", style="bold")
+        settings_lines(tool["settings"])
+    for issue in tool["issues"]:
+        console.print(f"Error: {issue}", style="red", soft_wrap=True)
+    requirements = tool.get("requirements")
+    if requirements:
+        console.print(_requirements_text(requirements), soft_wrap=True)
+    links = set()
+    for key, label in (("repository_url", "Repository"), ("documentation_url", "Docs")):
+        if tool.get(key):
+            links.add((label, tool[key]))
+    recipes = [row for row in report["recipes"] if row["tool"] == tool_id]
+    if not recipes:
+        console.print("Adapter only — not yet installable from the store.", soft_wrap=True)
+    for recipe in recipes:
+        console.print(f"\n{recipe['id']} ({recipe['version']})", style="bold", soft_wrap=True)
+        console.print(recipe["description"], soft_wrap=True)
+        console.print(f"Methods: {', '.join(recipe['install_methods'])}. Link uses existing assets.",
+                      soft_wrap=True)
+        console.print(_requirements_text(recipe["requirements"]), soft_wrap=True)
         license_info = recipe["license"]
-        if license_info["acceptance_required"]:
-            lines.append(f"     License acknowledgment required: {license_info['name']} — "
-                         f"{license_info['url']}")
-    lines.extend(["", _style("Local registration inventory", bold=True)])
-    category = None
-    for tool in report["tools"]:
-        if tool["category"] != category:
-            category = tool["category"]
-            lines.append(_style(f"  {category}", bold=True))
-        availability = "store recipes available" if tool["installable"] else (
-            "adapter only — not yet installable from the store"
-        )
-        color = {
-            "available": typer.colors.CYAN,
-            "registered valid": typer.colors.GREEN,
-            "invalid": typer.colors.RED,
-        }[tool["status"]]
-        state = _style(tool["status"], fg=color)
-        lines.append(f"  {tool['display_name']} [{tool['id']}]: {state}; {availability}")
-        if not tool["installable"]:
-            lines.append(f"    {tool['description']}")
-        container = tool["settings"].get("runtime", {}).get("container")
-        if container:
-            lines.append(f"    Registered image: {container}")
-        lines.extend(f"    {issue}" for issue in tool["issues"])
-    lines.extend([
-        "",
-        "Next: bindocracy setup, or bindocracy tools-install RECIPE / tools-link RECIPE.",
-        "Local checks do not establish image/model compatibility or GPU execution readiness.",
-    ])
-    return "\n".join(lines)
+        approval = " (acknowledgment required)" if license_info["acceptance_required"] else ""
+        console.print(f"License{approval}: {license_info['name']} — {license_info['url']}", soft_wrap=True)
+        if "build" in recipe["install_methods"]:
+            console.print("Build executes trusted code and requires explicit approval.", soft_wrap=True)
+        for asset in recipe.get("assets", []):
+            locations = ", ".join(asset.get("locations", [])) or asset.get("path", "explicit path")
+            console.print(f"Required asset {asset['id']}: {asset['kind']}, {asset['type']}; {locations}",
+                          soft_wrap=True)
+        for key, value in recipe.get("bindings", {}).items():
+            console.print(f"  {key} <- {value}", soft_wrap=True)
+        for key, value in recipe.get("settings", {}).items():
+            console.print(f"  {key}: {value}", soft_wrap=True)
+        for field in recipe.get("required_metadata", []):
+            console.print(f"Required metadata (supply or inherit): {field}", soft_wrap=True)
+        if recipe.get("source"):
+            source = recipe["source"]
+            console.print(f"Source: {source['url']}@{source['revision']}\nEvidence: {source['evidence']}",
+                          soft_wrap=True)
+        for key, label in (("repository_url", "Repository"), ("documentation_url", "Docs")):
+            if recipe.get(key):
+                links.add((label, recipe[key]))
+    for label, url in sorted(links):
+        console.print(f"{label}: {url}", soft_wrap=True)
+    return stream.getvalue().rstrip()

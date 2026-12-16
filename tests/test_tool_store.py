@@ -6,7 +6,12 @@ import pytest
 from typer.testing import CliRunner
 
 from bindocracy.cli import app
-from bindocracy.provisioning.catalog import catalog_report, recipe_info, render_catalog
+from bindocracy.provisioning.catalog import (
+    catalog_report,
+    recipe_info,
+    render_catalog,
+    render_tool_details,
+)
 
 
 @pytest.fixture
@@ -39,14 +44,20 @@ def test_no_project_catalog_has_readable_numbered_choices(tmp_path, monkeypatch)
 
     assert report["project"] is None
     assert "browsing without a project" in text
-    assert "Generation recipes" in text and "Scoring recipes" in text
+    assert "Generation" in text and "Scoring" in text
     assert "\x1b[" not in text
-    assert "Local registration inventory" in text
-    for number, row in enumerate(report["recipes"], 1):
-        assert f"{number}. {row['display_name']} [{row['id']}]" in text
-        assert f"Repository: {row['repository_url']}" in text
-        assert f"Docs: {row['documentation_url']}" in text
-        assert row["description"] in text
+    assert "Registration" in text and "Acquisition" in text
+    for number, row in enumerate(report["tools"], 1):
+        line = next(line for line in text.splitlines()
+                    if line.split() and line.split()[0] == str(number))
+        assert row["id"] in line  # Selection IDs must not be truncated at 80 columns.
+        assert len(line) <= 80
+    for row in report["recipes"]:
+        assert row["id"] not in text
+        details = render_tool_details(report, row["tool"])
+        assert f"Repository: {row['repository_url']}" in details
+        assert f"Docs: {row['documentation_url']}" in details
+        assert row["description"] in details
     assert all(row["status"] == "available" and not row["configured"] for row in report["tools"])
     assert all(row["paths_valid"] is None for row in report["tools"])
     assert json.loads(json.dumps(report))["recipes"] == report["recipes"]
@@ -55,7 +66,7 @@ def test_no_project_catalog_has_readable_numbered_choices(tmp_path, monkeypatch)
 
 def test_unknown_requirements_are_not_inferred_from_project_resources(project):
     report = catalog_report(project)
-    text = render_catalog(report)
+    text = render_catalog(report) + "\n" + render_tool_details(report, "chai1")
 
     # A project's scheduler resource defaults are not measured tool requirements.
     row = next(row for row in report["recipes"] if row["id"] == "chai1-0.6.1")
@@ -80,7 +91,7 @@ def test_unknown_requirement_does_not_display_an_unqualified_value(tmp_path, mon
             "evidence": "synthetic test profile, not an upstream requirement",
         },
     }
-    text = render_catalog(report)
+    text = render_tool_details(report, row["tool"])
     assert "999 GiB" not in text
     assert "Storage: tested profile 123 GiB (not a minimum; synthetic test profile" in text
 
@@ -100,7 +111,8 @@ def test_registered_runtime_is_not_claimed_as_a_recipe_installation(project, tmp
     assert report["recipes"] == before["recipes"]
     assert all(not row["runtime_qualified"] for row in report["recipes"])
     assert "not matched to any particular recipe" in text
-    assert f"Registered image: {image}" in text
+    assert f"runtime.container: {image}" in render_tool_details(report, "chai1")
+    assert str(image) not in text
     assert project.read_bytes() == saved
 
 
@@ -119,9 +131,10 @@ def test_broken_registered_image_remains_visible_as_invalid(project, tmp_path, d
     assert tool["configured"] is True and tool["paths_valid"] is False
     assert tool["status"] == "invalid"
     assert any("runtime.container" in issue for issue in tool["issues"])
-    assert "Chai-1 [chai1]: invalid" in text
-    assert str(image) in text
-    assert tool["issues"][0] in text
+    assert "invalid" in text
+    details = render_tool_details(report, "chai1")
+    assert str(image) in details
+    assert tool["issues"][0] in details
     assert project.read_bytes() == saved
 
 
@@ -132,8 +145,10 @@ def test_mosaic_design_adapter_is_not_promised_the_scorer_recipe(tmp_path, monke
     text = render_catalog(report)
 
     assert mosaic["recipe_ids"] == [] and not mosaic["installable"]
-    assert "Mosaic [mosaic]: available; adapter only — not yet installable from the store" in text
-    assert "scoring recipe does not install this design plugin" in text
+    assert "adapter only" in text
+    details = render_tool_details(report, "mosaic")
+    assert "not yet installable from the store" in details
+    assert "scoring recipe does not install this design plugin" in details
     assert any(row["tool"] == "scorer" and "Mosaic" in row["display_name"]
                for row in report["recipes"])
 
@@ -151,3 +166,22 @@ def test_recipe_details_accept_cli_id_and_explain_link_only_assets():
     assert "no automatic public download or build" in info["description"]
     with pytest.raises(ValueError, match="Unknown store recipe"):
         recipe_info("../catalog")
+
+
+def test_filtered_recipe_details_do_not_show_other_acquisition_options(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    report = catalog_report()
+    report["recipes"] = [row for row in report["recipes"] if row["id"] == "rfd4-weights"]
+    text = render_tool_details(report, "rfd4_proteina")
+    assert "rfd4-weights" in text
+    assert "rfd4-cu13-runtime" not in text
+    assert "Required asset image: sif, local" in text
+    assert "runtime.checkpoint_revision" in text
+    assert "Evidence:" in text
+    assert "not a minimum" in text
+
+
+def test_unknown_tool_details_reject_instead_of_showing_unrelated_tool(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="Unknown tool"):
+        render_tool_details(catalog_report(), "not-a-tool")

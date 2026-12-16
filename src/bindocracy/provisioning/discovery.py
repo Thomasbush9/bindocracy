@@ -81,6 +81,10 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
                 path = root / location
                 if path.is_dir() if asset.kind == "directory" else path.is_file():
                     candidates.add(path.resolve())
+            if not candidates and asset.kind == "sif":
+                # A user may name an image freely. Only inspect this directory;
+                # multiple images still require an explicit choice, never guessing.
+                candidates.update(path.resolve() for path in root.glob("*.sif") if path.is_file())
         if len(candidates) == 1:
             assets[asset.id] = candidates.pop()
         elif choose is not None:

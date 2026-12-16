@@ -21,13 +21,9 @@ from bindocracy.filters.config import FilterConfig
 from bindocracy.functions.run import FunctionRunConfig
 from bindocracy.kits.models import KIT_MANIFEST_ADAPTER
 from bindocracy.kits.resolve import KitLock
-from bindocracy.onboarding.project import (
-    Project,
-    find_project,
-    load_project,
-    validate_tool_settings,
-)
+from bindocracy.onboarding.project import Project
 from bindocracy.onboarding.templates import generator_tools
+from bindocracy.provisioning.catalog import catalog_report, render_catalog
 from bindocracy.ranking.models import RankingPolicy
 from bindocracy.runs.index import WorkflowIndex
 from bindocracy.store.query import DesignQuery
@@ -86,50 +82,25 @@ def list_tools(
     """Show registered plugins, generator templates and configured installation paths."""
     names = registered_tools()
     try:
-        project_path = find_project(project)
-        settings = load_project(project_path, validate_installation=False)[0] if project_path else None
+        report = catalog_report(project)
         generators = generator_tools()
-        installations = {}
-        rows = []
-        for name in names:
-            configured = settings is not None and name in settings.tools
-            issues = validate_tool_settings(name, settings.tools[name]) if configured else []
-            installations[name] = {
-                "configured": configured,
-                "paths_valid": not issues if configured else None,
-                "issues": issues,
-                "generator_template": name in generators,
+        installations = {
+            row["id"]: {
+                "configured": row["configured"],
+                "paths_valid": row["paths_valid"],
+                "issues": row["issues"],
+                "generator_template": row["id"] in generators,
             }
-            state = "paths checked" if configured and not issues else (
-                "missing/invalid paths" if configured else "not configured"
-            )
-            rows.append(f"{name:<20} {'generator' if name in generators else 'evaluation/utility':<20} {state}")
-            rows.extend(f"  {issue}" for issue in issues)
+            for row in report["tools"]
+        }
     except (ValueError, OSError, KeyError) as error:
         fail(error, code="project_error")
     legacy = {name: image for name, image in _LEGACY_IMAGES.items() if name not in names}
-    legacy_lines = (
-        ["", human_style("Legacy tools (no registered plugin):", fg=typer.colors.YELLOW),
-         *(f"{name} — historical image: {image}" for name, image in legacy.items())]
-        if legacy else []
-    )
-    emit({"tools": names, "legacy_images": legacy, "project": project_path,
-          "installations": installations}, text="\n".join([
-        human_style(f"Registered tool plugins ({len(names)})", bold=True),
-        "These names are valid choices for the tool: field in a run configuration.",
-        "Project checks cover declared paths and SIF headers, not model execution or Slurm access.",
-        "",
-        f"Project: {project_path or 'none — run bindocracy setup'}",
-        f"{'Tool':<20} {'Template role':<20} Project installation",
-        *rows,
-        *legacy_lines,
-        "",
-        "Inspect a plugin's configuration:  bindocracy tools-describe NAME",
-        "Find container files on your site: bindocracy assets list --root DIRECTORY",
-        "Configure paths and Slurm defaults: bindocracy setup --config setup.yaml",
-        "Create a generator campaign:       bindocracy new-campaign",
-        "CPU-only installation smoke test:  bindocracy experiment init --help",
-    ]))
+    text = render_catalog(report)
+    if legacy:
+        text += "\nHistorical images without a registered plugin: " + ", ".join(legacy)
+    emit({"tools": names, "legacy_images": legacy, "project": report["project"],
+          "installations": installations}, text=text)
 
 
 def describe_tool(tool: str) -> None:

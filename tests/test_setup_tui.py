@@ -84,6 +84,28 @@ async def load_recipe(app, pilot, path, *, install=False):
     app.query_one("#advanced", Collapsible).collapsed = True
 
 
+def test_direct_sif_uses_bundled_companions_without_showing_path_prompts(project, tmp_path):
+    image = tmp_path / "my-freebindcraft.sif"
+    image.write_bytes(SIF)
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=(80, 24)) as pilot:
+            set_input(app, "search", "freebindcraft")
+            await pilot.pause()
+            await press_button(app, pilot, "choose-tool")
+            set_input(app, "directory", image)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            for key in ("driver", "filters", "advanced"):
+                identifier = app.asset_fields[key]
+                assert not app.query_one(f"#{identifier}-row").display
+                assert Path(app.query_one(f"#{identifier}", Input).value).is_file()
+            assert "Bundled by Bindocracy" in str(app.query_one("#checklist", Static).render())
+
+    asyncio.run(exercise())
+
+
 def test_initial_partial_project_setup_and_cancel_before_save(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     partial = tmp_path / "partial.yaml"

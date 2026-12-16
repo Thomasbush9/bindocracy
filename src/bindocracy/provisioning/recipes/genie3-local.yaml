@@ -19,19 +19,23 @@ assets:
 - id: driver
   type: local
   kind: file
+  bundled: drivers/genie3/run_genie3.py
   locations: []
 - id: jax_plugin_overlay
   type: local
   kind: directory
-  locations: []
+  locations:
+  - overlays/genie3-jax-cuda
 - id: cudnn_overlay
   type: local
   kind: directory
-  locations: []
+  locations:
+  - overlays/genie3-cudnn/nvidia/cudnn/lib
 - id: cuda_nvcc_overlay
   type: local
   kind: directory
-  locations: []
+  locations:
+  - overlays/genie3-cuda-nvcc/nvidia/cuda_nvcc
 bindings:
   runtime.container: image
   driver.script: driver

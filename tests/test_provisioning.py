@@ -560,3 +560,234 @@ def test_recipe_discovery_locations_cannot_traverse(recipe_data):
     recipe_data["assets"] = [{"id": "image", "type": "local", "kind": "sif", "locations": ["../outside.sif"]}]
     with pytest.raises(ValueError, match="without traversal"):
         Recipe.model_validate(recipe_data)
+
+
+@pytest.fixture
+def bundled_recipe(tmp_path, recipe_data, monkeypatch):
+    from bindocracy import paths
+
+    package = tmp_path / "package"
+    checkout = tmp_path / "checkout"
+    driver = checkout / "drivers/freebindcraft/run_freebindcraft.py"
+    driver.parent.mkdir(parents=True)
+    driver.write_text("# fixture companion\n")
+    profile = package / "tools/freebindcraft/defaults/advanced.json"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("{}")
+    monkeypatch.setattr(paths, "PACKAGE_ROOT", package)
+    monkeypatch.setattr(paths, "HARNESS_ROOT", checkout)
+    recipe_data.update(
+        tool="freebindcraft",
+        assets=[
+            {"id": "image", "type": "local", "kind": "sif", "locations": ["freebindcraft.sif"]},
+            {"id": "driver", "type": "local", "kind": "file",
+             "locations": ["overlays/driver.py"],
+             "bundled": "drivers/freebindcraft/run_freebindcraft.py"},
+            {"id": "advanced", "type": "local", "kind": "file",
+             "bundled": "tools/freebindcraft/defaults/advanced.json"},
+        ],
+        bindings={"runtime.container": "image", "driver.script": "driver", "advanced.template": "advanced"},
+    )
+    return Recipe.model_validate(recipe_data), driver, profile
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_direct_provision_supplies_bundled_companions(project, tmp_path, bundled_recipe, link):
+    recipe, driver, profile = bundled_recipe
+    image = tmp_path / "selected.sif"
+    image.write_bytes(SIF)
+    result = install.provision(recipe, project_path=project, local_assets={"image": image},
+                               text_settings={}, link_only=link)
+    assert result["assets"] == {"image": str(image), "driver": str(driver), "advanced": str(profile)}
+    receipt = json.loads(Path(result["receipt"]).read_text())
+    assert receipt["sha256"]["driver"] == hashlib.sha256(driver.read_bytes()).hexdigest()
+    runtime = yaml.safe_load(project.read_text())["tools"]["freebindcraft"]
+    assert runtime["advanced"]["template"] == str(profile)
+
+
+def test_link_companion_content_change_gets_new_receipt_identity(project, tmp_path, bundled_recipe):
+    recipe, driver, _ = bundled_recipe
+    image = tmp_path / "selected.sif"
+    image.write_bytes(SIF)
+    kwargs = {"project_path": project, "local_assets": {"image": image},
+              "text_settings": {}, "link_only": True}
+    first = install.provision(recipe, **kwargs)
+    driver.write_text("# changed fixture companion\n")
+    second = install.provision(recipe, **kwargs)
+    assert first["receipt"] != second["receipt"]
+    assert not second["reused"]
+    assert json.loads(Path(first["receipt"]).read_text())["sha256"]["driver"] != hashlib.sha256(driver.read_bytes()).hexdigest()
+
+
+def test_explicit_and_registered_custom_companions_survive_defaults(project, tmp_path, bundled_recipe):
+    recipe, driver, _ = bundled_recipe
+    image = tmp_path / "selected.sif"
+    image.write_bytes(SIF)
+    custom = tmp_path / "custom.py"
+    custom.write_text("# custom fixture\n")
+    driver.unlink()  # An explicit override does not depend on the packaged file.
+    first = install.provision(recipe, project_path=project, local_assets={"image": image, "driver": custom},
+                              text_settings={}, link_only=True)
+    second = install.provision(recipe, project_path=project, local_assets={"image": image},
+                               text_settings={}, link_only=True)
+    assert first["assets"]["driver"] == second["assets"]["driver"] == str(custom)
+    assert second["reused"]
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_discovery_supplies_package_defaults_without_companion_prompts(tmp_path, bundled_recipe, direct):
+    from bindocracy.provisioning.discovery import discover_assets
+
+    recipe, driver, profile = bundled_recipe
+    directory = tmp_path / "selected"
+    directory.mkdir()
+    image = directory / ("arbitrary-name.sif" if direct else "freebindcraft.sif")
+    image.write_bytes(SIF)
+
+    def unexpected_prompt(*args):
+        pytest.fail("Bundled companions must not prompt for external paths")
+
+    assets, _ = discover_assets(recipe, image if direct else directory, {}, choose=unexpected_prompt)
+    assert assets == {"image": image, "driver": driver, "advanced": profile}
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_tools_link_accepts_exact_image_and_bundled_defaults(project, tmp_path, bundled_recipe, direct):
+    recipe, driver, _ = bundled_recipe
+    image = tmp_path / ("custom-selected.sif" if direct else "freebindcraft.sif")
+    image.write_bytes(SIF)
+    document = tmp_path / "recipe.yaml"
+    document.write_text(yaml.safe_dump(recipe.model_dump(mode="json")))
+    response = invoke("tools-link", document, "--project", project, "--directory", image if direct else tmp_path)
+    assert response.exit_code == 0, response.output
+    assert yaml.safe_load(project.read_text())["tools"]["freebindcraft"]["driver"]["script"] == str(driver)
+
+
+@pytest.mark.parametrize("selected", ["images", "other"])
+def test_only_literal_images_directory_looks_in_parent_for_companions(tmp_path, bundled_recipe, selected):
+    from bindocracy.provisioning.discovery import discover_assets
+
+    recipe, driver, _ = bundled_recipe
+    repository = tmp_path / "repository"
+    root = repository / selected
+    root.mkdir(parents=True)
+    image = root / "freebindcraft.sif"
+    image.write_bytes(SIF)
+    custom = repository / "overlays/driver.py"
+    custom.parent.mkdir()
+    custom.write_text("# local override\n")
+    assets, _ = discover_assets(recipe, image, {})
+    assert assets["driver"] == (custom if selected == "images" else driver)
+
+
+def test_companion_local_locations_do_not_guess_between_two_roots(tmp_path, bundled_recipe):
+    from bindocracy.provisioning.discovery import AssetDiscoveryError, discover_assets
+
+    recipe, _, _ = bundled_recipe
+    root = tmp_path / "images"
+    root.mkdir()
+    image = root / "freebindcraft.sif"
+    image.write_bytes(SIF)
+    for base in (root, root.parent):
+        custom = base / "overlays/driver.py"
+        custom.parent.mkdir()
+        custom.write_text("# local override\n")
+    with pytest.raises(AssetDiscoveryError, match="ambiguous paths"):
+        discover_assets(recipe, root, {})
+
+
+def test_direct_image_validates_header_and_requires_single_image(tmp_path, bundled_recipe):
+    from bindocracy.provisioning.discovery import discover_assets
+
+    recipe, _, _ = bundled_recipe
+    image = tmp_path / "selected.sif"
+    image.write_text("not a container")
+    with pytest.raises(ValueError, match="SIF"):
+        discover_assets(recipe, image, {})
+    image.write_bytes(SIF)
+    duplicate = recipe.assets[0].model_copy(update={"id": "other_image"})
+    multiple = recipe.model_copy(update={"assets": [*recipe.assets, duplicate]})
+    with pytest.raises(ValueError, match="exactly one image"):
+        discover_assets(multiple, image, {})
+    with pytest.raises(ValueError, match="Conflicting image"):
+        discover_assets(recipe, image, {"image": tmp_path / "other.sif"})
+
+
+def test_arbitrary_directory_image_is_not_implicitly_identified(tmp_path, bundled_recipe):
+    from bindocracy.provisioning.discovery import AssetDiscoveryError, discover_assets
+
+    recipe, _, _ = bundled_recipe
+    (tmp_path / "different-tool.sif").write_bytes(SIF)
+    with pytest.raises(AssetDiscoveryError, match="unrecognized image"):
+        discover_assets(recipe, tmp_path, {})
+
+
+@pytest.mark.parametrize("relative", ["", "/absolute", "../escape", "a/../b", "a//b", "./a",
+                                      "a\\b", "C:asset", "a\0b"])
+def test_malformed_bundled_paths_are_rejected(recipe_data, relative):
+    from bindocracy.paths import bundled_asset
+
+    recipe_data["assets"] = [{"id": "image", "type": "local", "kind": "sif", "bundled": relative}]
+    with pytest.raises(ValueError, match="without traversal"):
+        Recipe.model_validate(recipe_data)
+    with pytest.raises(ValueError, match="without traversal"):
+        bundled_asset(relative)
+
+
+def test_bundled_resources_resolve_inside_installed_package(tmp_path, monkeypatch):
+    from bindocracy import paths
+
+    package = tmp_path / "installed-package"
+    driver = package / "drivers/freebindcraft/run_freebindcraft.py"
+    driver.parent.mkdir(parents=True)
+    driver.write_text("# installed driver\n")
+    profile = package / "tools/freebindcraft/defaults/advanced.json"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("{}")
+    monkeypatch.setattr(paths, "HARNESS_ROOT", package)
+    monkeypatch.setattr(paths, "PACKAGE_ROOT", package)
+    assert paths.bundled_asset("drivers/freebindcraft/run_freebindcraft.py") == driver
+    assert paths.bundled_asset("tools/freebindcraft/defaults/advanced.json") == profile
+
+
+def test_bundled_resource_rejects_missing_and_escaping_symlink(tmp_path, bundled_recipe):
+    from bindocracy.paths import bundled_asset
+
+    _, driver, _ = bundled_recipe
+    driver.unlink()
+    with pytest.raises(ValueError, match="missing from"):
+        bundled_asset("drivers/freebindcraft/run_freebindcraft.py")
+    outside = tmp_path / "outside.py"
+    outside.write_text("# outside package\n")
+    driver.symlink_to(outside)
+    with pytest.raises(ValueError, match="escapes its package"):
+        bundled_asset("drivers/freebindcraft/run_freebindcraft.py")
+
+
+def test_bundled_directory_wrong_kind_does_not_fall_back(tmp_path, bundled_recipe):
+    from bindocracy.provisioning.discovery import AssetDiscoveryError, discover_assets
+
+    recipe, _, _ = bundled_recipe
+    image = tmp_path / "freebindcraft.sif"
+    image.write_bytes(SIF)
+    (tmp_path / "overlays/driver.py").mkdir(parents=True)
+    with pytest.raises(AssetDiscoveryError, match="expected a readable file"):
+        discover_assets(recipe, image, {})
+
+
+def test_missing_external_weights_remain_required_with_bundled_drivers(project, tmp_path):
+    from bindocracy.provisioning.cli import _recipe
+    from bindocracy.provisioning.discovery import AssetDiscoveryError, discover_assets
+
+    image = tmp_path / "mosaic.sif"
+    image.write_bytes(SIF)
+    recipe = _recipe("mosaic-local")
+    with pytest.raises(AssetDiscoveryError) as caught:
+        discover_assets(recipe, image, {})
+    assert set(caught.value.issues) == {"weights"}
+    assert {"image", "driver", "wrapper"} <= caught.value.assets.keys()
+    before = project.read_bytes()
+    with pytest.raises(ValueError, match="weights"):
+        install.provision(recipe, project_path=project, local_assets={"image": image},
+                          text_settings={}, link_only=True)
+    assert project.read_bytes() == before

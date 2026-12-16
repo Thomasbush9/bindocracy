@@ -65,6 +65,19 @@ class LocalAsset(RecipeModel):
     type: Literal["local"]
     kind: Literal["sif", "file", "directory"]
     locations: list[str] = Field(default_factory=list)
+    bundled: str | None = None
+
+    @field_validator("bundled")
+    @classmethod
+    def valid_bundled(cls, value: str | None) -> str | None:
+        return relative_path(value) if value is not None else None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.bundled is None:
+            data.pop("bundled", None)
+        return data
 
     @field_validator("locations")
     @classmethod

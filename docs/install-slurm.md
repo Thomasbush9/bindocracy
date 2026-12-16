@@ -1,8 +1,9 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a16 requires Python 3.12+, Slurm and Singularity. The wheel includes
-plugins, campaign templates, structural scoring drivers and the execution backend;
-containers, weights and some generator-specific drivers are separate assets.
+Bindocracy 0.2.0a17 requires Python 3.12+, Slurm and Singularity. The wheel includes
+plugins, generator and scoring drivers, default configuration profiles and the
+execution backend. Containers, external weights and legacy binary runtime
+overlays are separate assets; users do not need a source checkout to find our scripts.
 Built-in scorer presets need no source checkout or host Torch installation.
 This alpha is distributed as a wheel, not yet on PyPI.
 
@@ -15,14 +16,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a16-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a17-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a16-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a17-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -64,8 +65,8 @@ bindocracy setup --tui
 The TUI guides you through **Choose tool → Locate/install → Check → Confirm**:
 
 1. Search for a tool and choose **Continue**.
-2. Choose **Link existing installation** and enter its directory (or a previous
-   Bindocracy project's directory). Choose **Check installation**: the required
+2. Choose **Link existing installation** and enter the `.sif` file, its directory,
+   or a previous Bindocracy project's directory. Choose **Check installation**: the required
    files are discovered automatically. Only missing, ambiguous or invalid inputs
    open editable fields, with an explanation beside each field.
 3. Alternatively, choose **Install new**, select an installation option and set
@@ -85,25 +86,44 @@ filename cannot. Missing inputs appear in the requirements checklist.
 
 No recipe YAML is needed: a **recipe** is the shipped installation specification,
 not your campaign configuration. Select a tool, choose **Link existing installation**,
-and point to the directory containing the `.sif` files. A directory may contain
-many tools; **Check installation** uses the selected tool's declared filenames.
-It asks for missing companion files rather than registering an incomplete tool.
+and point to the `.sif` file or its directory. A directory may contain many tools;
+**Check installation** uses the selected tool's declared filenames.
+Bindocracy supplies its bundled drivers and default profiles automatically.
+Only external model assets or ambiguous installations require further input.
+
+For example, no driver, filter or advanced-settings paths are needed:
+
+```bash
+bindocracy tools-link freebindcraft-local --directory /path/to/freebindcraft.sif
+```
+
+FreeBindCraft's filter and advanced profiles are copied into each new launch for
+editing; changing them does not modify the installed package. Protein Hunter's
+MSA mode is also a launch choice (default `single`), not an installation question.
+Explicit custom companion paths and existing registered settings remain supported.
+
+For the legacy shared layout, selecting `images/` or a SIF inside it also checks
+declared sibling locations such as `overlays/` and `mosaic_setup/weights`.
+Discovery is bounded to these declared locations, not a recursive filesystem search.
 
 | Tool | Required local assets / settings |
 | --- | --- |
 | BindCraft 2, BoltzGen, Proteina Complexa | Matching `.sif` |
 | PXDesign | Matching `.sif` with embedded inference weights; preset is a launch choice |
-| FreeBindCraft | `.sif`, driver, filters and advanced template |
-| Genie 3 | `.sif`, driver and three runtime overlay directories |
-| Mosaic design | `.sif`, weights, execution wrapper and driver |
-| Protein Hunter | `.sif`, driver and MSA mode |
+| FreeBindCraft | Matching `.sif`; driver and default filter/advanced profiles are bundled |
+| Genie 3 | `.sif` and three external runtime overlay directories for the legacy image; driver is bundled |
+| Mosaic design | `.sif` and external weights; execution wrapper and driver are bundled |
+| Protein Hunter | Matching `.sif`; driver is bundled and MSA mode is a launch choice |
 | AlphaFold 3 / OpenFold 3 | `.sif`, model directory / checkpoint and work directory |
 | RFD4 | `.sif`, checkpoint directory and checkpoint revision |
 
 A recognized filename is **not** proof of runtime compatibility. Unsupported
 images are not automatically assigned a plugin. In particular, `rfd.sif` is the
 legacy RFdiffusion image, **not RFD4**. Tools marked link-only have no automatic
-installer shipped; their companion assets must already exist.
+installer shipped; their external weights or binary libraries must already exist.
+Bundled scripts do not make an arbitrary upstream image compatible: its executable
+paths, model APIs and runtime libraries must match the selected adapter.
+Bundled defaults are starting configurations, not evidence of binder quality.
 
 The interface follows the [btop reference](https://github.com/cola-runner/awesome-tui-design/tree/master/designs/btop):
 rounded panels, muted green/olive/purple borders, black backgrounds, light text

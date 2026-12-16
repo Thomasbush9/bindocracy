@@ -23,7 +23,9 @@ def install_recipe(recipe: Recipe, *, project_path: Path | None,
     project, config = load_project(project_path, validate_installation=False)
     inherited = {}
     if link_only and (directory is not None or not local_assets):
-        local_assets, inherited = discover_assets(recipe, directory or project.images_dir, local_assets)
+        local_assets, inherited = discover_assets(
+            recipe, directory or project.images_dir, local_assets,
+            registered=project.tools.get(recipe.tool, {}))
     settings = {**inherited, **text_settings}
     building = not link_only and any(asset.type == "build" for asset in recipe.assets)
     if recipe.license.acceptance_required and not accept_license:

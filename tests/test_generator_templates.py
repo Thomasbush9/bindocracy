@@ -263,6 +263,69 @@ def test_unknown_model_settings_are_rejected(tmp_path: Path) -> None:
         render_template("boltzgen", target, settings, tmp_path / "campaign", RESOURCES, 12)
 
 
+def test_freebindcraft_bundled_profiles_are_editable_launch_copies(tmp_path: Path) -> None:
+    from bindocracy.paths import bundled_asset
+
+    target = make_target(tmp_path)
+    settings = settings_for("freebindcraft", tmp_path)
+    del settings["filters"], settings["advanced"]
+    directory = tmp_path / "campaign"
+    config, files, _ = render_template(
+        "freebindcraft", target, settings, directory, RESOURCES, 12,
+    )
+    materialize(directory, files)
+    checked = preflight("freebindcraft", target, config)
+    assert checked.target_length == 6
+    for key in ("filters", "advanced"):
+        bundled = bundled_asset(f"tools/freebindcraft/defaults/{key}.json")
+        original = bundled.read_bytes()
+        local = Path(config[key]["template"])
+        assert local.is_relative_to(directory)
+        assert json.loads(local.read_text()) == json.loads(original)
+        local.write_text("{}")
+        assert bundled.read_bytes() == original
+
+
+def test_freebindcraft_explicit_profiles_do_not_inherit_bundled_thresholds(tmp_path: Path) -> None:
+    target = make_target(tmp_path)
+    settings = settings_for("freebindcraft", tmp_path)
+    custom = {"Average_pLDDT": {"threshold": 0.95, "higher": True}}
+    source = Path(settings["filters"]["template"])
+    source.write_text(json.dumps(custom))
+    config, files, _ = render_template(
+        "freebindcraft", target, settings, tmp_path / "campaign", RESOURCES, 12,
+    )
+    assert config["filters"]["contents"] == custom
+    assert files["freebindcraft/filters.json"] == custom
+    assert json.loads(source.read_text()) == custom
+
+
+def test_protein_hunter_launch_defaults_to_alignment_free_single(tmp_path: Path) -> None:
+    target = make_target(tmp_path).model_copy(update={"msa": None})
+    settings = settings_for("protein_hunter", tmp_path)
+    del settings["msa"]
+    config, _, _ = render_template(
+        "protein_hunter", target, settings, tmp_path / "campaign", RESOURCES, 12,
+    )
+    assert config["msa"]["mode"] == "single"
+    assert preflight("protein_hunter", target, config).msa is None
+
+
+def test_protein_hunter_explicit_mmseqs_retains_alignment_requirement(tmp_path: Path) -> None:
+    from bindocracy.config.preflight import ConfigPreflightError
+
+    target = make_target(tmp_path)
+    settings = settings_for("protein_hunter", tmp_path)
+    settings["msa"] = {"mode": "mmseqs"}
+    config, _, _ = render_template(
+        "protein_hunter", target, settings, tmp_path / "campaign", RESOURCES, 12,
+    )
+    assert config["msa"]["mode"] == "mmseqs"
+    assert preflight("protein_hunter", target, config).msa == target.msa
+    with pytest.raises(ConfigPreflightError, match="no `msa`"):
+        preflight("protein_hunter", target.model_copy(update={"msa": None}), config)
+
+
 def test_evaluators_are_not_offered_as_binder_generators() -> None:
     assert set(TOOLS) <= set(generator_tools())
     assert not set(generator_tools()) & {"af3", "chai1", "of3_upstream", "scorer", "function", "optimize"}

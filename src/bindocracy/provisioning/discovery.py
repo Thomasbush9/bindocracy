@@ -7,6 +7,7 @@ from pathlib import Path
 
 from bindocracy.onboarding.project import CONFIG_NAME, _node_local, _put, load_project
 from bindocracy.onboarding.templates import lookup, runtime_fields
+from bindocracy.paths import bundled_asset
 
 from .schema import DirectoryBinding, LocalAsset, Recipe
 
@@ -91,12 +92,73 @@ class AssetDiscoveryError(ValueError):
         super().__init__("Asset linking requires attention:\n- " + "\n- ".join(issues.values()))
 
 
+def _local_candidates(asset, root: Path) -> set[Path]:
+    # Legacy repositories place images/*.sif beside overlays/ or model weights.
+    # Only that literal images directory permits a parent lookup, and only for
+    # companions: never broaden image identification or scan arbitrary ancestors.
+    roots = [root]
+    if asset.kind != "sif" and root.name == "images":
+        roots.append(root.parent)
+    locations = asset.locations if isinstance(asset, LocalAsset) else [asset.path]
+    return {(base / location).resolve() for base in roots for location in locations
+            if (base / location).exists()}
+
+
+def _registered_candidates(recipe: Recipe, asset, registrations: list[dict]) -> set[Path]:
+    candidates = set()
+    for registered in registrations:
+        for field, binding in recipe.bindings.items():
+            value = lookup(registered, field)
+            if not isinstance(value, str) or not value:
+                continue
+            if binding == asset.id:
+                candidates.add(Path(value).expanduser().resolve())
+            elif (isinstance(binding, DirectoryBinding) and not isinstance(asset, LocalAsset)
+                  and asset.path.startswith(binding.directory + "/")):
+                relative = Path(asset.path).relative_to(binding.directory)
+                candidates.add((Path(value).expanduser() / relative).resolve())
+    return candidates
+
+
+def resolve_bundled_assets(recipe: Recipe, assets: dict[str, Path], root: Path,
+                           registered: dict) -> dict[str, Path]:
+    """Fill companion defaults only; external prerequisites remain required."""
+    supplied = dict(assets)
+    images = [supplied[asset.id] for asset in recipe.assets
+              if asset.kind == "sif" and asset.id in supplied]
+    root = images[0].expanduser().resolve().parent if len(images) == 1 else root.expanduser().resolve()
+    for asset in recipe.assets:
+        if not isinstance(asset, LocalAsset) or asset.bundled is None or asset.id in supplied:
+            continue
+        candidates = (_registered_candidates(recipe, asset, [registered])
+                      or _local_candidates(asset, root))
+        if len(candidates) > 1:
+            raise AssetDiscoveryError(supplied, {asset.id: f"{asset.id}: ambiguous paths: "
+                                      + ", ".join(map(str, sorted(candidates)))})
+        supplied[asset.id] = next(iter(candidates)) if candidates else bundled_asset(asset.bundled)
+    return supplied
+
+
 def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], *,
-                    choose: Callable | None = None) -> tuple[dict[str, Path], dict[str, str]]:
-    """Never scan recursively or choose between multiple matching installations."""
+                    choose: Callable | None = None,
+                    registered: dict | None = None) -> tuple[dict[str, Path], dict[str, str]]:
+    """Resolve a selected tool's directory or exact image without running containers."""
     root = directory.expanduser().resolve()
-    if not root.is_dir():
-        raise ValueError(f"Asset directory does not exist: {root}")
+    assets = dict(explicit)
+    if root.is_file():
+        from .install import _check_asset
+
+        images = [asset for asset in recipe.assets if asset.kind == "sif"]
+        if len(images) != 1:
+            raise ValueError("A direct SIF path requires exactly one image asset; use --asset ID=PATH for multiple images")
+        _check_asset(root, "sif")
+        image = images[0]
+        if image.id in assets and assets[image.id].expanduser().resolve() != root:
+            raise ValueError(f"Conflicting image selections for {image.id}: direct SIF and --asset")
+        assets[image.id] = root
+        root = root.parent
+    elif not root.is_dir():
+        raise ValueError(f"Asset directory or SIF does not exist: {root}")
     registrations = []
     if (root / CONFIG_NAME).is_file():
         project, _ = load_project(root / CONFIG_NAME, validate_installation=False)
@@ -104,38 +166,35 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
             registrations.append(project.tools[recipe.tool])
     if not registrations:
         registrations = _receipt_settings(root, recipe.tool)
-    assets = dict(explicit)
     errors = {}
     for asset in recipe.assets:
         if asset.id in assets:
             continue
-        configured = set()
-        for registered in registrations:
-            for field, binding in recipe.bindings.items():
-                value = lookup(registered, field)
-                if not isinstance(value, str) or not value:
-                    continue
-                if binding == asset.id:
-                    configured.add(Path(value).expanduser().resolve())
-                elif (isinstance(binding, DirectoryBinding) and not isinstance(asset, LocalAsset)
-                      and asset.path.startswith(binding.directory + "/")):
-                    relative = Path(asset.path).relative_to(binding.directory)
-                    configured.add((Path(value).expanduser() / relative).resolve())
+        candidates = _registered_candidates(recipe, asset, registrations)
+        if not candidates and isinstance(asset, LocalAsset) and asset.bundled and registered:
+            candidates = _registered_candidates(recipe, asset, [registered])
         locations = asset.locations if isinstance(asset, LocalAsset) else [asset.path]
-        candidates = configured
         unrecognized_image = False
         if not candidates:
-            for location in locations:
-                path = root / location
-                if path.is_dir() if asset.kind == "directory" else path.is_file():
-                    candidates.add(path.resolve())
+            candidates = _local_candidates(asset, root)
+            if not candidates and isinstance(asset, LocalAsset) and asset.bundled is not None:
+                try:
+                    candidates.add(bundled_asset(asset.bundled))
+                except ValueError as error:
+                    errors[asset.id] = f"{asset.id}: {error}"
+                    continue
             if not candidates and asset.kind == "sif":
                 # A filename alone cannot identify an arbitrary image's tool.
                 # Offer it for explicit selection, never silently guess.
                 candidates.update(path.resolve() for path in root.glob("*.sif") if path.is_file())
                 unrecognized_image = bool(candidates)
         if len(candidates) == 1 and not unrecognized_image:
-            assets[asset.id] = candidates.pop()
+            candidate = candidates.pop()
+            valid = candidate.is_dir() if asset.kind == "directory" else candidate.is_file()
+            if not valid:
+                errors[asset.id] = f"{asset.id}: expected a readable {asset.kind}: {candidate}"
+            else:
+                assets[asset.id] = candidate
         elif choose is not None:
             assets[asset.id] = choose(asset, sorted(candidates), root)
         elif candidates:
@@ -150,10 +209,10 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
     # Only inherit provenance/settings from registrations matching ALL selected
     # assets. Never attach one checkpoint revision to another installation.
     matching = []
-    for registered in registrations:
+    for registration in registrations:
         matches = True
         for field, binding in recipe.bindings.items():
-            value = lookup(registered, field)
+            value = lookup(registration, field)
             if not isinstance(value, str):
                 matches = False
                 break
@@ -167,7 +226,7 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
             else:
                 matches &= Path(value).resolve() == assets[binding].expanduser().resolve()
         if matches:
-            matching.append(registered)
+            matching.append(registration)
     settings = {}
     for field in runtime_fields(recipe.tool):
         if field.kind != "text" or _node_local(field.path):

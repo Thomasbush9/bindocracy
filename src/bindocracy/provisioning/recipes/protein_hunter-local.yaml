@@ -20,6 +20,7 @@ assets:
 - id: driver
   type: local
   kind: file
+  bundled: drivers/protein_hunter/run_boltz_design.py
   locations: []
 bindings:
   runtime.container: image

@@ -1,6 +1,6 @@
 [project]
 name = "bindocracy"
-version = "0.2.0a16"
+version = "0.2.0a17"
 description = "Plan and run Slurm campaigns and record their results in DuckDB."
 readme = "docs/install-slurm.md"
 requires-python = ">=3.12"
@@ -74,6 +74,11 @@ packages = ["src/bindocracy"]
 [tool.hatch.build.targets.wheel.force-include]
 "workflow/Snakefile" = "bindocracy/workflow/Snakefile"
 "drivers/bindocracy_io.py" = "bindocracy/drivers/bindocracy_io.py"
+"drivers/freebindcraft/run_freebindcraft.py" = "bindocracy/drivers/freebindcraft/run_freebindcraft.py"
+"drivers/genie3/run_genie3.py" = "bindocracy/drivers/genie3/run_genie3.py"
+"drivers/protein_hunter/run_boltz_design.py" = "bindocracy/drivers/protein_hunter/run_boltz_design.py"
+"drivers/mosaic/hallucinate_binders.py" = "bindocracy/drivers/mosaic/hallucinate_binders.py"
+"drivers/mosaic/mosaic-exec.sh" = "bindocracy/drivers/mosaic/mosaic-exec.sh"
 "drivers/functions/run_function.py" = "bindocracy/drivers/functions/run_function.py"
 "drivers/functions/sequence_metrics.py" = "bindocracy/drivers/functions/sequence_metrics.py"
 "drivers/functions/epitope_metrics.py" = "bindocracy/drivers/functions/epitope_metrics.py"
@@ -91,6 +96,9 @@ include = [
     "/drivers/functions/*.py", "/drivers/optimize/run_optimizer.py",
     "/drivers/scorer/*.py", "/drivers/af3/*.py", "/drivers/chai1/*.py",
     "/drivers/of3_upstream/*.py",
+    "/drivers/freebindcraft/run_freebindcraft.py", "/drivers/genie3/run_genie3.py",
+    "/drivers/protein_hunter/run_boltz_design.py",
+    "/drivers/mosaic/hallucinate_binders.py", "/drivers/mosaic/mosaic-exec.sh",
 ]
 
 [tool.ruff]

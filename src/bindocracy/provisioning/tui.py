@@ -110,7 +110,8 @@ def _inputs(recipe: Recipe, config: Path, *, link: bool, directory: Path | None,
                          if isinstance(value, str) and value in local_ids},
             "settings": {},
         })
-        supplied, _ = discover_assets(prerequisites, directory or project.images_dir, supplied)
+        supplied, _ = discover_assets(prerequisites, directory or project.images_dir, supplied,
+                                      registered=project.tools.get(recipe.tool, {}))
     return supplied, settings
 
 
@@ -249,8 +250,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                             "Old assets and campaigns stay unchanged. Future launches use the new settings.",
                             classes="hint", markup=False)
                     with Vertical(id="directory-section", classes="section"):
-                        yield Label("Folder containing your .sif files (or a previous project)")
-                        yield Input(id="directory", placeholder="/shared/images — select a directory, not a .sif")
+                        yield Label("Container image (.sif), asset folder, or previous project")
+                        yield Input(id="directory", placeholder="/shared/images or /shared/images/tool.sif")
                         yield Static("", id="directory-error", classes="field-error", markup=False)
                     with Vertical(id="destination-section", classes="section"):
                         yield Label("Install into")
@@ -558,11 +559,11 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.query_one("#accept-license").display = bool(self.recipe and self.recipe.license.acceptance_required)
         if self.recipe:
             self.query_one("#requirements-help", Static).update(
-                "Choose the folder containing your images, even if it contains several tools. "
-                "Check installation finds this tool's files and asks for anything missing; nothing is copied. "
-                "Shipped tools need no recipe authoring."
-                if link else "Choose a destination. Bindocracy acquires the listed files only after you confirm. "
-                "Shipped tools need no recipe authoring.")
+                "Choose this tool's SIF or a folder containing images, even if it contains several tools. "
+                "Bundled by Bindocracy companions are supplied automatically; custom paths take precedence. "
+                "Check installation asks only for missing external assets, such as weights; nothing is copied."
+                if link else "Choose a destination. Bundled companions are supplied automatically. "
+                "Required external assets remain your responsibility; listed acquisitions run only after confirmation.")
             self.query_one("#license-terms", Static).update(
                 f"License: {self.recipe.license.name}\n{self.recipe.license.url}")
         self.query_one("#preview-inputs", Button).label = "Check installation" if link else "Review install"
@@ -609,7 +610,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             source = (
                 f"{asset.repository} @ {asset.revision}" if asset.type == "build"
                 else str(asset.url) if asset.type in ("download", "archive")
-                else "existing local path"
+                else "Bundled by Bindocracy (custom paths override)" if getattr(asset, "bundled", None)
+                else "external required asset"
             )
             description.append(f"  {asset.id}: {asset.kind}, {asset.type} — {source}")
         description.append(f"Full pinned recipe: bindocracy tools-catalog {key} --definition")
@@ -676,16 +678,24 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                if field.kind == "text"):
             return
         link = self.query_one("#mode", Select).value == "link"
-        lines = ["Required for this tool"]
+        lines = ["Assets for this tool (external files required unless bundled)"]
         for asset in self.recipe.assets:
             if not link and asset.type != "local":
                 status = "Will build" if asset.type == "build" else "Will download"
             elif asset.id in self._field_issues:
                 status = "Needs attention"
-            elif self.query_one(f"#{self.asset_fields[asset.id]}", Input).value:
+            elif (value := self.query_one(f"#{self.asset_fields[asset.id]}", Input).value):
                 status = "Found" if self.checked else "Path supplied; check required"
+                if getattr(asset, "bundled", None):
+                    from bindocracy.paths import bundled_asset
+
+                    try:
+                        if Path(value).resolve() == bundled_asset(asset.bundled):
+                            status = "Bundled by Bindocracy"
+                    except ValueError:
+                        pass  # Discovery reports an incomplete installation inline.
             else:
-                status = "Not checked"
+                status = "Bundled by Bindocracy (default)" if getattr(asset, "bundled", None) else "External required; not checked"
             lines.append(f"  {self._asset_label(asset)} — {status}")
         for field in runtime_fields(self.recipe.tool):
             if field.kind == "text" and field.required and field.path != "runtime.scratch":
@@ -704,7 +714,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             for identifier in self.text_fields.values():
                 self.query_one(f"#{identifier}-row").display = True
         self.query_one("#advanced", Collapsible).collapsed = True
-        self._status("Edit the required file paths below, then check again.")
+        self._status("Edit external paths or override bundled defaults below, then check again.")
 
     @on(Button.Pressed, "#load-recipe")
     async def load_local_recipe(self) -> None:

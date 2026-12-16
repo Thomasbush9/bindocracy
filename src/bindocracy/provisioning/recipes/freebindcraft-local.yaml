@@ -19,14 +19,17 @@ assets:
 - id: driver
   type: local
   kind: file
+  bundled: drivers/freebindcraft/run_freebindcraft.py
   locations: []
 - id: filters
   type: local
   kind: file
+  bundled: tools/freebindcraft/defaults/filters.json
   locations: []
 - id: advanced
   type: local
   kind: file
+  bundled: tools/freebindcraft/defaults/advanced.json
   locations: []
 bindings:
   runtime.container: image

@@ -23,8 +23,17 @@ from bindocracy import __version__
 from bindocracy.assets import _check_sif
 
 from .archives import directory_digest, extract_tar
+from .discovery import resolve_bundled_assets
 from .layout import installation_root, managed_content
-from .schema import ArchiveAsset, BuildAsset, DirectoryBinding, DownloadAsset, Recipe, secure_url
+from .schema import (
+    ArchiveAsset,
+    BuildAsset,
+    DirectoryBinding,
+    DownloadAsset,
+    LocalAsset,
+    Recipe,
+    secure_url,
+)
 
 
 class SecureRedirect(HTTPRedirectHandler):
@@ -36,6 +45,19 @@ class SecureRedirect(HTTPRedirectHandler):
 def _digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _companion_digest(path: Path) -> str:
+    if path.is_file():
+        return _digest(path)
+    digest = hashlib.sha256()
+    for child in sorted(path.rglob("*")):
+        if child.is_symlink():
+            raise ValueError(f"Bundled companion directory contains a symlink: {child}")
+        digest.update(child.relative_to(path).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(b"d" if child.is_dir() else bytes.fromhex(_digest(child)))
+    return digest.hexdigest()
 
 
 def _check_asset(path: Path, kind: str) -> None:
@@ -251,6 +273,8 @@ def provision(recipe: Recipe, *, project_path: Path | None, local_assets: dict[s
     fields = {field.path: field for field in runtime_fields(recipe.tool)}
     if any(key not in fields or fields[key].kind != "text" for key in text_settings):
         raise ValueError("--set accepts only declared plugin runtime text settings")
+    local_assets = resolve_bundled_assets(recipe, local_assets, project.images_dir,
+                                          project.tools.get(recipe.tool, {}))
     supplied = {key: value.expanduser().resolve() for key, value in local_assets.items()}
     required_local = {asset.id for asset in recipe.assets if link_only or asset.type == "local"}
     if set(supplied) != required_local:
@@ -275,6 +299,14 @@ def provision(recipe: Recipe, *, project_path: Path | None, local_assets: dict[s
             if field.kind == "text" and not _node_local(field.path)
             and (value := declared_text.get(field.path, lookup(project.tools.get(recipe.tool, {}), field.path))) is not None
         }
+    # Only companion-sized resources are hashed here, never external images or
+    # checkpoints. Include overrides of bundled companions as well as defaults.
+    companion_digests = {
+        asset.id: _companion_digest(supplied[asset.id]) for asset in recipe.assets
+        if isinstance(asset, LocalAsset) and asset.bundled is not None
+    }
+    if companion_digests:
+        identity["companion_sha256"] = companion_digests
     fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     library = installation_root(project, root)
     target = managed_content(recipe, library).parent
@@ -366,7 +398,7 @@ def provision(recipe: Recipe, *, project_path: Path | None, local_assets: dict[s
             try:
                 staged_content = stage / "content"
                 staged_content.mkdir()
-                digests = {}
+                digests = dict(companion_digests)
                 for asset in managed:
                     destination = staged_content / asset.path
                     digests[asset.id] = (download(asset, destination) if isinstance(asset, (DownloadAsset, ArchiveAsset))

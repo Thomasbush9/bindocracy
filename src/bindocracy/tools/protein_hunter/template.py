@@ -4,7 +4,6 @@ from bindocracy.onboarding.templates import (
     base_config,
     hotspot_numbers,
     lookup,
-    require_settings,
     require_value,
     sequence,
 )
@@ -13,12 +12,10 @@ from bindocracy.tools.mosaic.preflight import _chain_residues
 runtime_fields = (
     RuntimeField("runtime.container", "file"),
     RuntimeField("driver.script", "file"),
-    RuntimeField("msa.mode", "text"),
 )
 
 
 def render(target, settings, directory, resources, binder_length):
-    require_settings(settings, "msa.mode")
     if target.hotspots and target.structure_pdb is not None:
         residues = _chain_residues(target.structure_pdb, target.chain_id.upper())
         require_value("".join(aa for _, aa in residues), sequence(target), "Protein-Hunter PDB sequence")
@@ -37,4 +34,5 @@ def render(target, settings, directory, resources, binder_length):
         "jobs": 1, "trajectories_per_job": 1,
         "min_binder_length": binder_length, "max_binder_length": binder_length,
     }, resources)
-    return config, {}, ("Protein-Hunter has no upstream seed control; trajectories are not reproducible. Select msa.mode explicitly: single is alignment-free, mmseqs requires a precomputed target alignment.",)
+    config["msa"] = {"mode": "single"}
+    return config, {}, ("Protein-Hunter has no upstream seed control; trajectories are not reproducible. The launch default msa.mode=single is alignment-free; selecting mmseqs requires a precomputed target alignment.",)

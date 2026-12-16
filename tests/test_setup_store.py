@@ -14,6 +14,24 @@ from bindocracy.cli import app
 from bindocracy.provisioning.cli import _recipe
 
 
+def test_rich_setup_supplies_bundled_companions_without_prompting(project, tmp_path, monkeypatch):
+    from bindocracy.provisioning.setup import _prepare_inputs
+
+    image = tmp_path / "chosen-freebindcraft.sif"
+    image.write_bytes(SIF)
+
+    def unexpected_prompt(*args, **kwargs):
+        pytest.fail("Bundled companions must not prompt")
+
+    monkeypatch.setattr("typer.prompt", unexpected_prompt)
+    assets, settings = _prepare_inputs(_recipe("freebindcraft-local"), project, link=True,
+                                      directory=image, assets={}, settings={}, interactive=True)
+    assert assets["image"] == image
+    assert assets["driver"].is_file()
+    assert assets["filters"].is_file() and assets["advanced"].is_file()
+    assert settings == {}
+
+
 def invoke(*args):
     return CliRunner().invoke(app, ["--json", *map(str, args)])
 

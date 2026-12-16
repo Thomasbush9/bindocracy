@@ -1,4 +1,6 @@
-"""FreeBindCraft authoring using explicitly supplied native profiles."""
+"""FreeBindCraft authoring with editable, target-neutral native profiles."""
+import json
+
 from bindocracy.onboarding.templates import (
     RuntimeField,
     base_config,
@@ -6,12 +8,13 @@ from bindocracy.onboarding.templates import (
     require_value,
     structure,
 )
+from bindocracy.paths import bundled_asset
 
 runtime_fields = (
     RuntimeField("runtime.container", "file"),
     RuntimeField("driver.script", "file"),
-    RuntimeField("filters.template", "file"),
-    RuntimeField("advanced.template", "file"),
+    RuntimeField("filters.template", "file", required=False),
+    RuntimeField("advanced.template", "file", required=False),
     RuntimeField("target.template", "file", required=False),
 )
 
@@ -28,6 +31,14 @@ def render(target, settings, directory, resources, binder_length):
     }, resources)
     config["target"] = doc
     for key in ("filters", "advanced"):
-        config[key], supplemental = document("freebindcraft", key, {}, settings, directory, suffix="json")
+        supplied = settings.get(key, {})
+        default = {}
+        if not supplied:
+            default = json.loads(
+                bundled_asset(f"tools/freebindcraft/defaults/{key}.json").read_text()
+            )
+        config[key], supplemental = document(
+            "freebindcraft", key, default, settings, directory, suffix="json"
+        )
         files.update(supplemental)
-    return config, files, ("FreeBindCraft uses the supplied filter and advanced profiles, not invented thresholds; its default one-successful-trajectory budget does not guarantee acceptance and its RNG is unseeded.",)
+    return config, files, ("FreeBindCraft copies supplied or bundled filter and advanced profiles into editable launch-local JSON; review these science settings before running. Its default one-successful-trajectory budget does not guarantee acceptance and its RNG is unseeded.",)

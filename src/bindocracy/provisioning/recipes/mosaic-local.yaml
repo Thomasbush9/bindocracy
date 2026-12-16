@@ -19,14 +19,18 @@ assets:
 - id: weights
   type: local
   kind: directory
-  locations: []
+  locations:
+  - mosaic_setup/weights
+  - weights
 - id: wrapper
   type: local
   kind: file
+  bundled: drivers/mosaic/mosaic-exec.sh
   locations: []
 - id: driver
   type: local
   kind: file
+  bundled: drivers/mosaic/hallucinate_binders.py
   locations: []
 bindings:
   runtime.container: image

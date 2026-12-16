@@ -147,14 +147,15 @@ def tools_install(
 def tools_link(
     recipe: Annotated[str, typer.Argument(help="Reviewed recipe YAML or shipped tools-catalog ID.")],
     project: Project = None, asset: Assets = None, settings: Settings = None, root: Root = None,
-    directory: Annotated[Path | None, typer.Option(help="Installation library, tool/version directory, asset directory or previous project; defaults to images_dir when no --asset is supplied.")] = None,
+    directory: Annotated[Path | None, typer.Option(help="Exact SIF file, installation library, tool/version directory, asset directory or previous project; defaults to images_dir when no --asset is supplied. Bundled companions are supplied automatically.")] = None,
     accept_license: Accept = False,
     replace_registration: Replace = False,
 ) -> None:
     """Link declared asset paths without copying, downloading or recursively searching.
 
-    Use --directory for conventional layouts or a previous project's registered
-    paths. Ambiguous/missing assets require an explicit --asset ID=PATH.
+    Use --directory for an exact SIF, conventional layouts or a previous project's
+    registered paths. Ambiguous/missing external assets require --asset ID=PATH.
+    Bindocracy supplies bundled companions unless an existing override is selected.
     Scratch defaults to a private project directory. Existing settings are
     preserved unless --replace-registration is supplied. Static path checks do not
     verify an existing image's model provenance or runtime compatibility.

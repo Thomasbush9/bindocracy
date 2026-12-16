@@ -13,7 +13,7 @@ from bindocracy.onboarding.project import load_project
 from bindocracy.onboarding.templates import lookup, runtime_fields
 
 from .catalog import catalog_report, render_catalog, render_tool_details
-from .discovery import discover_assets
+from .discovery import discover_assets, resolve_bundled_assets
 from .layout import installation_root, managed_content
 from .schema import DirectoryBinding, Recipe
 from .service import install_recipe
@@ -76,7 +76,8 @@ def _prepare_inputs(recipe: Recipe, project_path: Path, *, link: bool, directory
 
     if link:
         assets, inherited = discover_assets(recipe, directory or project.images_dir, assets,
-                                             choose=choose if interactive else None)
+                                             choose=choose if interactive else None,
+                                             registered=project.tools.get(recipe.tool, {}))
     elif interactive:
         assets = dict(assets)
         local = [asset for asset in recipe.assets if asset.type == "local"]
@@ -90,7 +91,9 @@ def _prepare_inputs(recipe: Recipe, project_path: Path, *, link: bool, directory
                              if isinstance(value, str) and value in local_ids},
             })
             assets, _ = discover_assets(local_recipe, directory or project.images_dir, assets,
-                                        choose=choose)
+                                        choose=choose, registered=project.tools.get(recipe.tool, {}))
+    assets = resolve_bundled_assets(recipe, assets, directory or project.images_dir,
+                                    project.tools.get(recipe.tool, {}))
     values = {**inherited, **settings}
     if interactive:
         existing = project.tools.get(recipe.tool, {})
@@ -147,7 +150,17 @@ def _summary(recipe: Recipe, project_path: Path, *, link: bool, root: Path | Non
         path = paths.get(asset.id)
         if path is None:
             path = content / asset.path
-        console.print(f"  {asset.id}: {path} ({'existing' if asset.id in paths else asset.type})", soft_wrap=True)
+        origin = "existing" if asset.id in paths else asset.type
+        if getattr(asset, "bundled", None):
+            from bindocracy.paths import bundled_asset
+
+            try:
+                packaged = bundled_asset(asset.bundled)
+            except ValueError:
+                packaged = None  # An explicit override need not use a package resource.
+            if path == packaged:
+                origin = "Bundled by Bindocracy"
+        console.print(f"  {asset.id}: {path} ({origin})", soft_wrap=True)
         if asset.id not in paths and asset.type in {"download", "archive"}:
             console.print(f"    URL: {asset.url}\n    SHA-256: {asset.sha256}", soft_wrap=True)
         if not link and asset.type == "build":
@@ -231,7 +244,7 @@ def setup_tools(project_path: Path, *, links: list[str] | None = None,
                     recipe = _choose_recipe(report, tool, link=link)
                     project, _ = load_project(project_path, validate_installation=False)
                     if link:
-                        selected_directory = Path(_prompt("Existing project, repository or assets directory",
+                        selected_directory = Path(_prompt("Existing SIF, project, repository or assets directory",
                                                           default=str(directory or project.images_dir)))
                     else:
                         selected_root = Path(_prompt("Installation directory",

@@ -153,11 +153,13 @@ def test_mosaic_design_adapter_is_not_promised_the_scorer_recipe(tmp_path, monke
                for row in report["recipes"])
 
 
-@pytest.mark.parametrize("tool", ["bindcraft2", "boltzgen", "proteina_complexa", "pxdesign"])
+@pytest.mark.parametrize("tool", ["bindcraft2", "boltzgen", "proteina_complexa", "pxdesign",
+                                 "freebindcraft", "protein_hunter"])
 def test_link_named_image_from_multi_tool_directory(project, tmp_path, tool):
     root = tmp_path / "shared images"
     root.mkdir()
-    for name in ("bindcraft2", "boltzgen", "proteina_complexa", "pxdesign", "unrelated"):
+    for name in ("bindcraft2", "boltzgen", "proteina_complexa", "pxdesign",
+                 "freebindcraft", "protein_hunter", "unrelated"):
         (root / f"{name}.sif").write_bytes(bytes(32) + b"SIF_MAGIC\0fixture")
     result = CliRunner().invoke(app, [
         "tools-link", f"{tool}-local", "--project", str(project), "--directory", str(root),
@@ -170,9 +172,8 @@ def test_link_named_image_from_multi_tool_directory(project, tmp_path, tool):
     assert not next(row for row in report["tools"] if row["id"] == "mosaic")["configured"]
 
 
-@pytest.mark.parametrize("tool", ["freebindcraft", "genie3", "mosaic", "protein_hunter",
-                                 "af3", "of3_upstream"])
-def test_image_alone_cannot_register_tools_with_companions(project, tmp_path, tool):
+@pytest.mark.parametrize("tool", ["genie3", "mosaic", "af3", "of3_upstream"])
+def test_image_alone_cannot_register_tools_with_external_assets(project, tmp_path, tool):
     image = tmp_path / f"{tool}.sif"
     image.write_bytes(bytes(32) + b"SIF_MAGIC\0fixture")
     before = project.read_bytes()

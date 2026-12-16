@@ -1,0 +1,323 @@
+schema_version: 1
+id: pxdesign-source
+version: cu128-f7884413-1
+tool: pxdesign
+description: Build PXDesign with PXDesign-d, Protenix base/mini/template models, AF2-IG, ProteinMPNN and
+  CCD data embedded. Requires x86_64 Linux, outbound network, permitted Singularity/Apptainer builds,
+  roughly 60 GB temporary space (planning estimate, not a measured minimum) and several hours. No build GPU is needed. Use A100/H100/H200 GPUs; Blackwell
+  is unsupported. Prepare target MSAs on a networked host or supply offline alignments before GPU execution.
+license:
+  name: Apache-2.0; dependencies and weights retain their upstream terms
+  url: https://github.com/bytedance/PXDesign/tree/f788441313c84c3074fe9596ac2433f96b15c763
+  acceptance_required: false
+  notes: PXDesign and Protenix use Apache-2.0. AlphaFold2 parameters use CC-BY-4.0. Review licenses for
+    ColabDesign, ProteinMPNN, PXDesignBench and the CUDA base image.
+source:
+  url: https://github.com/bytedance/PXDesign
+  revision: f788441313c84c3074fe9596ac2433f96b15c763
+  evidence: Public commit confirmed through GitHub; pinned checkout files supply the source. Inline definition
+    adapts the production CUDA-12 build, embeds model downloads and validates actual imports and required
+    artifacts. No local checkout additions are required.
+assets:
+- id: image
+  type: build
+  kind: sif
+  path: pxdesign.sif
+  repository: https://github.com/bytedance/PXDesign.git
+  revision: f788441313c84c3074fe9596ac2433f96b15c763
+  definition: .bindocracy-build/pxdesign.def
+  definition_contents: |
+    Bootstrap: docker
+    From: nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
+
+    %labels
+        SourceRevision f788441313c84c3074fe9596ac2433f96b15c763
+        Author PXDesign
+        Description "PXDesign de novo binder design (PXDesign-d + Protenix + AF2-IG filters)"
+        PythonVersion 3.11
+        PyTorchVersion 2.7.1
+        CUDAWheelVersion 12.8
+        JaxVersion 0.4.29
+        SupportedArchitectures "sm_70 sm_80 sm_86 sm_90 (Volta/Ampere/Hopper); Blackwell NOT supported"
+
+    %files
+        LICENSE /opt/pxdesign/PXDesign/LICENSE
+        pxdesign                 /opt/pxdesign/PXDesign/pxdesign
+        examples                 /opt/pxdesign/PXDesign/examples
+        setup.py                 /opt/pxdesign/PXDesign/setup.py
+        requirements.txt         /opt/pxdesign/PXDesign/requirements.txt
+        download_tool_weights.sh /opt/pxdesign/PXDesign/download_tool_weights.sh
+        README.md                /opt/pxdesign/PXDesign/README.md
+
+    %post
+        set -eu
+
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update
+        apt-get install -y --no-install-recommends \
+            build-essential \
+            bzip2 \
+            ca-certificates \
+            curl \
+            git \
+            libaio-dev \
+            libgomp1 \
+            libxext6 \
+            libxrender1 \
+            ninja-build \
+            wget
+        apt-get clean
+        rm -rf /var/lib/apt/lists/*
+
+        MINIFORGE=Miniforge3-26.3.2-3-Linux-x86_64.sh
+        wget -q "https://github.com/conda-forge/miniforge/releases/download/26.3.2-3/${MINIFORGE}" -O /tmp/miniforge.sh
+        bash /tmp/miniforge.sh -b -p /opt/conda
+        rm -f /tmp/miniforge.sh
+
+        /opt/conda/bin/conda create --name pxdesign python=3.11 -y
+        PYTHON=/opt/conda/envs/pxdesign/bin/python
+        PIP="${PYTHON} -m pip install --no-cache-dir"
+        "$PYTHON" -m pip install --no-cache-dir --upgrade pip setuptools wheel
+
+        cat > /opt/pxdesign/constraints.txt <<'EOF'
+    torch==2.7.1
+    numpy==1.26.3
+    EOF
+        CONSTRAIN="-c /opt/pxdesign/constraints.txt"
+
+        $PIP torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+        "$PYTHON" -c "import torch; assert torch.version.cuda == '12.8', torch.version.cuda"
+
+        $PIP $CONSTRAIN --no-deps "git+https://github.com/bytedance/Protenix.git@d18aa1daadd02a001b32bc7fa2278fc8a2f8f025"
+        $PIP $CONSTRAIN \
+            PyYaml \
+            scipy \
+            ml_collections \
+            tqdm \
+            pandas \
+            optree \
+            rdkit \
+            biopython==1.83 \
+            modelcif==0.7 \
+            biotite==1.0.1 \
+            scikit-learn \
+            scikit-learn-extra \
+            protobuf==3.20.2 \
+            icecream \
+            ipdb \
+            wandb \
+            numpy==1.26.3 \
+            matplotlib==3.9.2 \
+            ipywidgets \
+            py3Dmol \
+            fair-esm
+
+        $PIP $CONSTRAIN --no-build-isolation deepspeed==0.16.9
+
+        $PIP $CONSTRAIN --no-deps git+https://github.com/sokrypton/ColabDesign.git@8fd167defd1b0f98e29f00584ff4f3987e6935dc
+        $PIP $CONSTRAIN \
+            posix_ipc \
+            einops \
+            natsort \
+            dm-tree \
+            transformers==4.51.3 \
+            dm-haiku==0.0.13 \
+            optax==0.2.5
+        $PIP $CONSTRAIN "jax[cuda]==0.4.29" \
+            -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
+        $PIP $CONSTRAIN numpy==1.26.3
+        $PIP $CONSTRAIN --no-deps git+https://github.com/bytedance/PXDesignBench.git@f6d0d72496c23ca1374df5943754f3454ae8c549
+
+        SITE=$("$PYTHON" -c "import pxdbench, os; print(os.path.dirname(pxdbench.__file__))")
+        curl -fsSL -o "${SITE}/metrics/TMalign" \
+            https://raw.githubusercontent.com/bytedance/PXDesignBench/f6d0d72496c23ca1374df5943754f3454ae8c549/pxdbench/metrics/TMalign
+        chmod +x "${SITE}/metrics/TMalign"
+
+        $PIP $CONSTRAIN click
+        $PIP $CONSTRAIN -e /opt/pxdesign/PXDesign
+
+        git clone -q --no-checkout https://github.com/NVIDIA/cutlass.git /opt/cutlass
+        git -C /opt/cutlass checkout --detach f7b19de32c5d1f3cedfc735c2849f12b537522ee
+        export CUTLASS_PATH=/opt/cutlass
+        export CUDA_HOME=/usr/local/cuda
+
+        "$PYTHON" -c "from protenix.model.layer_norm import FusedLayerNorm"
+        test -s "$("$PYTHON" -c "import protenix, os; print(os.path.dirname(protenix.__file__))")/model/layer_norm/fastfold_layer_norm_cuda.so"
+
+        mkdir -p /opt/pxdesign/prebuilt
+        TORCH_EXTENSIONS_DIR=/opt/pxdesign/prebuilt/torch_extensions "$PYTHON" - <<'EOF'
+    import os
+    from torch.utils.cpp_extension import load
+    from deepspeed.ops.op_builder.builder import CUDAOpBuilder
+    from deepspeed.ops.op_builder.evoformer_attn import EvoformerAttnBuilder
+
+    # Cross-compile on a CPU build node. DeepSpeed's runtime load() selects
+    # a CPU stub without a GPU and its CUDA JIT path queries a live device.
+    os.environ["TORCH_CUDA_ARCH_LIST"] = "8.0;9.0"
+    op = EvoformerAttnBuilder()
+    if not op.is_compatible(verbose=True):
+        raise RuntimeError("Evoformer CUDA build prerequisites are not satisfied")
+    cuda_flags = CUDAOpBuilder.nvcc_args(op) + [
+        "-DGPU_ARCH=80", "-DBF16_AVAILABLE", "-U__CUDA_NO_BFLOAT16_OPERATORS__",
+        "-U__CUDA_NO_BFLOAT162_OPERATORS__", "-U__CUDA_NO_BFLOAT16_CONVERSIONS__",
+    ]
+    load(
+        name=op.name,
+        sources=[op.deepspeed_src_path(path) for path in op.sources()],
+        extra_include_paths=[op.deepspeed_src_path(path) for path in op.include_paths()],
+        extra_cflags=op.cxx_args() + ["-DBF16_AVAILABLE"],
+        extra_cuda_cflags=[flag for flag in cuda_flags if flag],
+        extra_ldflags=op.extra_ldflags(),
+        with_cuda=True,
+        verbose=True,
+    )
+    EOF
+
+        "$PYTHON" -c \
+            "import torch; assert torch.__version__.startswith('2.7.1'), torch.__version__; assert torch.version.cuda == '12.8', torch.version.cuda"
+        "$PYTHON" -c "import jax; assert jax.__version__ == '0.4.29', jax.__version__"
+        "$PYTHON" -c "import pxdbench.tools.af2.af2_predictor"
+        "$PYTHON" -c "import pxdbench.tools.ptx.ptx_utils"
+        /opt/conda/envs/pxdesign/bin/pxdesign --help >/dev/null
+        /opt/conda/envs/pxdesign/bin/pxdesign pipeline --help >/dev/null
+
+        cd /opt/pxdesign/PXDesign
+
+        mkdir -p /opt/pxdesign/PXDesign/tool_weights/af2
+        curl -fL -C - -o /tmp/alphafold_params.tar \
+            https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar
+        tar --no-same-owner -xf /tmp/alphafold_params.tar \
+            -C /opt/pxdesign/PXDesign/tool_weights/af2
+        rm -f /tmp/alphafold_params.tar
+
+        # Fetch the ProteinMPNN weights at the same public revision used by Complexa.
+        sed -i 's|git clone --depth 1 https://github.com/dauparas/ProteinMPNN.git "${TMP_DIR}"|git clone --no-checkout https://github.com/dauparas/ProteinMPNN.git "${TMP_DIR}"; git -C "${TMP_DIR}" checkout --detach 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57|' download_tool_weights.sh
+        bash download_tool_weights.sh
+
+        mkdir -p /opt/pxdesign/PXDesign/release_data/checkpoint
+        for ckpt in pxdesign_v0.1.0 protenix_base_default_v0.5.0 \
+                    protenix_mini_default_v0.5.0 protenix_mini_tmpl_v0.5.0; do
+            curl -fsSL -C - \
+                -o "/opt/pxdesign/PXDesign/release_data/checkpoint/${ckpt}.pt" \
+                "https://pxdesign.tos-cn-beijing.volces.com/release_model/${ckpt}.pt"
+        done
+
+        cat > /opt/pxdesign/gpu_check.py <<'EOF'
+    import os
+    import torch
+
+    print("torch          :", torch.__version__)
+    print("torch CUDA     :", torch.version.cuda)
+    print("CUDA available :", torch.cuda.is_available())
+    for i in range(torch.cuda.device_count()):
+        major, minor = torch.cuda.get_device_capability(i)
+        print(f"  device {i}    : {torch.cuda.get_device_name(i)} (sm_{major}{minor})")
+        if (major, minor) >= (10, 0):
+            print("  WARNING      : this image targets sm_70-sm_90. The fused LayerNorm,"
+                  " the Evoformer kernel and jaxlib 0.4.29 have no Blackwell support.")
+
+    import jax
+
+    print("jax            :", jax.__version__)
+    print("jax devices    :", jax.devices())
+
+    from protenix.model.layer_norm import FusedLayerNorm  # noqa: F401
+
+    print("fused LayerNorm: loaded from image")
+
+    for path in (
+        os.path.join(os.environ["TOOL_WEIGHTS_ROOT"], "af2", "params_model_1.npz"),
+        os.path.join(os.environ["PROTENIX_DATA_ROOT_DIR"], "components.v20240608.cif"),
+        "/opt/pxdesign/PXDesign/release_data/checkpoint/pxdesign_v0.1.0.pt",
+    ):
+        print(f"{'OK ' if os.path.exists(path) else 'MISSING'}: {path}")
+    EOF
+
+        /opt/conda/bin/conda clean -a -y
+        find /opt/pxdesign/PXDesign -type d -name __pycache__ -prune -exec rm -rf '{}' +
+
+    %environment
+        export PATH=/opt/conda/envs/pxdesign/bin:/opt/conda/bin:/usr/local/cuda/bin:${PATH}
+        export LD_LIBRARY_PATH=/opt/conda/envs/pxdesign/lib:${LD_LIBRARY_PATH:-}
+        export PYTHONNOUSERSITE=1
+        export CUDA_HOME=/usr/local/cuda
+        export CUTLASS_PATH=/opt/cutlass
+
+        export TOOL_WEIGHTS_ROOT=${TOOL_WEIGHTS_ROOT:-/opt/pxdesign/PXDesign/tool_weights}
+        export PROTENIX_DATA_ROOT_DIR=${PROTENIX_DATA_ROOT_DIR:-/opt/pxdesign/PXDesign/release_data/ccd_cache}
+
+        export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1
+
+        export PXDESIGN_CACHE=${PXDESIGN_CACHE:-${HOME}/.cache/pxdesign}
+        export TORCH_EXTENSIONS_DIR=${PXDESIGN_CACHE}/torch_extensions
+        export XDG_CACHE_HOME=${PXDESIGN_CACHE}/xdg
+        export HF_HOME=${PXDESIGN_CACHE}/huggingface
+        export TORCH_HOME=${PXDESIGN_CACHE}/torch
+        export MPLCONFIGDIR=${PXDESIGN_CACHE}/matplotlib
+        export WANDB_MODE=${WANDB_MODE:-disabled}
+
+    %runscript
+        set -eu
+
+        mkdir -p "$TORCH_EXTENSIONS_DIR" "$XDG_CACHE_HOME" "$HF_HOME" "$TORCH_HOME" "$MPLCONFIGDIR"
+
+        if [ -d /opt/pxdesign/prebuilt/torch_extensions ] && [ ! -e "$TORCH_EXTENSIONS_DIR/.pxdesign-seeded" ]; then
+            cp -a /opt/pxdesign/prebuilt/torch_extensions/. "$TORCH_EXTENSIONS_DIR/"
+            touch "$TORCH_EXTENSIONS_DIR/.pxdesign-seeded"
+        fi
+
+        case "${1:-}" in
+            check)
+                exec /opt/conda/envs/pxdesign/bin/python /opt/pxdesign/gpu_check.py
+                ;;
+            python)
+                shift
+                exec /opt/conda/envs/pxdesign/bin/python "$@"
+                ;;
+            bash|sh)
+                shift
+                exec /bin/bash "$@"
+                ;;
+            ""|-h|--help)
+                echo "Usage: singularity run --nv pxdesign.sif <pxdesign subcommand> [arguments]"
+                echo "       singularity run --nv pxdesign.sif check     # GPU / weight sanity check"
+                echo "       singularity run --nv pxdesign.sif python|bash [arguments]"
+                echo
+                echo "Subcommands: pipeline, infer, check-input, parse-target, prepare-msa"
+                echo "Run from a writable directory; relative output folders are created there."
+                ;;
+            *)
+                exec /opt/conda/envs/pxdesign/bin/pxdesign "$@"
+                ;;
+        esac
+
+    %test
+        set -eu
+        export TOOL_WEIGHTS_ROOT=/opt/pxdesign/PXDesign/tool_weights
+        export PROTENIX_DATA_ROOT_DIR=/opt/pxdesign/PXDesign/release_data/ccd_cache
+        PYTHON=/opt/conda/envs/pxdesign/bin/python
+
+        "$PYTHON" -c \
+            "import torch; assert torch.__version__.startswith('2.7.1'), torch.__version__; assert torch.version.cuda == '12.8', torch.version.cuda"
+        "$PYTHON" -c "import jax; assert jax.__version__ == '0.4.29', jax.__version__"
+        "$PYTHON" -c "from protenix.model.layer_norm import FusedLayerNorm"
+        "$PYTHON" -c "import colabdesign, pxdbench, pxdesign"
+        /opt/conda/envs/pxdesign/bin/pxdesign pipeline --help >/dev/null
+
+        SITE=$("$PYTHON" -c "import pxdbench, os; print(os.path.dirname(pxdbench.__file__))")
+        test -x "${SITE}/metrics/TMalign"
+        test -s /opt/pxdesign/PXDesign/tool_weights/af2/params_model_1.npz
+        test -s /opt/pxdesign/PXDesign/tool_weights/af2/params_model_1_ptm.npz
+        test -d /opt/pxdesign/PXDesign/tool_weights/mpnn/vanilla_model_weights
+        test -s /opt/pxdesign/PXDesign/release_data/ccd_cache/components.v20240608.cif
+        test -s /opt/pxdesign/PXDesign/release_data/checkpoint/pxdesign_v0.1.0.pt
+        test -s /opt/pxdesign/PXDesign/release_data/checkpoint/protenix_base_default_v0.5.0.pt
+        test -s /opt/pxdesign/PXDesign/release_data/checkpoint/protenix_mini_default_v0.5.0.pt
+        test -s /opt/pxdesign/PXDesign/release_data/checkpoint/protenix_mini_tmpl_v0.5.0.pt
+        test -s /opt/pxdesign/PXDesign/release_data/ccd_cache/components.v20240608.cif.rdkit_mol.pkl
+        test -d /opt/cutlass
+
+    %help
+        Build PXDesign with PXDesign-d, Protenix base/mini/template models, AF2-IG, ProteinMPNN and CCD data embedded. Requires x86_64 Linux, outbound network, permitted Singularity/Apptainer builds, roughly 60 GB temporary space (planning estimate, not a measured minimum) and several hours. No build GPU is needed. Use A100/H100/H200 GPUs; Blackwell is unsupported. Prepare target MSAs on a networked host or supply offline alignments before GPU execution.
+bindings:
+  runtime.container: image

@@ -60,10 +60,10 @@ stage lines show the observed run outcome even after a controller stops.
 | §2.8 | RFdiffusion could not create its schedule dir | `inference.schedule_directory_path` to writable space | run proceeds |
 | §6.1a | our own launchers reported FAILED after succeeding (`pipefail` + `head`) | `\|\| true` on the trailing summary listings | Genie 3's completed run no longer exits 1 |
 
-**Still open and needing an image rebuild:** §2.2 (`rfd.sif` cannot run on H100 —
-currently worked around by submitting to A100) and the durable version of §2.3
-(`jax[cuda12]` in the Genie 3 definition, replacing the overlays). §1.7
-(Proteina-Complexa ipSAE all zero) is undiagnosed.
+**Still open:** §2.2 (`rfd.sif` cannot run on H100 — currently worked around by
+submitting to A100) and §1.7 (Proteina-Complexa ipSAE all zero) is undiagnosed.
+For §2.3, `genie3-cu12` now builds a self-contained runtime; existing shared
+images are not changed and still need their overlays.
 
 ---
 
@@ -433,9 +433,13 @@ Three things that are easy to get wrong here:
   latest 9.24) to stay close; `verify_jax_gpu.sbatch` explicitly checks that a
   torch cuDNN convolution still works.
 
-The overlays are a **stopgap**. The durable fix is `jax[cuda12]` in the image
-definition. Until then, record the overlay paths beside the SIF checksum for any
-campaign that used them: the image alone no longer determines the result.
+The `genie3-cu12` source recipe includes the JAX CUDA plugin, cuDNN and ptxas
+inside the new image. The launcher accepts either this self-contained runtime
+or the complete legacy overlay trio, rejects partial overlay configurations,
+and requires the CUDA backend rather than silently running AF2 on CPU.
+`genie3-local` continues to require the legacy overlays. Record their paths
+beside the SIF checksum for campaigns using them: the old image alone does not
+determine the result. A successful CPU build does not qualify GPU inference.
 
 Worth checking the same way in any other image whose AF2 stage seems slow:
 `pxdesign.sif` uses jaxlib 0.4.29 (old enough that GPU support is still built

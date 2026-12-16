@@ -1,0 +1,437 @@
+schema_version: 1
+id: proteina_complexa-source
+version: 1.1.0-cu126-916eaaed-1
+tool: proteina_complexa
+description: Build Proteina-Complexa 1.1.0 with protein, ligand and AME generators, six checkpoints, ProteinMPNN,
+  LigandMPNN, AF2, ESM2, RF3 and analysis binaries. Requires x86_64 Linux with AVX2, network access to
+  NGC/Hugging Face/IPD/PyPI, permitted Singularity/Apptainer builds and roughly 120 GB temporary space (planning estimate, not a measured minimum).
+  No build GPU is required; use an Ampere/Hopper NVIDIA GPU with a CUDA-12.6-compatible driver. JAX 0.4.29
+  does not support Blackwell. Review and accept NVIDIA and third-party terms before installation.
+license:
+  name: Apache-2.0 code; NVIDIA Open Model License and third-party model terms
+  url: https://github.com/NVIDIA-BioNeMo/Proteina-Complexa/tree/916eaaedce5b07c205efb6ef32370c01d366591e/licenses
+  acceptance_required: true
+  notes: Review licenses/license_weights.txt and licenses/license_third_party.txt at the pinned source
+    revision, including NVIDIA Trustworthy AI terms. Public model downloads currently need no gated credentials.
+    Acceptance acknowledges terms, not a license grant or permission to redistribute dependency models.
+source:
+  url: https://github.com/NVIDIA-BioNeMo/Proteina-Complexa
+  revision: 916eaaedce5b07c205efb6ef32370c01d366591e
+  evidence: Public commit confirmed through GitHub; pinned checkout files supply the source. Inline definition
+    adapts the production CUDA-12 build, embeds model downloads and validates actual imports and required
+    artifacts. No local checkout additions are required.
+assets:
+- id: image
+  type: build
+  kind: sif
+  path: proteina_complexa.sif
+  repository: https://github.com/NVIDIA-BioNeMo/Proteina-Complexa.git
+  revision: 916eaaedce5b07c205efb6ef32370c01d366591e
+  definition: .bindocracy-build/proteina_complexa.def
+  definition_contents: |
+    Bootstrap: docker
+    From: nvcr.io/nvidia/pytorch:24.08-py3
+
+    %labels
+        Upstream               https://github.com/NVIDIA-BioNeMo/Proteina-Complexa
+        ProteinaComplexa       1.1.0
+        SourceRevision         916eaaedce5b07c205efb6ef32370c01d366591e
+        PythonVersion          3.12
+        PyTorchVersion         2.7.0
+        PyTorchCUDAWheel       12.6
+        CUDAFamily             12-only
+        JAXVersion             0.4.29
+        JAXCUDA                12-cudnn91
+        FoundryVersion         0.1.12
+        ModelWeights           Embedded
+
+    %files
+        pyproject.toml      /opt/proteina-complexa/pyproject.toml
+        src                 /opt/proteina-complexa/src
+        configs             /opt/proteina-complexa/configs
+        community_models    /opt/proteina-complexa/community_models
+        script_utils        /opt/proteina-complexa/script_utils
+        env                 /opt/proteina-complexa/env
+        assets              /opt/proteina-complexa/assets
+        docs                /opt/proteina-complexa/docs
+        licenses            /opt/proteina-complexa/licenses
+        README.md           /opt/proteina-complexa/README.md
+        LICENSE             /opt/proteina-complexa/LICENSE
+
+    %post
+        set -eux
+        export DEBIAN_FRONTEND=noninteractive
+        unset PYTHONPATH
+        unset PIP_EXTRA_INDEX_URL
+
+        APP=/opt/proteina-complexa
+        VENV=/opt/proteina-complexa-venv
+        PYTHON=${VENV}/bin/python
+
+        apt-get update
+        apt-get install -y --no-install-recommends \
+            ca-certificates \
+            software-properties-common \
+            curl \
+            wget \
+            git \
+            rsync \
+            tar \
+            build-essential \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libxrender1 \
+            libxext6 \
+            libgl1 \
+            libglib2.0-0 \
+            libgomp1
+        add-apt-repository -y ppa:deadsnakes/ppa
+        apt-get update
+        apt-get install -y --no-install-recommends \
+            python3.12 \
+            python3.12-dev \
+            python3.12-venv
+        apt-get clean
+        rm -rf /var/lib/apt/lists/*
+
+        python3.12 -m venv ${VENV}
+        ${PYTHON} -m pip install --no-cache-dir --upgrade pip setuptools wheel
+
+        sed -i 's|"scipy==1.12.0"|"scipy==1.15.3"|' ${APP}/pyproject.toml
+        sed -i 's|"einops==0.6"|"einops==0.8.2"|' ${APP}/pyproject.toml
+
+        printf '%s\n' \
+            'torch==2.7.0' \
+            'torchvision==0.22.0' \
+            'torchaudio==2.7.0' \
+            'numpy==1.26.4' \
+            'scipy==1.15.3' \
+            'pandas==2.3.3' \
+            'einops==0.8.2' \
+            'lightning==2.5.6' \
+            'transformers==5.3.0' \
+            'jax==0.4.29' \
+            'jaxlib==0.4.29+cuda12.cudnn91' \
+            'flax==0.9.0' \
+            'dm-haiku==0.0.12' \
+            'orbax-checkpoint==0.6.4' \
+            'tensorstore==0.1.66' \
+            'numba==0.61.2' \
+            'llvmlite==0.44.0' \
+            'torch-geometric==2.6.1' \
+            'torch-scatter==2.1.2+pt27cu126' \
+            'torch-sparse==0.6.18+pt27cu126' \
+            'torch-cluster==1.6.3+pt27cu126' \
+            'atomworks==2.2.0' \
+            'rc-foundry==0.1.12' \
+            'cuequivariance==0.6.1' \
+            'cuequivariance-ops-cu12==0.6.1' \
+            'cuequivariance-ops-torch-cu12==0.6.1' \
+            'cuequivariance-torch==0.6.1' \
+            > ${APP}/pip-constraints.txt
+        export PIP_CONSTRAINT=${APP}/pip-constraints.txt
+
+        ${PYTHON} -m pip install --no-cache-dir \
+            torch==2.7.0 \
+            torchvision==0.22.0 \
+            torchaudio==2.7.0 \
+            --index-url https://download.pytorch.org/whl/cu126
+
+        ${PYTHON} -m pip install --no-cache-dir -e ${APP}
+
+        ${PYTHON} -m pip install --no-cache-dir torch-geometric==2.6.1
+        ${PYTHON} -m pip install --no-cache-dir \
+            torch-scatter==2.1.2+pt27cu126 \
+            torch-sparse==0.6.18+pt27cu126 \
+            torch-cluster==1.6.3+pt27cu126 \
+            --no-index \
+            -f https://data.pyg.org/whl/torch-2.7.0+cu126.html
+
+        ${PYTHON} -m pip install --no-cache-dir \
+            "atomworks[ml,openbabel]==2.2.0"
+
+        ${PYTHON} -m pip install --no-cache-dir \
+            jaxlib==0.4.29+cuda12.cudnn91 \
+            -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
+        ${PYTHON} -m pip install --no-cache-dir jax==0.4.29
+
+        ${PYTHON} -m pip install --no-cache-dir \
+            dm-haiku==0.0.12 \
+            colabdesign==1.1.1 \
+            alphafold-colabfold==2.3.7
+        ${PYTHON} -m pip install --no-cache-dir -e ${APP}/community_models/colabdesign
+        ${PYTHON} -m pip install --no-cache-dir \
+            orbax-checkpoint==0.6.4 \
+            tensorstore==0.1.66
+        ${PYTHON} -m pip install --no-cache-dir --no-deps flax==0.9.0
+
+        ${PYTHON} -m pip install --no-cache-dir \
+            numba==0.61.2 \
+            llvmlite==0.44.0
+        ${PYTHON} -m pip install --no-cache-dir \
+            git+https://github.com/uw-ipd/tmol.git@d8a6f7f9649d36e74440bca25246ee7c467ce490
+
+        ${PYTHON} -m pip install --no-cache-dir \
+            cuequivariance==0.6.1 \
+            cuequivariance-ops-cu12==0.6.1 \
+            cuequivariance-ops-torch-cu12==0.6.1 \
+            cuequivariance-torch==0.6.1 \
+            "rc-foundry[all]==0.1.12"
+
+        ${PYTHON} -m pip check
+        ${PYTHON} -m pip install --no-cache-dir --no-deps graphein==1.7.7
+        ${PYTHON} -m pip install --no-cache-dir --no-deps biotite==1.6.0
+
+        wget -q -O /tmp/foldseek.tar.gz \
+            https://github.com/steineggerlab/foldseek/releases/download/10-941cd33/foldseek-linux-avx2.tar.gz
+        wget -q -O /tmp/mmseqs.tar.gz \
+            https://github.com/soedinglab/MMseqs2/releases/download/18-8cc5c/mmseqs-linux-avx2.tar.gz
+        tar -xzf /tmp/foldseek.tar.gz -C /opt
+        tar -xzf /tmp/mmseqs.tar.gz -C /opt
+        ln -sf /opt/foldseek/bin/foldseek /usr/local/bin/foldseek
+        ln -sf /opt/mmseqs/bin/mmseqs /usr/local/bin/mmseqs
+        rm -f /tmp/foldseek.tar.gz /tmp/mmseqs.tar.gz
+
+        curl -fsSL -o /usr/local/bin/dssp \
+            https://raw.githubusercontent.com/cytokineking/FreeBindCraft/8b8d4c4627da06f084f46b7007450048fe3ca22f/functions/dssp
+        curl -fsSL -o /usr/local/bin/sc \
+            https://raw.githubusercontent.com/cytokineking/FreeBindCraft/8b8d4c4627da06f084f46b7007450048fe3ca22f/functions/sc
+        echo 'ef5e4ba600ccdf7053a4f296846065181b04d44721927ce97f97c1fc7cd2dab3  /usr/local/bin/dssp' | sha256sum -c -
+        echo 'fadaf4ca6b8774d5adc8b143b17702aea8dd39d82c134cc7eb31d9223f81ef6b  /usr/local/bin/sc' | sha256sum -c -
+        chmod +x /usr/local/bin/dssp /usr/local/bin/sc
+
+        foldseek version
+        mmseqs version
+
+        sed -i 's|^ckpt_path: ./ckpts$|ckpt_path: /opt/proteina-complexa/ckpts|' \
+            ${APP}/configs/search_*_local_pipeline.yaml
+        sed -i 's|^autoencoder_ckpt_path: ./ckpts/|autoencoder_ckpt_path: /opt/proteina-complexa/ckpts/|' \
+            ${APP}/configs/search_*_local_pipeline.yaml
+
+        sed -i \
+            's|    # Fallback to current directory|    # Fallback to embedded project directory|' \
+            ${APP}/src/proteinfoundation/cli/target_manager.py
+        sed -i \
+            '/    # Fallback to embedded project directory/{n;s|    return current|    return Path("/opt/proteina-complexa")|;}' \
+            ${APP}/src/proteinfoundation/cli/target_manager.py
+
+        export PYTHONPATH=${APP}/src
+        ${PYTHON} - <<'PYEOF'
+    from importlib.metadata import distributions, version
+
+    import jaxlib
+    import torch
+
+    expected = {
+        "torch": "2.7.0",
+        "torchvision": "0.22.0",
+        "torchaudio": "2.7.0",
+        "jax": "0.4.29",
+        "jaxlib": "0.4.29+cuda12.cudnn91",
+        "flax": "0.9.0",
+        "dm-haiku": "0.0.12",
+        "orbax-checkpoint": "0.6.4",
+        "tensorstore": "0.1.66",
+        "einops": "0.8.2",
+        "atomworks": "2.2.0",
+        "rc-foundry": "0.1.12",
+        "cuequivariance-ops-cu12": "0.6.1",
+        "cuequivariance-ops-torch-cu12": "0.6.1",
+    }
+    for package, wanted in expected.items():
+        actual = version(package)
+        if package in {"torch", "torchvision", "torchaudio"}:
+            actual = actual.split("+")[0]
+        assert actual == wanted, f"{package} is {actual}, expected {wanted}"
+
+    assert torch.version.cuda == "12.6", torch.version.cuda
+    assert "cuda12" in version("jaxlib"), version("jaxlib")
+
+    names = {
+        (dist.metadata.get("Name") or "").lower().replace("_", "-")
+        for dist in distributions()
+    }
+    assert "nvidia-cuda-runtime-cu12" in names
+    cuda13 = sorted(
+        name for name in names
+        if "cuda13" in name or name.endswith("-cu13") or "-cu13-" in name
+    )
+    assert not cuda13, "CUDA 13 packages leaked into the image: " + ", ".join(cuda13)
+    print(f"OK: torch {torch.__version__}, CUDA {torch.version.cuda}, jaxlib {jaxlib.__version__}")
+    PYEOF
+
+        ${PYTHON} -c \
+            "import atomworks, biotite, colabdesign, flax, haiku, tmol, torch_geometric, torch_scatter, torch_sparse, torch_cluster, torchvision"
+        COMPLEXA_INIT=singularity ${VENV}/bin/complexa --help > /dev/null
+        COMPLEXA_INIT=singularity ${VENV}/bin/complexa demo > /dev/null
+        cd /tmp
+        COMPLEXA_INIT=singularity ${VENV}/bin/complexa target list > /dev/null
+
+        sed -i \
+            's|tar -xvf "${params_file}" -C "${params_dir}"|tar --no-same-owner -xvf "${params_file}" -C "${params_dir}"|' \
+            ${APP}/env/download_startup.sh
+        grep -Fq \
+            'tar --no-same-owner -xvf "${params_file}" -C "${params_dir}"' \
+            ${APP}/env/download_startup.sh
+        cd ${APP}
+        export PATH=${VENV}/bin:${PATH}
+        # The upstream nested downloader otherwise ignores failed early downloads.
+        sed -i 's|bash get_model_params.sh|bash -e get_model_params.sh|' ${APP}/env/download_startup.sh
+        bash ${APP}/env/download_startup.sh --everything
+        printf '%s\n' 'Licensed by NVIDIA Corporation under the NVIDIA Open Model License' > ${APP}/ckpts/NOTICE
+
+        ${PYTHON} - <<'PYEOF'
+    from pathlib import Path
+
+    app = Path("/opt/proteina-complexa")
+    required = [
+        app / "ckpts/complexa.ckpt",
+        app / "ckpts/complexa_ae.ckpt",
+        app / "ckpts/complexa_ligand.ckpt",
+        app / "ckpts/complexa_ligand_ae.ckpt",
+        app / "ckpts/complexa_ame.ckpt",
+        app / "ckpts/complexa_ame_ae.ckpt",
+        app / "community_models/ProteinMPNN/ca_model_weights/v_48_020.pt",
+        app / "community_models/ProteinMPNN/vanilla_model_weights/v_48_030.pt",
+        app / "community_models/LigandMPNN/model_params/ligandmpnn_v_32_010_25.pt",
+        app / "community_models/LigandMPNN/model_params/solublempnn_v_48_020.pt",
+        app / "community_models/ckpts/AF2/params_model_5_ptm.npz",
+        app / "community_models/ckpts/RF3/rf3_foundry_01_24_latest_remapped.ckpt",
+    ]
+    missing = [str(path) for path in required if not path.is_file() or path.stat().st_size == 0]
+    assert not missing, "Missing embedded checkpoints:\n" + "\n".join(missing)
+
+    esm = app / "community_models/ckpts/ESM2"
+    assert any(path.is_file() and path.stat().st_size > 100_000_000 for path in esm.rglob("*")), \
+        "ESM2 model weights are absent"
+    print("OK: all Complexa and community model families are embedded")
+    PYEOF
+
+        chmod -R a+rX ${APP} ${VENV} /opt/foldseek /opt/mmseqs
+
+    %environment
+        export PATH=/opt/proteina-complexa-venv/bin:/usr/local/bin:${PATH}
+        export PYTHONPATH=/opt/proteina-complexa/src
+        export PYTHONNOUSERSITE=1
+        export COMPLEXA_INIT=singularity
+
+        export CKPT_PATH=/opt/proteina-complexa/ckpts
+        export COMMUNITY_MODELS_PATH=/opt/proteina-complexa/community_models
+        export AF2_DIR=/opt/proteina-complexa/community_models/ckpts/AF2
+        export ESM_DIR=/opt/proteina-complexa/community_models/ckpts/ESM2
+        export RF3_DIR=/opt/proteina-complexa/community_models/ckpts/RF3
+        export RF3_CKPT_PATH=/opt/proteina-complexa/community_models/ckpts/RF3/rf3_foundry_01_24_latest_remapped.ckpt
+        export RF3_EXEC_PATH=/opt/proteina-complexa-venv/bin/rf3
+        export FOUNDRY_CHECKPOINT_DIRS=/opt/proteina-complexa/community_models/ckpts/RF3
+        export FOLDSEEK_EXEC=/usr/local/bin/foldseek
+        export MMSEQS_EXEC=/usr/local/bin/mmseqs
+        export DSSP_EXEC=/usr/local/bin/dssp
+        export SC_EXEC=/usr/local/bin/sc
+        export TMOL_PATH=/opt/proteina-complexa-venv/lib/python3.12/site-packages/tmol
+        export DATA_PATH=${COMPLEXA_DATA_PATH:-${DATA_PATH:-${PWD}}}
+
+        export COMPLEXA_RUNTIME_CACHE=${COMPLEXA_RUNTIME_CACHE:-${TMPDIR:-/tmp}/proteina-complexa-cache}
+        export CACHE_DIR=${COMPLEXA_RUNTIME_CACHE}
+        export XDG_CACHE_HOME=${COMPLEXA_RUNTIME_CACHE}/xdg
+        export HF_HOME=${COMPLEXA_RUNTIME_CACHE}/huggingface
+        export MPLCONFIGDIR=${COMPLEXA_RUNTIME_CACHE}/matplotlib
+        export NUMBA_CACHE_DIR=${COMPLEXA_RUNTIME_CACHE}/numba
+        export TORCH_HOME=${COMPLEXA_RUNTIME_CACHE}/torch
+        export TORCH_EXTENSIONS_DIR=${COMPLEXA_RUNTIME_CACHE}/torch-extensions
+        export JAX_COMPILATION_CACHE_DIR=${COMPLEXA_RUNTIME_CACHE}/jax
+        export RAY_TMPDIR=${COMPLEXA_RUNTIME_CACHE}/ray
+        export SPARSE_AUTO_DENSIFY=1
+
+        export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
+        export TRANSFORMERS_OFFLINE=${TRANSFORMERS_OFFLINE:-1}
+
+    %runscript
+        set -eu
+        mkdir -p \
+            "${XDG_CACHE_HOME}" \
+            "${HF_HOME}" \
+            "${MPLCONFIGDIR}" \
+            "${NUMBA_CACHE_DIR}" \
+            "${TORCH_HOME}" \
+            "${TORCH_EXTENSIONS_DIR}" \
+            "${JAX_COMPILATION_CACHE_DIR}" \
+            "${RAY_TMPDIR}"
+
+        case "${1:-}" in
+            ""|-h|--help)
+                exec /opt/proteina-complexa-venv/bin/complexa --help
+                ;;
+            bash)
+                shift
+                exec /bin/bash "$@"
+                ;;
+            python)
+                shift
+                exec /opt/proteina-complexa-venv/bin/python "$@"
+                ;;
+            *)
+                exec /opt/proteina-complexa-venv/bin/complexa "$@"
+                ;;
+        esac
+
+    %test
+        set -eu
+        export PYTHONPATH=/opt/proteina-complexa/src
+        export COMPLEXA_INIT=singularity
+        export CKPT_PATH=/opt/proteina-complexa/ckpts
+        export AF2_DIR=/opt/proteina-complexa/community_models/ckpts/AF2
+        export ESM_DIR=/opt/proteina-complexa/community_models/ckpts/ESM2
+        export RF3_CKPT_PATH=/opt/proteina-complexa/community_models/ckpts/RF3/rf3_foundry_01_24_latest_remapped.ckpt
+
+        /opt/proteina-complexa-venv/bin/python - <<'PYEOF'
+    from importlib.metadata import distributions, version
+    from pathlib import Path
+
+    import torch
+
+    assert version("torch").split("+")[0] == "2.7.0"
+    assert torch.version.cuda == "12.6", torch.version.cuda
+    assert version("jaxlib") == "0.4.29+cuda12.cudnn91"
+    assert version("flax") == "0.9.0"
+    assert version("dm-haiku") == "0.0.12"
+    assert version("orbax-checkpoint") == "0.6.4"
+    assert version("tensorstore") == "0.1.66"
+    assert version("einops") == "0.8.2"
+    assert version("cuequivariance-ops-cu12") == "0.6.1"
+    assert version("cuequivariance-ops-torch-cu12") == "0.6.1"
+
+    names = {
+        (dist.metadata.get("Name") or "").lower().replace("_", "-")
+        for dist in distributions()
+    }
+    assert not [
+        name for name in names
+        if "cuda13" in name or name.endswith("-cu13") or "-cu13-" in name
+    ]
+
+    app = Path("/opt/proteina-complexa")
+    for filename in (
+        "complexa.ckpt",
+        "complexa_ae.ckpt",
+        "complexa_ligand.ckpt",
+        "complexa_ligand_ae.ckpt",
+        "complexa_ame.ckpt",
+        "complexa_ame_ae.ckpt",
+    ):
+        path = app / "ckpts" / filename
+        assert path.is_file() and path.stat().st_size > 0, filename
+    PYEOF
+
+        /opt/proteina-complexa-venv/bin/python -c \
+            "import atomworks, biotite, colabdesign, flax, haiku, tmol, torch_geometric, torchvision"
+        /opt/proteina-complexa-venv/bin/complexa --help > /dev/null
+        foldseek version
+        mmseqs version
+        test -x /usr/local/bin/dssp
+        test -x /usr/local/bin/sc
+
+    %help
+        Build Proteina-Complexa 1.1.0 with protein, ligand and AME generators, six checkpoints, ProteinMPNN, LigandMPNN, AF2, ESM2, RF3 and analysis binaries. Requires x86_64 Linux with AVX2, network access to NGC/Hugging Face/IPD/PyPI, permitted Singularity/Apptainer builds and roughly 120 GB temporary space (planning estimate, not a measured minimum). No build GPU is required; use an Ampere/Hopper NVIDIA GPU with a CUDA-12.6-compatible driver. JAX 0.4.29 does not support Blackwell. Review and accept NVIDIA and third-party terms before installation.
+bindings:
+  runtime.container: image

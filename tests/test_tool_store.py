@@ -144,11 +144,11 @@ def test_mosaic_design_adapter_is_not_promised_the_scorer_recipe(tmp_path, monke
     mosaic = next(row for row in report["tools"] if row["id"] == "mosaic")
     text = render_catalog(report)
 
-    assert mosaic["recipe_ids"] == ["mosaic-local"]
+    assert "scorer-mosaic-boltz2" not in mosaic["recipe_ids"]
     assert "link" in text
     assert recipe_info("mosaic-local")["install_methods"] == ["link"]
     details = render_tool_details(report, "mosaic")
-    assert "scoring recipe does not install this design plugin" in details
+    assert "mosaic-boltz2" in details
     assert any(row["tool"] == "scorer" and "Mosaic" in row["display_name"]
                for row in report["recipes"])
 
@@ -193,8 +193,8 @@ def test_recipe_details_accept_cli_id_and_explain_link_only_assets():
     info = recipe_info("chai1-0.6.1")
     assert info["link_only"]
     assert info["install_methods"] == ["link"]
-    assert "user-supplied offline image" in info["description"]
-    assert "no automatic public download or build" in info["description"]
+    assert "existing offline image" in info["description"]
+    assert "choose the source recipe" in info["description"]
     with pytest.raises(ValueError, match="Unknown store recipe"):
         recipe_info("../catalog")
 

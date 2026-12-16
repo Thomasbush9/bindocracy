@@ -1,10 +1,8 @@
 """Build the command for one Genie 3 task.
 
-Two things make this longer than BoltzGen's launch. Genie 3 has no CLI override
-for its output root, its seed, or its sample count, so a driver renders one
-config per task; and the image's JAX has no CUDA plugin, so three host overlays
-have to be threaded in through the environment or the AF2 evaluation stage runs
-on the CPU and never finishes. See docs/known-issues.md sections 2.3 and 2.4.
+Genie 3 has no CLI override for its output root, seed or sample count, so a
+driver renders one config per task. Older linked images additionally need
+three CUDA overlays; built images carry those dependencies internally.
 """
 
 from __future__ import annotations
@@ -94,7 +92,7 @@ def _node_tmp(model: Genie3Config, manifest: RunManifest, task_id: int) -> Path:
 
 
 def _genie3_environment(model: Genie3Config, node_tmp: Path) -> dict[str, str]:
-    """The three overlays, plus the two container fixes every image here needs.
+    """Optional legacy overlays and the container environment every image needs.
 
     `SINGULARITYENV_*` survives `--cleanenv`, which is what makes it safe to
     keep the host's own environment out of the image.
@@ -103,22 +101,22 @@ def _genie3_environment(model: Genie3Config, node_tmp: Path) -> dict[str, str]:
     environment = {
         "TMPDIR": str(node_tmp),
         "SINGULARITYENV_TMPDIR": str(node_tmp),
-        # jax finds a CUDA backend through the `jax_plugins` namespace package.
-        "SINGULARITYENV_PYTHONPATH": str(runtime.jax_plugin_overlay),
-        # cuDNN goes here and NOT on PYTHONPATH: these wheels ship a real
-        # nvidia/__init__.py, so an overlay copy would shadow nvidia.cublas and
-        # nvidia.nccl along with it.
-        "SINGULARITYENV_LD_LIBRARY_PATH": str(runtime.cudnn_overlay),
-        # XLA JIT needs ptxas and nvvm/libdevice; the image's only copy is
-        # vendored inside triton, where XLA does not look.
-        "SINGULARITYENV_XLA_FLAGS": (
-            f"--xla_gpu_cuda_data_dir={runtime.cuda_nvcc_overlay}"
-        ),
-        "SINGULARITYENV_PATH": f"{runtime.cuda_nvcc_overlay}/bin:{CONTAINER_PATH_TAIL}",
+        # Refuse a CPU-only image or unavailable GPU rather than silently
+        # running the AF2 evaluation stage on CPU.
+        "SINGULARITYENV_JAX_PLATFORMS": "cuda",
         # The host's RHEL CA path does not exist inside this Ubuntu image.
         "SINGULARITYENV_SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",
         "SINGULARITYENV_CURL_CA_BUNDLE": "/etc/ssl/certs/ca-certificates.crt",
     }
+    if runtime.jax_plugin_overlay is not None:
+        # The configuration requires the complete trio. cuDNN belongs on the
+        # loader path, never PYTHONPATH, where it would shadow nvidia.* wheels.
+        environment.update({
+            "SINGULARITYENV_PYTHONPATH": str(runtime.jax_plugin_overlay),
+            "SINGULARITYENV_LD_LIBRARY_PATH": str(runtime.cudnn_overlay),
+            "SINGULARITYENV_XLA_FLAGS": f"--xla_gpu_cuda_data_dir={runtime.cuda_nvcc_overlay}",
+            "SINGULARITYENV_PATH": f"{runtime.cuda_nvcc_overlay}/bin:{CONTAINER_PATH_TAIL}",
+        })
     # `--cleanenv` drops the variable Slurm sets to name the allocated device,
     # so forward it explicitly rather than let the container guess. Read here
     # rather than at planning because the allocation only exists now.

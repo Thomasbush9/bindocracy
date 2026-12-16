@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a17 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a18 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -16,14 +16,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a17-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a18-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a17-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a18-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -53,8 +53,9 @@ category. Select a tool to see its description, upstream links, CPU RAM, GPU VRA
 storage requirements (including explicit unknowns), installation methods and
 registration health. Choose **existing** to link assets or **install** to acquire
 them. Setup asks for missing asset paths and provenance instead of requiring
-manual YAML repairs. Plugins without an acquisition recipe are clearly marked;
-their presence does not mean an installer exists.
+manual YAML repairs. Every model-backed tool has a source-build option; the
+function runner and optimizer are bundled adapters, not separate model installs.
+Model weights with restricted access still require the user's authorization.
 
 For an optional full-screen interface, use:
 
@@ -119,8 +120,8 @@ Discovery is bounded to these declared locations, not a recursive filesystem sea
 
 A recognized filename is **not** proof of runtime compatibility. Unsupported
 images are not automatically assigned a plugin. In particular, `rfd.sif` is the
-legacy RFdiffusion image, **not RFD4**. Tools marked link-only have no automatic
-installer shipped; their external weights or binary libraries must already exist.
+legacy RFdiffusion image, **not RFD4**. A **link existing** option registers assets
+you already have; select **Install new** to use that tool's source-build recipe.
 Bundled scripts do not make an arbitrary upstream image compatible: its executable
 paths, model APIs and runtime libraries must match the selected adapter.
 Bundled defaults are starting configurations, not evidence of binder quality.
@@ -229,6 +230,59 @@ controller account/partition, never the GPU worker QoS. Override with
 `--build-cpus`, `--build-memory-gb`, and `--build-walltime` when required by a tool
 or site. Build requests, results and logs live under
 `PROJECT/.bindocracy/installations/`. There is no login-node build fallback.
+
+### Source-build coverage
+
+All model-backed tools have a shipped installer. A recipe defines a supported
+installation path; it is **not** evidence that a build or inference has passed on
+your hardware. `tools-catalog RECIPE --definition` shows the exact source,
+container definition, assets, licenses and required inputs.
+
+| Tool | Fresh-install recipe | Additional requirements |
+| --- | --- | --- |
+| RFD4-Proteina | `rfd4-cu13` | CUDA 13-compatible runtime driver; public image download also available as `rfd4-cu13-runtime` |
+| BindCraft 2 | `bindcraft2-cu13` | CUDA 13-compatible driver; hosting-restricted source license approval |
+| BoltzGen | `boltzgen-source` | Downloads embedded public model assets during the build |
+| FreeBindCraft | `freebindcraft-cu12` | Public AF2 parameters; no PyRosetta credentials |
+| Genie 3 | `genie3-cu12` | Self-contained JAX CUDA runtime; no external overlays for this image |
+| Mosaic design | `mosaic-boltz2` | Boltz2/ProteinMPNN design backend; not every upstream Mosaic backend |
+| Protein Hunter | `protein_hunter-source` | Boltz/Chai design runtime; optional AF3/PyRosetta validation is excluded |
+| Proteina Complexa | `proteina_complexa-source` | NVIDIA and third-party model terms approval |
+| PXDesign | `pxdesign-source` | Public embedded inference weights |
+| Structure scorer | `scorer-mosaic-boltz2` | Boltz2 scoring backend |
+| Chai-1 | `chai1-0.6.1-source` | Public assets embedded for offline scoring |
+| AlphaFold 3 | `af3-source` | Separately authorized `af3.bin.zst` weights; never embedded or redistributed |
+| OpenFold 3 | `of3_upstream-0.4.5` | Public preview2 checkpoint; not OpenBind |
+
+AlphaFold 3 and OpenFold 3 also require a writable `runtime.work_root`.
+Setup prompts for it; with the CLI, supply
+`--set runtime.work_root=/your/project/.bindocracy/work/TOOL`.
+License acceptance does not supply AlphaFold 3 weights or grant access to them.
+
+Builds fetch pinned source revisions and run container import checks. They need
+outbound network access, a usable Singularity/Apptainer build configuration and
+substantial disk space. CPU RAM, walltime and storage minima are not qualified
+unless the catalog explicitly reports evidence. The default two-hour build
+allocation may be insufficient for large environments; choose resources in
+**Advanced settings** or with the build flags below. Do not substitute a GPU
+partition for a CPU build allocation.
+
+For example, inspect and then request a new BoltzGen installation:
+
+```bash
+bindocracy tools-catalog boltzgen-source --definition
+bindocracy tools-install boltzgen-source --allow-build --fakeroot \
+  --build-cpus 8 --build-memory-gb 64 --build-walltime 12:00:00
+bindocracy tools-list
+bindocracy check-install
+```
+
+Those resource values are an initial allocation choice, **not measured minima**.
+An installation failure leaves the existing project registration unchanged;
+the command reports its build log. Re-run the same command after addressing the
+reported prerequisite. A completed installation records its source, assets and
+image hashes in a receipt. Linking an existing image remains available and does
+not rebuild it.
 
 ### Link or install tools
 
@@ -414,7 +468,12 @@ assets, bindings and optional runtime settings.
 | `local` | Asset ID and kind (`sif`, `file`, or `directory`); explicit `--asset` or optional relative `locations` for directory discovery |
 | `download` | ID, kind, relative destination `path`, HTTPS `url`, SHA-256; optional `executable: true` for a trusted wrapper |
 | `archive` | ID, directory destination `path`, HTTPS tar `url`, SHA-256, required `strip_prefix`, `max_files`, and `max_bytes` |
-| `build` | ID, SIF destination `path`, HTTPS `repository`, full commit `revision`, relative `definition`; optional inline `definition_contents` creates a new file there in the private checkout, never overwriting source files |
+| `build` | ID, SIF destination `path`, HTTPS `repository`, full commit `revision`, relative `definition`; optional inline `definition_contents` and `build_files` supply packaged build inputs without overwriting source files |
+
+`build_files` maps relative checkout destinations to resources bundled in the
+Bindocracy package. Build receipts include their content hashes. Existing paths,
+symlink parents, traversal and `.git` destinations are rejected; recipes cannot
+copy arbitrary host files into a build.
 
 For archives, `max_files` bounds both tar members and materialized files/directories,
 including implicit parent directories. `max_bytes` bounds regular-file content

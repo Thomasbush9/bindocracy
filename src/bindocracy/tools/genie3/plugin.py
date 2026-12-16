@@ -93,10 +93,8 @@ class Genie3Plugin(ToolPlugin):
                 "backbones_per_task": sampling.backbones_per_job,
                 "sequences_per_backbone": preflight.sequences_per_backbone,
                 "seed_base": sampling.seed_base,
-                # The image alone no longer determines the result: without
-                # these the AF2 stage silently runs on the CPU. Recorded by
-                # package version as well as by path, because a path says
-                # where a build was, not which build it was.
+                # Legacy overlays change the runtime independently of the
+                # image; record their versions, not just their locations.
                 "jax_overlays": _overlays(loaded.model.runtime),
             },
         )
@@ -118,4 +116,5 @@ def _overlays(runtime: Any) -> dict[str, dict[str, Any]]:
             ("cudnn", runtime.cudnn_overlay),
             ("cuda_nvcc", runtime.cuda_nvcc_overlay),
         )
+        if path is not None
     }

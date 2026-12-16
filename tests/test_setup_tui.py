@@ -10,7 +10,7 @@ import pytest
 import yaml
 from test_provisioning import SIF
 from test_provisioning import project as project  # noqa: PLC0414 -- expose pytest fixture
-from textual.widgets import Checkbox, Collapsible, DataTable, Input, Select, Static
+from textual.widgets import Checkbox, Collapsible, Input, Select, Static
 
 from bindocracy.onboarding.project import load_project
 from bindocracy.provisioning import tui
@@ -155,9 +155,9 @@ def test_search_navigation_and_single_primary_action(project, size):
             assert "checkpoint" in str(app.query_one("#checklist", Static).render()).lower()
             await pilot.press("escape")
             assert app.step == "browse"
-            set_input(app, "search", "chai")
+            set_input(app, "search", "chai1")
             await pilot.pause()
-            assert app.query_one("#tool-table", DataTable).row_count == 1
+            assert app.selected_tool == "chai1"
             set_input(app, "search", "no-such-tool")
             await pilot.pause()
             assert app.query_one("#choose-tool").disabled
@@ -192,9 +192,9 @@ def test_shared_directory_links_boltzgen_without_custom_recipe(project, tmp_path
             await press_button(app, pilot, "choose-tool")
             app.query_one("#mode", Select).value = "install"
             await pilot.pause()
-            assert app.recipe is None
-            assert "No automatic installer" in str(app.query_one("#requirements-help", Static).render())
-            assert not app.query_one("#preview-inputs").display
+            assert app.recipe is not None
+            assert any(asset.type == "build" for asset in app.recipe.assets)
+            assert app.query_one("#preview-inputs").display
 
     asyncio.run(exercise())
 

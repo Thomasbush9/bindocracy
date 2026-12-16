@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from bindocracy.config.models import ConfigModel, ToolConfig
 
@@ -52,17 +52,22 @@ class Genie3SamplingConfig(ConfigModel):
 
 class Genie3RuntimeConfig(ConfigModel):
     container: Path
-    # genie3.sif ships jax/jaxlib 0.6.2 with no CUDA plugin, so without these
-    # three the AF2 evaluation stage runs on the CPU and never finishes, with
-    # no error at all. Preflight asserts each one, and they are recorded per
-    # run because the image alone no longer determines the result.
-    # See docs/known-issues.md section 2.3.
-    jax_plugin_overlay: Path
-    cudnn_overlay: Path
-    cuda_nvcc_overlay: Path
+    # Older linked images need all three CUDA overlays. New built images carry
+    # these dependencies themselves; supplied overlays are still validated and
+    # recorded because they change the runtime independently of the image.
+    jax_plugin_overlay: Path | None = None
+    cudnn_overlay: Path | None = None
+    cuda_nvcc_overlay: Path | None = None
     # Node-local scratch root. TMPDIR must NOT be on Lustre; see
     # docs/known-issues.md section 2.1.
     node_tmp_root: Path = Path("/tmp")
+
+    @model_validator(mode="after")
+    def complete_overlays(self) -> Genie3RuntimeConfig:
+        overlays = (self.jax_plugin_overlay, self.cudnn_overlay, self.cuda_nvcc_overlay)
+        if any(path is not None for path in overlays) and any(path is None for path in overlays):
+            raise ValueError("Genie3 legacy CUDA overlays require all three paths, or none for a self-contained image")
+        return self
 
 
 class Genie3Config(ToolConfig):

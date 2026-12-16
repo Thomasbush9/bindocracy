@@ -6,9 +6,9 @@ Three of these checks exist because the failure they prevent is silent:
   its chains renamed by whatever built it. It can drift away from the campaign
   target while every other check passes, and the run then designs against the
   wrong protein and looks entirely normal. Same class as BoltzGen's spec check.
-* The **JAX overlays** are the difference between an AF2 evaluation stage that
-  runs on the GPU and one that runs on the CPU forever without erroring. The
-  benchmark lost a whole job to this. See docs/known-issues.md section 2.3.
+* Older linked images require **JAX overlays** for GPU AF2 evaluation. Supplied
+  overlays must be complete; self-contained images carry the same dependencies
+  internally. Launch requires the CUDA backend rather than silently using CPU.
 * **`folding.mode: msa`** calls the ColabFold server, which a compute node
   cannot reach.
 
@@ -172,7 +172,8 @@ def _require_overlays(genie3: Genie3Config) -> None:
     missing = [
         f"{field}: {getattr(genie3.runtime, field) / marker} does not exist"
         for field, marker in OVERLAY_MARKERS.items()
-        if not (getattr(genie3.runtime, field) / marker).exists()
+        if getattr(genie3.runtime, field) is not None
+        and not (getattr(genie3.runtime, field) / marker).exists()
     ]
     if missing:
         raise ConfigPreflightError(

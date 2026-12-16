@@ -1,0 +1,246 @@
+schema_version: 1
+id: protein_hunter-source
+version: cu128-a3e048e9-1
+tool: protein_hunter
+description: Build Protein-Hunter Boltz and Chai design pipelines with Boltz2, Chai/ESM and all LigandMPNN
+  model families embedded; install the bundled offline-MSA Boltz driver. Requires x86_64 Linux, network
+  access, permitted Singularity/Apptainer builds and roughly 80 GB temporary space (planning estimate, not a measured minimum). Runtime requires
+  an NVIDIA GPU with a CUDA-12.8-compatible driver. AlphaFold3 validation and PyRosetta are not part of
+  this runtime or Bindocracy generator adapter; requests for AF3 validation fail explicitly.
+license:
+  name: Upstream declares MIT; bundled model licenses apply separately
+  url: https://github.com/yehlincho/Protein-Hunter/tree/a3e048e96c93953f022d15a4d35cd744b7e39e41
+  acceptance_required: false
+  notes: The pinned Protein-Hunter README declares MIT but does not include a top-level LICENSE file;
+    verify upstream authorization before redistribution. Boltz, Chai, ESM and LigandMPNN retain their
+    respective terms. No AlphaFold3 weights or PyRosetta are distributed.
+source:
+  url: https://github.com/yehlincho/Protein-Hunter
+  revision: a3e048e96c93953f022d15a4d35cd744b7e39e41
+  evidence: Public commit confirmed through GitHub; pinned checkout files supply the source. Inline definition
+    adapts the production CUDA-12 build, embeds model downloads and validates actual imports and required
+    artifacts. No local checkout additions are required.
+assets:
+- id: image
+  type: build
+  kind: sif
+  path: protein_hunter.sif
+  repository: https://github.com/yehlincho/Protein-Hunter.git
+  revision: a3e048e96c93953f022d15a4d35cd744b7e39e41
+  definition: .bindocracy-build/protein_hunter.def
+  definition_contents: |
+    Bootstrap: docker
+    From: condaforge/miniforge3:26.3.2-3
+
+    %labels
+        SourceRevision a3e048e96c93953f022d15a4d35cd744b7e39e41
+        Author Protein-Hunter
+        Description "Protein-Hunter Boltz/Chai design environment (AF3 excluded)"
+        PythonVersion 3.10
+        PyTorchVersion 2.7.1
+        CUDAWheelVersion 12.8
+        AlphaFold3 "Excluded"
+        PyRosetta "Excluded with AlphaFold3 validation"
+
+    %files
+        boltz_ph                 /opt/protein-hunter/boltz_ph
+        chai_ph                  /opt/protein-hunter/chai_ph
+        LigandMPNN               /opt/protein-hunter/LigandMPNN
+        utils/__init__.py        /opt/protein-hunter/utils/__init__.py
+        utils/convert.py         /opt/protein-hunter/utils/convert.py
+        utils/metrics.py         /opt/protein-hunter/utils/metrics.py
+        example                  /opt/protein-hunter/example
+        README.md                /opt/protein-hunter/README.md
+        protein_hunter.png       /opt/protein-hunter/protein_hunter.png
+
+    %post
+        set -eu
+
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update
+        apt-get install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            git \
+            libgomp1 \
+            wget
+        apt-get clean
+        rm -rf /var/lib/apt/lists/*
+
+        conda create --name proteinhunter python=3.10 pip git -y
+        PYTHON=/opt/conda/envs/proteinhunter/bin/python
+
+        printf '%s\n' \
+            'torch==2.7.1' \
+            'torchvision==0.22.1' \
+            'numpy==1.26.4' \
+            'numba==0.61.0' \
+            'typer>=0.15.2,<0.16.0' \
+            > /opt/protein-hunter/pip-constraints.txt
+        export PIP_CONSTRAINT=/opt/protein-hunter/pip-constraints.txt
+
+        "$PYTHON" -m pip install --no-cache-dir --upgrade pip setuptools wheel
+
+        "$PYTHON" -m pip install --no-cache-dir \
+            torch==2.7.1 \
+            torchvision==0.22.1 \
+            --index-url https://download.pytorch.org/whl/cu128
+
+        "$PYTHON" -m pip install --no-cache-dir --no-build-isolation \
+            -e /opt/protein-hunter/boltz_ph
+
+        "$PYTHON" -m pip install --no-cache-dir \
+            ipykernel \
+            logmd==0.1.45 \
+            matplotlib \
+            ml_collections \
+            "numpy==1.26.4" \
+            "numba==0.61.0" \
+            prody \
+            py2Dmol \
+            py3Dmol \
+            pypdb \
+            requests \
+            seaborn \
+            tqdm
+
+        "$PYTHON" -m pip install --no-cache-dir --no-deps \
+            git+https://github.com/sokrypton/chai-lab.git@e0b45d4786bf4e64309ab86b67c87971b6998775
+        "$PYTHON" -m pip install --no-cache-dir \
+            antipickle==0.2.0 \
+            beartype \
+            "biopython>=1.83" \
+            equinox \
+            "gemmi~=0.6.3" \
+            ihm \
+            "jaxtyping>=0.2.25" \
+            "modelcif>=1.0" \
+            mypy_extensions \
+            "pandera>=0.24" \
+            "rdkit~=2024.9.5" \
+            tmtools \
+            typeguard \
+            typing_inspect \
+            wadler_lindig
+
+        "$PYTHON" -c \
+            "from importlib.metadata import version; import numpy, torch; assert torch.__version__.startswith('2.7.1'), torch.__version__; assert torch.version.cuda == '12.8', torch.version.cuda; assert numpy.__version__ == '1.26.4', numpy.__version__; assert version('typer').startswith('0.15.'), version('typer')"
+
+        sed -i \
+            's|LigandMPNNWrapper("./LigandMPNN/run.py")|LigandMPNNWrapper("/opt/protein-hunter/LigandMPNN/run.py", python="/opt/conda/envs/proteinhunter/bin/python")|' \
+            /opt/protein-hunter/boltz_ph/pipeline.py
+        sed -i \
+            's|designer = LigandMPNNWrapper()|designer = LigandMPNNWrapper("/opt/protein-hunter/LigandMPNN/run.py", python="/opt/conda/envs/proteinhunter/bin/python")|' \
+            /opt/protein-hunter/chai_ph/pipeline.py
+
+        sed -i \
+            's|default="~/.boltz/boltz2_conf.ckpt"|default="/opt/protein-hunter/models/boltz/boltz2_conf.ckpt"|' \
+            /opt/protein-hunter/boltz_ph/design.py
+        sed -i \
+            's|default="~/.boltz/mols"|default="/opt/protein-hunter/models/boltz/mols"|' \
+            /opt/protein-hunter/boltz_ph/design.py
+
+        export PYTHONPATH=/opt/protein-hunter:/opt/protein-hunter/LigandMPNN
+
+        mkdir -p /opt/protein-hunter/models/boltz
+        BOLTZ_CACHE=/opt/protein-hunter/models/boltz "$PYTHON" -c \
+            "from pathlib import Path; from boltz.main import download_boltz2; cache=Path('/opt/protein-hunter/models/boltz'); cache.mkdir(parents=True, exist_ok=True); download_boltz2(cache)"
+
+        cd /opt/protein-hunter/LigandMPNN
+        bash -e get_model_params.sh /opt/protein-hunter/LigandMPNN/model_params
+
+        mkdir -p /opt/protein-hunter/models/chai
+        CHAI_DOWNLOADS_DIR=/opt/protein-hunter/models/chai "$PYTHON" -c \
+            "from chai_lab.utils.paths import cached_conformers, chai1_component, download_if_not_exists, downloads_path; from chai_lab.data.dataset.embeddings.esm import ESM_URL; keys=('feature_embedding.pt','token_embedder.pt','trunk.pt','diffusion_module.pt','confidence_head.pt','bond_loss_input_proj.pt'); cached_conformers.get_path(); [chai1_component(key) for key in keys]; download_if_not_exists(ESM_URL, downloads_path / 'esm/traced_sdpa_esm2_t36_3B_UR50D_fp16.pt')"
+
+        find /opt/protein-hunter -type d -name __pycache__ -prune -exec rm -rf '{}' +
+
+        "$PYTHON" -c \
+            "import torch; assert torch.__version__.startswith('2.7.1'), torch.__version__; assert torch.version.cuda == '12.8', torch.version.cuda"
+        cd /opt/protein-hunter
+        "$PYTHON" /opt/protein-hunter/boltz_ph/design.py --help >/dev/null
+        "$PYTHON" /opt/protein-hunter/chai_ph/design.py --help >/dev/null
+
+    %environment
+        export PATH=/opt/conda/envs/proteinhunter/bin:/opt/conda/bin:${PATH}
+        export LD_LIBRARY_PATH=/opt/conda/envs/proteinhunter/lib:${LD_LIBRARY_PATH:-}
+        export LIBRARY_PATH=/opt/conda/envs/proteinhunter/lib:${LIBRARY_PATH:-}
+        export PYTHONPATH=/opt/protein-hunter:/opt/protein-hunter/LigandMPNN:${PYTHONPATH:-}
+        export PYTHONNOUSERSITE=1
+
+        export BOLTZ_CACHE=/opt/protein-hunter/models/boltz
+        export CHAI_DOWNLOADS_DIR=/opt/protein-hunter/models/chai
+        export PROTEIN_HUNTER_RUNTIME_CACHE=${PROTEIN_HUNTER_RUNTIME_CACHE:-${TMPDIR:-/tmp}/protein-hunter-cache}
+        export XDG_CACHE_HOME=${PROTEIN_HUNTER_RUNTIME_CACHE}/xdg
+        export HF_HOME=${PROTEIN_HUNTER_RUNTIME_CACHE}/huggingface
+        export TORCH_HOME=${PROTEIN_HUNTER_RUNTIME_CACHE}/torch
+
+    %runscript
+        set -eu
+
+        mkdir -p "$XDG_CACHE_HOME" "$HF_HOME" "$TORCH_HOME"
+
+        for argument in "$@"; do
+            if [ "$argument" = "--use_alphafold3_validation" ]; then
+                echo "AlphaFold3 validation is not included in this image." >&2
+                exit 2
+            fi
+        done
+
+        case "${1:-}" in
+            boltz)
+                shift
+                exec /opt/conda/envs/proteinhunter/bin/python \
+                    /opt/protein-hunter/boltz_ph/design.py "$@"
+                ;;
+            chai)
+                shift
+                exec /opt/conda/envs/proteinhunter/bin/python \
+                    /opt/protein-hunter/chai_ph/design.py "$@"
+                ;;
+            python)
+                shift
+                exec /opt/conda/envs/proteinhunter/bin/python "$@"
+                ;;
+            ""|-h|--help)
+                echo "Usage: singularity run --nv protein_hunter.sif {boltz|chai|python} [arguments]"
+                echo "Run from a writable directory; relative results are created there."
+                ;;
+            *)
+                echo "Unknown mode '$1'. Expected boltz, chai, or python." >&2
+                exit 2
+                ;;
+        esac
+
+    %test
+        set -eu
+        export PYTHONPATH=/opt/protein-hunter:/opt/protein-hunter/LigandMPNN
+        export CHAI_DOWNLOADS_DIR=/opt/protein-hunter/models/chai
+
+        /opt/conda/envs/proteinhunter/bin/python -c \
+            "from importlib.metadata import version; import numpy, torch; assert torch.__version__.startswith('2.7.1'), torch.__version__; assert torch.version.cuda == '12.8', torch.version.cuda; assert numpy.__version__ == '1.26.4', numpy.__version__; assert version('typer').startswith('0.15.'), version('typer')"
+        /opt/conda/envs/proteinhunter/bin/python \
+            /opt/protein-hunter/boltz_ph/design.py --help >/dev/null
+        /opt/conda/envs/proteinhunter/bin/python \
+            /opt/protein-hunter/chai_ph/design.py --help >/dev/null
+
+        test -s /opt/protein-hunter/models/boltz/boltz2_conf.ckpt
+        test -d /opt/protein-hunter/models/boltz/mols
+        test -s /opt/protein-hunter/LigandMPNN/model_params/proteinmpnn_v_48_020.pt
+        test -s /opt/protein-hunter/LigandMPNN/model_params/ligandmpnn_v_32_010_25.pt
+        test -s /opt/protein-hunter/models/chai/conformers_v1.apkl
+        for component in feature_embedding token_embedder trunk diffusion_module confidence_head bond_loss_input_proj; do
+            test -s "/opt/protein-hunter/models/chai/models_v2/${component}.pt"
+        done
+        test -s /opt/protein-hunter/models/chai/esm/traced_sdpa_esm2_t36_3B_UR50D_fp16.pt
+
+    %help
+        Build Protein-Hunter Boltz and Chai design pipelines with Boltz2, Chai/ESM and all LigandMPNN model families embedded; install the bundled offline-MSA Boltz driver. Requires x86_64 Linux, network access, permitted Singularity/Apptainer builds and roughly 80 GB temporary space (planning estimate, not a measured minimum). Runtime requires an NVIDIA GPU with a CUDA-12.8-compatible driver. AlphaFold3 validation and PyRosetta are not part of this runtime or Bindocracy generator adapter; requests for AF3 validation fail explicitly.
+- id: driver
+  type: local
+  kind: file
+  bundled: drivers/protein_hunter/run_boltz_design.py
+  locations: []
+bindings:
+  runtime.container: image
+  driver.script: driver

@@ -1,0 +1,254 @@
+schema_version: 1
+id: boltzgen-source
+version: 0.3.2-cu128-a3149cf1-1
+tool: boltzgen
+description: Build BoltzGen 0.3.2 with all design, inverse-folding, Boltz2 confidence/affinity checkpoints
+  and molecular data embedded. Requires an x86_64 Linux build host with network access, permitted Singularity/Apptainer
+  builds and roughly 60 GB temporary space (planning estimate, not a measured minimum). Runtime requires an NVIDIA GPU and a CUDA-12.8-compatible
+  driver; weights are offline by default.
+license:
+  name: MIT; dependencies retain their upstream terms
+  url: https://github.com/HannesStark/boltzgen/tree/a3149cf18eeb58648d1abbb27539bd73f746cdda
+  acceptance_required: false
+  notes: BoltzGen code and weights are MIT licensed. NVIDIA CUDA container and dependent models retain
+    their respective licenses.
+source:
+  url: https://github.com/HannesStark/boltzgen
+  revision: a3149cf18eeb58648d1abbb27539bd73f746cdda
+  evidence: Public commit confirmed through GitHub; pinned checkout files supply the source. Inline definition
+    adapts the production CUDA-12 build, embeds model downloads and validates actual imports and required
+    artifacts. No local checkout additions are required.
+assets:
+- id: image
+  type: build
+  kind: sif
+  path: boltzgen.sif
+  repository: https://github.com/HannesStark/boltzgen.git
+  revision: a3149cf18eeb58648d1abbb27539bd73f746cdda
+  definition: .bindocracy-build/boltzgen.def
+  definition_contents: |
+    Bootstrap: docker
+    From: nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
+
+    %labels
+        SourceRevision a3149cf18eeb58648d1abbb27539bd73f746cdda
+        Upstream               https://github.com/HannesStark/boltzgen
+        BoltzGenVersion        0.3.2
+        PythonVersion          3.11
+        PyTorchVersion         2.7.1
+        PyTorchCUDAWheel       12.8
+        CUDAContainerVersion   12.8.1
+        CUDAFamily             12-only
+        ModelWeights           Embedded
+
+    %files
+        pyproject.toml       /opt/boltzgen/pyproject.toml
+        src                  /opt/boltzgen/src
+        example              /opt/boltzgen/example
+        README.md            /opt/boltzgen/README.md
+        PYPI_DESCRIPTION.md  /opt/boltzgen/PYPI_DESCRIPTION.md
+        LICENSE              /opt/boltzgen/LICENSE
+
+    %post
+        set -eux
+        export DEBIAN_FRONTEND=noninteractive
+
+        APP=/opt/boltzgen
+        VENV=/opt/boltzgen-venv
+        MODEL_CACHE=${APP}/model-cache
+
+        apt-get update
+        apt-get install -y --no-install-recommends \
+            ca-certificates \
+            software-properties-common \
+            curl
+        add-apt-repository -y ppa:deadsnakes/ppa
+        apt-get update
+        apt-get install -y --no-install-recommends \
+            python3.11 \
+            python3.11-dev \
+            python3.11-venv \
+            build-essential \
+            git \
+            cmake \
+            pkg-config \
+            libffi-dev \
+            libssl-dev \
+            libxml2-dev \
+            libxslt1-dev \
+            libgl1 \
+            libglib2.0-0 \
+            libgomp1 \
+            libhdf5-dev \
+            libboost-all-dev
+        apt-get clean
+        rm -rf /var/lib/apt/lists/*
+
+        python3.11 -m venv ${VENV}
+        PYTHON=${VENV}/bin/python
+        ${PYTHON} -m pip install --no-cache-dir --upgrade pip setuptools wheel
+
+        printf '%s\n' \
+            'torch==2.7.1' \
+            'numpy==2.0.2' \
+            'numba==0.61.0' \
+            'cuequivariance==0.5.0' \
+            'cuequivariance-ops-cu12==0.5.0' \
+            'cuequivariance-ops-torch-cu12==0.5.0' \
+            'cuequivariance-torch==0.5.0' \
+            > ${APP}/pip-constraints.txt
+        export PIP_CONSTRAINT=${APP}/pip-constraints.txt
+
+        ${PYTHON} -m pip install --no-cache-dir \
+            torch==2.7.1 \
+            --index-url https://download.pytorch.org/whl/cu128
+
+        ${PYTHON} -m pip install --no-cache-dir \
+            cuequivariance==0.5.0 \
+            cuequivariance-ops-cu12==0.5.0 \
+            cuequivariance-ops-torch-cu12==0.5.0 \
+            cuequivariance-torch==0.5.0
+        ${PYTHON} -m pip install --no-cache-dir -e "${APP}"
+        ${PYTHON} -m pip check
+
+        ${PYTHON} - <<'PYEOF'
+    from importlib.metadata import distributions, version
+
+    import numba
+    import numpy
+    import torch
+
+    expected = {
+        "torch": "2.7.1",
+        "numpy": "2.0.2",
+        "numba": "0.61.0",
+        "cuequivariance": "0.5.0",
+        "cuequivariance-ops-cu12": "0.5.0",
+        "cuequivariance-ops-torch-cu12": "0.5.0",
+        "cuequivariance-torch": "0.5.0",
+    }
+    for package, wanted in expected.items():
+        actual = version(package).split("+")[0]
+        assert actual == wanted, f"{package} is {actual}, expected {wanted}"
+
+    assert torch.version.cuda == "12.8", torch.version.cuda
+    assert numpy.__version__ == "2.0.2", numpy.__version__
+    assert numba.__version__ == "0.61.0", numba.__version__
+
+    names = {
+        (dist.metadata.get("Name") or "").lower().replace("_", "-")
+        for dist in distributions()
+    }
+    assert "cuequivariance-ops-cu12" in names
+    assert "cuequivariance-ops-torch-cu12" in names
+    assert "nvidia-cuda-runtime-cu12" in names
+    cuda13 = sorted(
+        name for name in names
+        if "cuda13" in name or name.endswith("-cu13") or "-cu13-" in name
+    )
+    assert not cuda13, "CUDA 13 packages leaked into the image: " + ", ".join(cuda13)
+    print(f"OK: torch {torch.__version__}, CUDA {torch.version.cuda}; CUDA-13 packages absent")
+    PYEOF
+
+        export PYTHONPATH=${APP}/src
+        ${PYTHON} -c "import boltzgen, cuequivariance_torch, pytorch_lightning"
+        ${VENV}/bin/boltzgen --help > /dev/null
+
+        mkdir -p ${MODEL_CACHE}/hub
+        export HF_HOME=${MODEL_CACHE}
+        export HF_HUB_CACHE=${MODEL_CACHE}/hub
+        ${VENV}/bin/boltzgen download all --force_download
+
+        ${PYTHON} - <<'PYEOF'
+    from pathlib import Path
+
+    root = Path("/opt/boltzgen/model-cache/hub")
+    expected = {
+        "boltzgen1_diverse.ckpt",
+        "boltzgen1_adherence.ckpt",
+        "boltzgen1_ifold.ckpt",
+        "boltz2_conf_final.ckpt",
+        "boltz2_aff.ckpt",
+        "mols.zip",
+    }
+    found = {path.name for path in root.rglob("*") if path.is_file() and path.stat().st_size > 0}
+    missing = sorted(expected - found)
+    assert not missing, "Missing embedded artifacts: " + ", ".join(missing)
+    print("OK: all BoltzGen model/data artifacts are embedded")
+    PYEOF
+        chmod -R a+rX ${APP} ${VENV}
+
+    %environment
+        export PATH=/opt/boltzgen-venv/bin:${PATH}
+        export PYTHONPATH=/opt/boltzgen/src
+        export PYTHONNOUSERSITE=1
+        export CUDA_HOME=/usr/local/cuda
+
+        export BOLTZGEN_MODEL_CACHE=${BOLTZGEN_MODEL_CACHE:-/opt/boltzgen/model-cache}
+        export HF_HOME=${BOLTZGEN_MODEL_CACHE}
+        export HF_HUB_CACHE=${BOLTZGEN_MODEL_CACHE}/hub
+        export HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
+
+        export BOLTZGEN_RUNTIME_CACHE=${BOLTZGEN_RUNTIME_CACHE:-${TMPDIR:-/tmp}/boltzgen-cache}
+        export XDG_CACHE_HOME=${BOLTZGEN_RUNTIME_CACHE}/xdg
+        export MPLCONFIGDIR=${BOLTZGEN_RUNTIME_CACHE}/matplotlib
+        export NUMBA_CACHE_DIR=${BOLTZGEN_RUNTIME_CACHE}/numba
+        export TORCH_HOME=${BOLTZGEN_RUNTIME_CACHE}/torch
+        export TORCH_EXTENSIONS_DIR=${BOLTZGEN_RUNTIME_CACHE}/torch-extensions
+
+    %runscript
+        set -eu
+        mkdir -p \
+            "${XDG_CACHE_HOME}" \
+            "${MPLCONFIGDIR}" \
+            "${NUMBA_CACHE_DIR}" \
+            "${TORCH_HOME}" \
+            "${TORCH_EXTENSIONS_DIR}"
+        exec /opt/boltzgen-venv/bin/boltzgen "$@"
+
+    %test
+        set -eu
+        export PYTHONPATH=/opt/boltzgen/src
+        export HF_HOME=/opt/boltzgen/model-cache
+        export HF_HUB_CACHE=/opt/boltzgen/model-cache/hub
+        export HF_HUB_OFFLINE=1
+
+        /opt/boltzgen-venv/bin/python - <<'PYEOF'
+    from importlib.metadata import distributions, version
+    from pathlib import Path
+
+    import torch
+
+    assert version("torch").split("+")[0] == "2.7.1"
+    assert torch.version.cuda == "12.8", torch.version.cuda
+    assert version("cuequivariance-ops-cu12") == "0.5.0"
+    assert version("cuequivariance-ops-torch-cu12") == "0.5.0"
+
+    names = {
+        (dist.metadata.get("Name") or "").lower().replace("_", "-")
+        for dist in distributions()
+    }
+    assert not [
+        name for name in names
+        if "cuda13" in name or name.endswith("-cu13") or "-cu13-" in name
+    ]
+
+    cache = Path("/opt/boltzgen/model-cache/hub")
+    for filename in (
+        "boltzgen1_diverse.ckpt",
+        "boltzgen1_adherence.ckpt",
+        "boltzgen1_ifold.ckpt",
+        "boltz2_conf_final.ckpt",
+        "boltz2_aff.ckpt",
+        "mols.zip",
+    ):
+        assert any(cache.rglob(filename)), filename
+    PYEOF
+        /opt/boltzgen-venv/bin/python -c \
+            "import boltzgen, cuequivariance_torch, pytorch_lightning"
+        /opt/boltzgen-venv/bin/boltzgen --help > /dev/null
+
+    %help
+        Build BoltzGen 0.3.2 with all design, inverse-folding, Boltz2 confidence/affinity checkpoints and molecular data embedded. Requires an x86_64 Linux build host with network access, permitted Singularity/Apptainer builds and roughly 60 GB temporary space (planning estimate, not a measured minimum). Runtime requires an NVIDIA GPU and a CUDA-12.8-compatible driver; weights are offline by default.
+bindings:
+  runtime.container: image

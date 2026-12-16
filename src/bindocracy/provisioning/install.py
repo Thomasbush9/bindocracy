@@ -21,6 +21,7 @@ import yaml
 
 from bindocracy import __version__
 from bindocracy.assets import _check_sif
+from bindocracy.paths import bundled_asset
 
 from .archives import directory_digest, extract_tar
 from .discovery import resolve_bundled_assets
@@ -144,6 +145,19 @@ def build(asset: BuildAsset, destination: Path, *, builder: str, fakeroot: bool)
         revision = _run([*git, "rev-parse", "HEAD"], cwd=checkout, env=env, capture=True)
         if revision != asset.revision:
             raise ValueError("Git checkout does not match the recipe revision")
+        for relative, resource in asset.build_files.items():
+            destination_file = checkout / relative
+            if (not destination_file.resolve().is_relative_to(checkout)
+                    or any(parent.is_symlink() for parent in destination_file.parents
+                           if parent.is_relative_to(checkout))):
+                raise ValueError("Bundled build files must not traverse checkout symlinks")
+            if os.path.lexists(destination_file):
+                raise ValueError("Bundled build file collides with an existing checkout path")
+            source = bundled_asset(resource)
+            destination_file.parent.mkdir(parents=True, exist_ok=True)
+            with source.open("rb") as reader, destination_file.open("xb") as writer:
+                shutil.copyfileobj(reader, writer)
+            destination_file.chmod(source.stat().st_mode & 0o777)
         definition = checkout / asset.definition
         if not definition.resolve().is_relative_to(checkout):
             raise ValueError("Build definition must be a file inside the pinned checkout")
@@ -307,6 +321,14 @@ def provision(recipe: Recipe, *, project_path: Path | None, local_assets: dict[s
     }
     if companion_digests:
         identity["companion_sha256"] = companion_digests
+    if building:
+        build_digests = {
+            asset.id: {destination: _companion_digest(bundled_asset(resource))
+                       for destination, resource in asset.build_files.items()}
+            for asset in recipe.assets if isinstance(asset, BuildAsset) and asset.build_files
+        }
+        if build_digests:
+            identity["build_files_sha256"] = build_digests
     fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     library = installation_root(project, root)
     target = managed_content(recipe, library).parent

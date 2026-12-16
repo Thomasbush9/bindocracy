@@ -1,0 +1,141 @@
+schema_version: 1
+id: of3_upstream-0.4.5
+version: 0.4.5-preview2-public1
+tool: of3_upstream
+description: Build the genuine upstream OpenFold3-preview2 CUDA 12 runtime from public release 0.4.5 and
+  install its 155k checkpoint (2.29 GB). Uses upstream frozen pixi dependencies, embeds a hash-verified
+  chemical dictionary, and keeps kernel caches writable outside the image. Requires x86_64 Linux, network
+  access to GitHub/Conda/PyPI/upstream S3, permitted Singularity/Apptainer builds, substantial CUDA build
+  scratch, and a compatible NVIDIA GPU at inference. This is not Mosaic jopenfold3 or the later OpenBind
+  model.
+license:
+  name: Apache-2.0 code and model weights; NVIDIA dependencies retain their terms
+  url: https://huggingface.co/OpenFold/OpenFold3
+  acceptance_required: false
+  notes: The upstream OpenFold model card declares Apache-2.0 for academic and commercial use. Checkpoint
+    is obtained from the public upstream S3 bucket used by setup_openfold, not the model-hub form. CUDA
+    and cuEquivariance components in the upstream environment retain NVIDIA terms; review those terms
+    before redistributing built images.
+source:
+  url: https://github.com/aqlaboratory/openfold-3
+  revision: a4b0803223f1c5048f8cbb0b6e9464da9d7724f0
+  evidence: Public 0.4.5 tag; docker/Dockerfile.pixi and frozen pixi.lock define the runtime. entry_points/parameters.py
+    maps preview2 155k to of3-p2-155k.pt in public openfold3-data S3. Checkpoint and CCD SHA256 values
+    were computed directly from HTTPS-acquired upstream S3 bytes.
+assets:
+- id: image
+  type: build
+  kind: sif
+  path: of3_upstream.sif
+  repository: https://github.com/aqlaboratory/openfold-3.git
+  revision: a4b0803223f1c5048f8cbb0b6e9464da9d7724f0
+  definition: bindocracy-build/of3_upstream.def
+  definition_contents: |
+    Bootstrap: docker
+    From: ubuntu:22.04
+
+    %labels
+        Upstream https://github.com/aqlaboratory/openfold-3
+        SourceRevision a4b0803223f1c5048f8cbb0b6e9464da9d7724f0
+        OpenFoldRelease 0.4.5
+        Model OpenFold3-preview2-155k
+        Environment openfold3-cuda12
+        WeightsPolicy ExternalSHA256VerifiedApache2
+
+    %files
+        openfold3 /opt/openfold3/openfold3
+        scripts /opt/openfold3/scripts
+        pyproject.toml /opt/openfold3/pyproject.toml
+        pixi.toml /opt/openfold3/pixi.toml
+        pixi.lock /opt/openfold3/pixi.lock
+        README.md /opt/openfold3/README.md
+        LICENSE /opt/openfold3/LICENSE
+
+    %post
+        set -eu
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update
+        apt-get install -y --no-install-recommends ca-certificates curl libaio-dev git
+        rm -rf /var/lib/apt/lists/*
+        # Follow the pinned upstream Dockerfile.pixi, installing into the full
+        # source tree so its editable package has all modules at build time.
+        curl -fsSL https://pixi.sh/install.sh -o /tmp/install-pixi.sh
+        PIXI_VERSION=v0.76.0 PIXI_HOME=/opt/pixi bash /tmp/install-pixi.sh
+        rm /tmp/install-pixi.sh
+        export PATH=/opt/pixi/bin:$PATH
+        export CONDA_OVERRIDE_CUDA=12.0
+        cd /opt/openfold3
+        pixi install --frozen -e openfold3-cuda12
+        pixi shell-hook -e openfold3-cuda12 -s bash > /opt/openfold3-activate.sh
+        # Biotite's package data is read-only at inference. Install the exact CCD
+        # served by upstream setup_openfold during build, not at first prediction.
+        curl -fsSL https://openfold3-data.s3.amazonaws.com/components.bcif -o /tmp/components.bcif
+        echo '473d845c8b250b188dbed9bf505ae206692a178a2a7c4869bf8f9de707ffcc0c  /tmp/components.bcif' | sha256sum --check
+        /opt/openfold3/.pixi/envs/openfold3-cuda12/bin/python - <<'PY'
+    from pathlib import Path
+    import shutil
+    import biotite.setup_ccd
+    shutil.copyfile('/tmp/components.bcif', biotite.setup_ccd.OUTPUT_CCD)
+    assert Path(biotite.setup_ccd.OUTPUT_CCD).stat().st_size == 63393643
+    PY
+        rm /tmp/components.bcif
+        mkdir -p /work
+        chmod 1777 /work
+        # Model parameters are a separately installed, hash-verified asset.
+        # Do not run setup_openfold here: it would fetch unpinned parameters.
+
+    %environment
+        . /opt/openfold3-activate.sh
+        export PYTHONNOUSERSITE=1
+        export PYTHONDONTWRITEBYTECODE=1
+        export PYTHONUNBUFFERED=1
+        export KMP_AFFINITY=none
+        export TORCH_CUDA_ARCH_LIST="8.0;8.6;9.0"
+        export HF_HUB_OFFLINE=1
+        export TRANSFORMERS_OFFLINE=1
+        # Upstream pixi activation points these at the immutable environment.
+        # Move writable caches to unique job-local temporary storage instead.
+        export OPENFOLD_CACHE=$(mktemp -d "${TMPDIR:-/tmp}/openfold3-XXXXXXXX")
+        export TRITON_CACHE_DIR="$OPENFOLD_CACHE/triton"
+        export TORCH_EXTENSIONS_DIR="$OPENFOLD_CACHE/torch_extensions"
+        export XDG_CACHE_HOME="$OPENFOLD_CACHE/xdg"
+        export MPLCONFIGDIR="$OPENFOLD_CACHE/matplotlib"
+        export LANG=C.UTF-8
+
+    %runscript
+        exec run_openfold "$@"
+
+    %test
+        set -eu
+        run_openfold predict --help
+        python3 - <<'PY'
+    from importlib.metadata import version
+    from pathlib import Path
+    import biotite.setup_ccd
+    from openfold3.entry_points.parameters import OPENFOLD_MODEL_CHECKPOINT_REGISTRY
+    assert OPENFOLD_MODEL_CHECKPOINT_REGISTRY['openfold3-p2-155k'].file_name == 'of3-p2-155k.pt'
+    assert Path(biotite.setup_ccd.OUTPUT_CCD).stat().st_size == 63393643
+    print('OpenFold3 source runtime and embedded CCD available; GPU inference is qualified separately')
+    PY
+
+    %help
+        Genuine upstream OpenFold3-preview2, release 0.4.5, frozen CUDA 12 environment.
+        Use the separately installed of3-p2-155k.pt checkpoint via --inference-ckpt-path.
+        Local MSA scoring disables MSA and template servers. GPU inference requires
+        a compatible NVIDIA driver and writable temporary storage for kernel caches.
+        Code/model weights are Apache-2.0; NVIDIA CUDA/cuEquivariance dependencies
+        retain their own terms. Later OpenBind weights are not substituted.
+- id: model
+  type: download
+  kind: file
+  path: models/of3-p2-155k.pt
+  url: https://openfold3-data.s3.amazonaws.com/openfold3-parameters/of3-p2-155k.pt
+  sha256: af09eac4f29cef856633af07558cb143226fe95ebbef2c20921769d4a5f4bee4
+- id: driver
+  type: local
+  kind: file
+  bundled: drivers/of3_upstream/score_of3.py
+bindings:
+  runtime.container: image
+  runtime.checkpoint: model
+  driver_script: driver

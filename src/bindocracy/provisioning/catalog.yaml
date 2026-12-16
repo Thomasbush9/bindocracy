@@ -44,61 +44,61 @@ tools:
     display_name: AlphaFold 3
     repository_url: https://github.com/google-deepmind/alphafold3
     documentation_url: https://github.com/google-deepmind/alphafold3#readme
-    description: Adapter for a separately supplied AlphaFold 3 runtime.
+    description: Predict complexes with AlphaFold 3; model weights require separate authorization.
   of3_upstream:
     category: Scoring
     display_name: OpenFold 3
     repository_url: https://github.com/aqlaboratory/openfold-3
     documentation_url: https://github.com/aqlaboratory/openfold-3#readme
-    description: Adapter for a separately supplied upstream OpenFold 3 runtime.
+    description: Predict complexes with the pinned upstream OpenFold 3 preview2 runtime.
   bindcraft2:
     category: Generation
     display_name: BindCraft 2
     repository_url: https://github.com/PacesaLab/BindCraft2
     documentation_url: https://github.com/PacesaLab/BindCraft2#readme
-    description: Adapter for a separately supplied BindCraft 2 runtime.
+    description: Design binders with BindCraft 2 and its CUDA 13 model runtime.
   boltzgen:
     category: Generation
     display_name: BoltzGen
     repository_url: https://github.com/HannesStark/boltzgen
     documentation_url: https://github.com/HannesStark/boltzgen#readme
-    description: Adapter for a separately supplied BoltzGen runtime.
+    description: Generate and evaluate binders with BoltzGen.
   freebindcraft:
     category: Generation
     display_name: FreeBindCraft
-    repository_url: https://github.com/proteininnovation/FreeBindCraft
-    documentation_url: https://github.com/proteininnovation/FreeBindCraft#readme
-    description: Adapter for a separately supplied FreeBindCraft runtime.
+    repository_url: https://github.com/cytokineking/FreeBindCraft
+    documentation_url: https://github.com/cytokineking/FreeBindCraft#readme
+    description: Design binders with the open-source FreeBindCraft workflow.
   genie3:
     category: Generation
     display_name: Genie 3
     repository_url: https://github.com/aqlaboratory/genie3
     documentation_url: https://github.com/aqlaboratory/genie3#readme
-    description: Adapter for a separately supplied Genie 3 runtime.
+    description: Generate binders with Genie 3 and GPU-enabled AlphaFold 2 validation.
   mosaic:
     category: Generation
     display_name: Mosaic
     repository_url: https://github.com/Thomasbush9/mosaic
     documentation_url: https://github.com/Thomasbush9/mosaic#readme
-    description: Design adapter for a separately supplied Mosaic runtime; the scoring recipe does not install this design plugin.
+    description: Design binders with Mosaic Boltz2, ProteinMPNN and sequence optimization; scoring has its own recipe.
   protein_hunter:
     category: Generation
     display_name: Protein Hunter
     repository_url: https://github.com/yehlincho/Protein-Hunter
     documentation_url: https://github.com/yehlincho/Protein-Hunter#readme
-    description: Adapter for a separately supplied Protein Hunter runtime.
+    description: Design binders with Protein-Hunter's Boltz and Chai workflow.
   proteina_complexa:
     category: Generation
     display_name: Proteina Complexa
-    repository_url: https://github.com/NVIDIA-Digital-Bio/proteina-complexa
-    documentation_url: https://github.com/NVIDIA-Digital-Bio/proteina-complexa#readme
-    description: Adapter for a separately supplied Proteina Complexa runtime.
+    repository_url: https://github.com/NVIDIA-BioNeMo/Proteina-Complexa
+    documentation_url: https://github.com/NVIDIA-BioNeMo/Proteina-Complexa#readme
+    description: Generate binder complexes with NVIDIA Proteina-Complexa.
   pxdesign:
     category: Generation
     display_name: PXDesign
     repository_url: https://github.com/bytedance/PXDesign
     documentation_url: https://github.com/bytedance/PXDesign#readme
-    description: Adapter for a separately supplied PXDesign runtime.
+    description: Generate binder structures with PXDesign.
   function:
     category: Utilities
     display_name: Function runner
@@ -108,6 +108,61 @@ tools:
     display_name: Optimizer
     description: Run configured optimization workflows through the bundled adapter.
 recipes:
+  bindcraft2-cu13:
+    tool: bindcraft2
+    display_name: BindCraft 2 — build CUDA 13 runtime
+    description: Build pinned source and embedded models. Requires a CUDA 13-compatible GPU driver and acceptance of hosting-restricted source terms.
+    install_methods: [build]
+  boltzgen-source:
+    tool: boltzgen
+    display_name: BoltzGen — build CUDA 12.8 runtime
+    description: Build pinned BoltzGen source and embed public model assets.
+    install_methods: [build]
+  freebindcraft-cu12:
+    tool: freebindcraft
+    display_name: FreeBindCraft — build CUDA 12 runtime
+    description: Build pinned source with public AF2 parameters and bundled launch profiles; no PyRosetta credentials required.
+    install_methods: [build, link]
+  genie3-cu12:
+    tool: genie3
+    display_name: Genie 3 — build self-contained CUDA 12 runtime
+    description: Build pinned source with model assets, JAX CUDA plugin, cuDNN and ptxas; no host overlays needed.
+    install_methods: [build, link]
+  mosaic-boltz2:
+    tool: mosaic
+    display_name: Mosaic — build Boltz2 design runtime
+    description: Build pinned Mosaic with Boltz2 and ProteinMPNN for binder design. Download Boltz2 assets; other Mosaic backends are not installed.
+    install_methods: [build, download, link]
+  protein_hunter-source:
+    tool: protein_hunter
+    display_name: Protein Hunter — build Boltz and Chai runtime
+    description: Build pinned source with public model assets and the bundled design driver; optional AF3 and PyRosetta validation are not installed.
+    install_methods: [build, link]
+  proteina_complexa-source:
+    tool: proteina_complexa
+    display_name: Proteina Complexa — build CUDA 12.6 runtime
+    description: Build pinned source with public checkpoints; requires acceptance of NVIDIA and third-party model terms.
+    install_methods: [build]
+  pxdesign-source:
+    tool: pxdesign
+    display_name: PXDesign — build CUDA 12.8 runtime
+    description: Build pinned source and embed the public PXDesign model assets; builds require substantial temporary disk space.
+    install_methods: [build]
+  chai1-0.6.1-source:
+    tool: chai1
+    display_name: Chai-1 0.6.1 — build offline runtime
+    description: Build pinned Chai-1 source and embed its public model assets for offline scoring.
+    install_methods: [build, link]
+  af3-source:
+    tool: af3
+    display_name: AlphaFold 3 — build runtime
+    description: Build pinned source. Authorized af3.bin.zst weights must be supplied separately and are never embedded or redistributed.
+    install_methods: [build, link]
+  of3_upstream-0.4.5:
+    tool: of3_upstream
+    display_name: OpenFold 3 — build preview2 runtime
+    description: Build upstream 0.4.5 with the public preview2 checkpoint; this is not the separate OpenBind model.
+    install_methods: [build, link]
   bindcraft2-local:
     tool: bindcraft2
     display_name: BindCraft 2 — link existing installation
@@ -183,5 +238,5 @@ recipes:
   chai1-0.6.1:
     tool: chai1
     display_name: Chai-1 0.6.1 — link offline image
-    description: Link a user-supplied offline image with embedded assets; no automatic public download or build recipe is provided.
+    description: Link an existing offline image with embedded assets; choose the source recipe to build a new image.
     install_methods: [link]

@@ -16,9 +16,9 @@ from bindocracy.tools.mosaic.preflight import _chain_residues
 runtime_fields = (
     RuntimeField("runtime.container", "file"),
     RuntimeField("driver.script", "file"),
-    RuntimeField("runtime.jax_plugin_overlay", "directory"),
-    RuntimeField("runtime.cudnn_overlay", "directory"),
-    RuntimeField("runtime.cuda_nvcc_overlay", "directory"),
+    RuntimeField("runtime.jax_plugin_overlay", "directory", required=False),
+    RuntimeField("runtime.cudnn_overlay", "directory", required=False),
+    RuntimeField("runtime.cuda_nvcc_overlay", "directory", required=False),
     RuntimeField("experiment.template", "file", required=False),
 )
 

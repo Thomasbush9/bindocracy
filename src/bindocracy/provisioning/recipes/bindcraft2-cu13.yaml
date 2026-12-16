@@ -1,0 +1,110 @@
+schema_version: 1
+id: bindcraft2-cu13
+version: d5bae16e-cu13-1
+tool: bindcraft2
+description: >-
+  Build BindCraft 2 from pinned public source with JAX CUDA 13, shipped
+  ProteinMPNN variants and downloaded AlphaFold 2 parameters inside the image.
+  Requires an x86-64 build host, network access, permitted Apptainer/Singularity
+  builds, and a CUDA 13-compatible NVIDIA driver and GPU at runtime.
+license:
+  name: BindCraft2 Source-Available License (Hosting-Restricted)
+  url: https://github.com/PacesaLab/BindCraft2/blob/d5bae16e9fee95f4c97fc16bc05dcbde4ccb885f/LICENSE
+  acceptance_required: true
+  notes: >-
+    Internal academic and commercial use is permitted. Providing third parties a
+    hosted service requires a separate written commercial license; naming restrictions
+    also apply. This is not the MIT license. AlphaFold 2 parameters are separately
+    licensed CC BY 4.0; ProteinMPNN and HyperMPNN retain their upstream terms.
+source:
+  url: https://github.com/PacesaLab/BindCraft2
+  revision: d5bae16e9fee95f4c97fc16bc05dcbde4ccb885f
+  evidence: >-
+    Public 1.0.1 source, cuda13 package extra and bindcraft fetch-weights command.
+    Inline definition adapts the production Ubuntu 24.04 editable-install recipe;
+    every copied source path is tracked in this revision.
+assets:
+  - id: image
+    type: build
+    kind: sif
+    path: bindcraft2.sif
+    repository: https://github.com/PacesaLab/BindCraft2.git
+    revision: d5bae16e9fee95f4c97fc16bc05dcbde4ccb885f
+    definition: containers/bindocracy-cu13.def
+    definition_contents: |
+      Bootstrap: docker
+      From: ubuntu:24.04
+
+      %labels
+          Upstream https://github.com/PacesaLab/BindCraft2
+          SourceRevision d5bae16e9fee95f4c97fc16bc05dcbde4ccb885f
+          PythonVersion 3.12
+          CUDAFamily 13
+          ModelWeights AlphaFold2-and-ProteinMPNN
+
+      %files
+          bindcraft /opt/bindcraft/bindcraft
+          settings /opt/bindcraft/settings
+          scaffolds /opt/bindcraft/scaffolds
+          examples /opt/bindcraft/examples
+          docs /opt/bindcraft/docs
+          pyproject.toml /opt/bindcraft/pyproject.toml
+          README.md /opt/bindcraft/README.md
+          LICENSE /opt/bindcraft/LICENSE
+
+      %post
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          export SSL_CERT_DIR=/etc/ssl/certs
+          export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates git procps python3 python3-dev python3-venv
+          rm -rf /var/lib/apt/lists/*
+          python3 -m venv /opt/bindcraft/.venv
+          export PATH=/opt/bindcraft/.venv/bin:$PATH
+          export PIP_NO_CACHE_DIR=1
+          cd /
+          # Editable installation keeps the root-level settings and scaffolds
+          # beside the package, where its runtime locates them.
+          python -m pip install -e '/opt/bindcraft[cuda13]'
+          python -c "import nvidia, pathlib; print('\n'.join(sorted(str(p) for root in nvidia.__path__ for p in pathlib.Path(root).glob('*/lib'))))" > /etc/ld.so.conf.d/bindcraft-cuda.conf
+          test -s /etc/ld.so.conf.d/bindcraft-cuda.conf
+          ldconfig
+          ldconfig -p | grep libcupti
+          JAX_PLATFORMS=cpu python -m bindcraft.selfcheck cuda13 --shipped-only
+          BINDCRAFT_WEIGHTS="$(python -c 'from bindcraft.model_weights import SHIPPED_WEIGHTS; print(SHIPPED_WEIGHTS)')" bindcraft fetch-weights
+          printf '%s\n' d5bae16e9fee95f4c97fc16bc05dcbde4ccb885f > /opt/bindcraft/.container-source-revision
+          python -m compileall -q /opt/bindcraft/bindcraft
+          chmod -R a+rX /opt/bindcraft
+
+      %environment
+          export PATH=/opt/bindcraft/.venv/bin:$PATH
+          export BINDCRAFT_HOME=/opt/bindcraft
+          export PYTHONUNBUFFERED=1
+          export PYTHONNOUSERSITE=1
+          export PYTHONSAFEPATH=1
+          unset PYTHONPATH
+          export JAX_PLATFORMS=cuda
+          export LC_ALL=C.UTF-8
+          export LANG=C.UTF-8
+          export MPLCONFIGDIR=${TMPDIR:-/tmp}/bindcraft-matplotlib-$(id -u)
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          export SSL_CERT_DIR=/etc/ssl/certs
+          export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+
+      %runscript
+          exec /opt/bindcraft/.venv/bin/bindcraft "$@"
+
+      %test
+          set -eu
+          cd /
+          JAX_PLATFORMS=cpu /opt/bindcraft/.venv/bin/python -m bindcraft.selfcheck cuda13
+
+      %help
+          BindCraft 2 with baked AlphaFold 2 parameters and ProteinMPNN weights.
+          Use --nv on an NVIDIA GPU with a CUDA 13-compatible driver (580+)
+          and compute capability at least 7.5. No GPU is tested during the build.
+          The upstream hosting-restricted license applies.
+bindings:
+  runtime.container: image

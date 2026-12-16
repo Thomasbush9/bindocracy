@@ -6,7 +6,7 @@ from pathlib import Path
 
 from bindocracy.onboarding.project import load_project
 
-from .discovery import discover_assets
+from .discovery import discover_assets, resolve_bundled_assets
 from .install import provision
 from .schema import Recipe
 
@@ -26,6 +26,8 @@ def install_recipe(recipe: Recipe, *, project_path: Path | None,
         local_assets, inherited = discover_assets(
             recipe, directory or project.images_dir, local_assets,
             registered=project.tools.get(recipe.tool, {}))
+    local_assets = resolve_bundled_assets(recipe, local_assets, project.images_dir,
+                                          project.tools.get(recipe.tool, {}))
     settings = {**inherited, **text_settings}
     building = not link_only and any(asset.type == "build" for asset in recipe.assets)
     if recipe.license.acceptance_required and not accept_license:

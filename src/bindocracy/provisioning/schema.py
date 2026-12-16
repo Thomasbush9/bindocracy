@@ -129,6 +129,17 @@ class BuildAsset(RecipeModel):
     revision: Revision
     definition: str
     definition_contents: str | None = Field(default=None, min_length=1)
+    build_files: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("build_files")
+    @classmethod
+    def valid_build_files(cls, value: dict[str, str]) -> dict[str, str]:
+        for destination, resource in value.items():
+            relative_path(destination)
+            relative_path(resource)
+            if ".git" in PurePosixPath(destination).parts:
+                raise ValueError("Build files must not modify Git metadata")
+        return value
 
     _url = field_validator("repository")(secure_url)
     _paths = field_validator("path", "definition")(relative_path)
@@ -138,6 +149,8 @@ class BuildAsset(RecipeModel):
         data = handler(self)
         if self.definition_contents is None:
             data.pop("definition_contents", None)
+        if not self.build_files:
+            data.pop("build_files", None)
         return data
 
 

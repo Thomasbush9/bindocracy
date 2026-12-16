@@ -1,0 +1,179 @@
+schema_version: 1
+id: freebindcraft-cu12
+version: 8b8d4c46-cu12-1
+tool: freebindcraft
+description: >-
+  Build the public FreeBindCraft PyRosetta-free pipeline with JAX CUDA 12,
+  baked AlphaFold 2 parameters, and bundled Bindocracy driver and profiles.
+  Requires x86-64, network access and permitted Apptainer/Singularity builds.
+  Runtime needs an NVIDIA CUDA 12-compatible GPU/driver, OpenCL passthrough,
+  and a hard file-descriptor limit of at least 65536. No Rosetta credentials.
+license:
+  name: MIT; AlphaFold 2 parameters CC BY 4.0
+  url: https://github.com/cytokineking/FreeBindCraft/blob/8b8d4c4627da06f084f46b7007450048fe3ca22f/LICENSE
+  acceptance_required: false
+  notes: >-
+    Uses the fork's explicit --no-pyrosetta scientific mode with OpenMM,
+    Biopython, FASPR and sc-rs. PyRosetta is neither installed nor substituted
+    at runtime. Bundled helpers and dependencies retain their upstream terms.
+source:
+  url: https://github.com/cytokineking/FreeBindCraft
+  revision: 8b8d4c4627da06f084f46b7007450048fe3ca22f
+  evidence: >-
+    Public FreeBindCraft source and install_bindcraft.sh dependency list.
+    The production definition is inlined with an explicit evidence-retention
+    patch: failed AF2 complex predictions are kept for exact-sequence collection,
+    without refolding them or changing predictions, scores or acceptance filters.
+assets:
+  - id: image
+    type: build
+    kind: sif
+    path: freebindcraft.sif
+    repository: https://github.com/cytokineking/FreeBindCraft.git
+    revision: 8b8d4c4627da06f084f46b7007450048fe3ca22f
+    definition: bindocracy-freebindcraft.def
+    definition_contents: |
+      Bootstrap: docker
+      From: condaforge/miniforge3:26.3.2-3
+
+      %labels
+          Upstream https://github.com/cytokineking/FreeBindCraft
+          SourceRevision 8b8d4c4627da06f084f46b7007450048fe3ca22f
+          JAXVersion 0.6.0
+          CUDAFamily 12
+          PyRosetta Excluded
+          Modification Retain-failed-AF2-predictions-for-exact-sequence-evidence
+
+      %files
+          bindcraft.py /opt/freebindcraft/bindcraft.py
+          functions /opt/freebindcraft/functions
+          settings_advanced /opt/freebindcraft/settings_advanced
+          settings_filters /opt/freebindcraft/settings_filters
+          settings_target /opt/freebindcraft/settings_target
+          example /opt/freebindcraft/example
+          extras /opt/freebindcraft/extras
+          technical_overview /opt/freebindcraft/technical_overview
+          README.md /opt/freebindcraft/README.md
+          LICENSE /opt/freebindcraft/LICENSE
+
+      %post
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          export SSL_CERT_DIR=/etc/ssl/certs
+          export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates clinfo curl git libgfortran5 libgomp1 ocl-icd-libopencl1 procps wget
+          rm -rf /var/lib/apt/lists/*
+          mkdir -p /etc/OpenCL/vendors
+          printf '%s\n' libnvidia-opencl.so.1 > /etc/OpenCL/vendors/nvidia.icd
+          conda config --set channel_priority strict
+          conda create -n BindCraft -c conda-forge -c nvidia -y \
+              python=3.10 pip pandas matplotlib 'numpy<2.0.0' biopython scipy \
+              pdbfixer openmm seaborn libgfortran5 tqdm jupyter ffmpeg fsspec \
+              py3dmol chex dm-haiku 'flax<0.10.0' dm-tree joblib ml-collections \
+              immutabledict optax jax=0.6.0 jaxlib=0.6.0
+          export PATH=/opt/conda/envs/BindCraft/bin:/opt/conda/bin:$PATH
+          export PIP_NO_CACHE_DIR=1
+          printf '%s\n' 'jax==0.6.0' 'jaxlib==0.6.0' \
+              'jax-cuda12-plugin==0.6.0' 'jax-cuda12-pjrt==0.6.0' \
+              'numpy<2.0.0' 'flax<0.10.0' > /opt/freebindcraft/pip-constraints.txt
+          export PIP_CONSTRAINT=/opt/freebindcraft/pip-constraints.txt
+          python -m pip install --upgrade 'jax[cuda12]==0.6.0'
+          python -m pip install --no-deps 'colabdesign @ git+https://github.com/sokrypton/ColabDesign.git@8fd167defd1b0f98e29f00584ff4f3987e6935dc'
+          python -m pip install freesasa
+          python -m pip check
+          # GPU OpenCL must actually be installed, not silently CPU-only OpenMM.
+          test -f /opt/conda/envs/BindCraft/lib/plugins/libOpenMMOpenCL.so
+          mkdir -p /opt/freebindcraft/params
+          wget -q -O /tmp/af2_params.tar https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar
+          tar -tf /tmp/af2_params.tar > /dev/null
+          tar -xf /tmp/af2_params.tar -C /opt/freebindcraft/params --no-same-owner
+          rm /tmp/af2_params.tar
+          test -s /opt/freebindcraft/params/params_model_5_ptm.npz
+          chmod +x /opt/freebindcraft/functions/dssp /opt/freebindcraft/functions/sc /opt/freebindcraft/functions/FASPR
+          python - <<'PY'
+      from pathlib import Path
+      source = Path('/opt/freebindcraft/functions/colabdesign_utils.py')
+      old = '''        else:
+                  if os.path.exists(complex_pdb):
+                      os.remove(complex_pdb)
+      '''
+      text = source.read_text()
+      if text.count(old) != 1:
+          raise RuntimeError('Pinned FreeBindCraft evidence-retention patch no longer matches')
+      source.write_text(text.replace(old, '        # Bindocracy: retain failed AF2 predictions as exact-sequence evidence.\n'))
+      cli = Path('/opt/freebindcraft/bindcraft.py')
+      text = cli.read_text()
+      for folder in ('settings_filters', 'settings_advanced'):
+          old = f"default='./{folder}/"
+          if old not in text:
+              raise RuntimeError(f'Pinned FreeBindCraft default missing: {folder}')
+          text = text.replace(old, f"default='/opt/freebindcraft/{folder}/")
+      cli.write_text(text)
+      PY
+          cat > /usr/local/bin/bindcraft <<'SH'
+      #!/bin/sh
+      exec /opt/conda/envs/BindCraft/bin/python -u /opt/freebindcraft/bindcraft.py "$@"
+      SH
+          chmod +x /usr/local/bin/bindcraft
+          ln -s /opt/conda/envs/BindCraft/bin/python /usr/local/bin/bindcraft-python
+          conda clean -afy
+
+      %environment
+          export PATH=/opt/conda/envs/BindCraft/bin:/opt/conda/bin:$PATH
+          export LD_LIBRARY_PATH=/opt/conda/envs/BindCraft/lib:${LD_LIBRARY_PATH:-}
+          export PYTHONPATH=/opt/freebindcraft
+          export PYTHONNOUSERSITE=1
+          export PYTHONUNBUFFERED=1
+          export BINDCRAFT_HOME=/opt/freebindcraft
+          export JAX_PLATFORMS=cuda
+          export OPENMM_PLATFORM_ORDER=OpenCL,CUDA
+          export OPENMM_DEFAULT_PLATFORM=OpenCL
+          export LC_ALL=C.UTF-8
+          export LANG=C.UTF-8
+          export FREEBINDCRAFT_RUNTIME_CACHE=${FREEBINDCRAFT_RUNTIME_CACHE:-${TMPDIR:-/tmp}/freebindcraft-cache}
+          export MPLCONFIGDIR=${FREEBINDCRAFT_RUNTIME_CACHE}/matplotlib
+          export XDG_CACHE_HOME=${FREEBINDCRAFT_RUNTIME_CACHE}/xdg
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          export SSL_CERT_DIR=/etc/ssl/certs
+          export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+
+      %runscript
+          exec /usr/local/bin/bindcraft "$@"
+
+      %test
+          set -eu
+          JAX_PLATFORMS=cpu /opt/conda/envs/BindCraft/bin/python - <<'PY'
+      from importlib.metadata import version
+      import colabdesign, openmm, pdbfixer, freesasa, Bio
+      for name in ('jax', 'jaxlib', 'jax-cuda12-plugin', 'jax-cuda12-pjrt'):
+          assert version(name) == '0.6.0', name
+      from pathlib import Path
+      for model in ('model_1_ptm', 'model_2_ptm', 'model_3_ptm', 'model_4_ptm', 'model_5_ptm',
+                    'model_1_multimer_v3', 'model_2_multimer_v3', 'model_3_multimer_v3',
+                    'model_4_multimer_v3', 'model_5_multimer_v3'):
+          assert (Path('/opt/freebindcraft/params') / f'params_{model}.npz').stat().st_size > 100_000_000
+      PY
+
+      %help
+          FreeBindCraft in explicit --no-pyrosetta mode with baked AF2 parameters.
+          GPU jobs need --nv, NVIDIA OpenCL passthrough and a hard descriptor
+          limit of at least 65536. Build-time imports do not qualify a GPU.
+  - id: driver
+    type: local
+    kind: file
+    bundled: drivers/freebindcraft/run_freebindcraft.py
+  - id: filters
+    type: local
+    kind: file
+    bundled: tools/freebindcraft/defaults/filters.json
+  - id: advanced
+    type: local
+    kind: file
+    bundled: tools/freebindcraft/defaults/advanced.json
+bindings:
+  runtime.container: image
+  driver.script: driver
+  filters.template: filters
+  advanced.template: advanced

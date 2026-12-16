@@ -1,0 +1,159 @@
+schema_version: 1
+id: af3-source
+version: c0f97eda-public1
+tool: af3
+description: Build the AlphaFold 3 CUDA 12.6 inference runtime from pinned public source (~30 GB build
+  scratch; network and Singularity/Apptainer build permission required). Model parameters and genetic
+  databases are never included or downloaded. Supply an authorized external directory containing af3.bin.zst;
+  the scoring launcher binds it read-only and disables the genetic-database pipeline. GPU execution requires
+  a compatible NVIDIA driver; local target MSAs are supplied by the scoring workflow.
+license:
+  name: Apache-2.0 code; restricted AlphaFold 3 model and output terms
+  url: https://github.com/google-deepmind/alphafold3/blob/c0f97eda2f1f482fd94d3a38bece18c7069b4a5c/WEIGHTS_TERMS_OF_USE.md
+  acceptance_required: true
+  notes: Obtain model parameters directly from Google through the process in the upstream README. Non-commercial
+    use and prohibited-use restrictions apply; authorization is not granted by this installer. Parameters
+    must remain external and must not be redistributed in the image. Review OUTPUT_TERMS_OF_USE.md and
+    WEIGHTS_PROHIBITED_USE_POLICY.md at the pinned revision.
+source:
+  url: https://github.com/google-deepmind/alphafold3
+  revision: c0f97eda2f1f482fd94d3a38bece18c7069b4a5c
+  evidence: Public commit used by the production AF3 image. Definition translates upstream docker/Dockerfile,
+    retaining frozen uv.lock and patched HMMER 3.4; only an explicit source allowlist enters the image.
+assets:
+- id: image
+  type: build
+  kind: sif
+  path: af3.sif
+  repository: https://github.com/google-deepmind/alphafold3.git
+  revision: c0f97eda2f1f482fd94d3a38bece18c7069b4a5c
+  definition: bindocracy-build/af3.def
+  definition_contents: |
+    Bootstrap: docker
+    From: nvidia/cuda@sha256:c87e78933f4c16e3272123bf2f75537306596d0fbaa395a29696a22786e5ee0e
+
+    %labels
+        Upstream      https://github.com/google-deepmind/alphafold3
+        SourceRevision c0f97eda2f1f482fd94d3a38bece18c7069b4a5c
+        WeightsPolicy BoundReadOnly-NotEmbedded
+        WeightsTerms  WEIGHTS_TERMS_OF_USE.md (non-commercial)
+        DataPipeline  disabled-inference-only
+        CudaBase      12.6.3-base-ubuntu24.04
+
+    %files
+        src /app/alphafold/src
+        pyproject.toml /app/alphafold/pyproject.toml
+        uv.lock /app/alphafold/uv.lock
+        CMakeLists.txt /app/alphafold/CMakeLists.txt
+        README.md /app/alphafold/README.md
+        LICENSE /app/alphafold/LICENSE
+        OUTPUT_TERMS_OF_USE.md /app/alphafold/OUTPUT_TERMS_OF_USE.md
+        WEIGHTS_TERMS_OF_USE.md /app/alphafold/WEIGHTS_TERMS_OF_USE.md
+        WEIGHTS_PROHIBITED_USE_POLICY.md /app/alphafold/WEIGHTS_PROHIBITED_USE_POLICY.md
+        docker/jackhmmer_seq_limit.patch /app/alphafold/docker/jackhmmer_seq_limit.patch
+        run_alphafold.py /app/alphafold/run_alphafold.py
+
+    %post
+        set -eux
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update --quiet
+        # git is needed by the pyproject toolchain's CMakeLists; gcc/g++/make and
+        # zlib build HMMER and AF3's own C++ extensions; zstd decompresses the
+        # parameter file at load.
+        apt-get install --yes --quiet --no-install-recommends \
+            python3.12 python3.12-dev git wget ca-certificates \
+            gcc g++ make zlib1g-dev zstd patch
+        rm -rf /var/lib/apt/lists/*
+
+        # uv, pinned exactly as upstream pins it.
+        export UV_INSTALL_DIR=/usr/local/bin
+        wget -qO /tmp/uv-installer.sh https://astral.sh/uv/0.9.24/install.sh
+        sh /tmp/uv-installer.sh
+        rm /tmp/uv-installer.sh
+        uv --version
+
+        export UV_COMPILE_BYTECODE=1
+        export UV_PROJECT_ENVIRONMENT=/alphafold3_venv
+        uv venv $UV_PROJECT_ENVIRONMENT
+        export PATH="/hmmer/bin:/alphafold3_venv/bin:$PATH"
+
+        # HMMER 3.4 from source, hash-checked, with upstream's --seq_limit patch.
+        # eddylab.org has no HTTPS and upstream explicitly warns against the
+        # GitHub tarball, so the sha256 check is the integrity guarantee, not the
+        # transport.
+        mkdir /hmmer_build /hmmer
+        wget http://eddylab.org/software/hmmer/hmmer-3.4.tar.gz --directory-prefix /hmmer_build
+        cd /hmmer_build
+        echo "ca70d94fd0cf271bd7063423aabb116d42de533117343a9b27a65c17ff06fbf3  hmmer-3.4.tar.gz" | sha256sum --check
+        tar zxf hmmer-3.4.tar.gz && rm hmmer-3.4.tar.gz
+        patch -p0 < /app/alphafold/docker/jackhmmer_seq_limit.patch
+        cd /hmmer_build/hmmer-3.4 && ./configure --prefix /hmmer && make -j"$(nproc)" && make install
+        cd /hmmer_build/hmmer-3.4/easel && make install
+        rm -rf /hmmer_build
+
+        cd /app/alphafold
+        # --frozen pins the lockfile; --no-editable installs statically so the
+        # image does not depend on /app/alphafold staying writable.
+        UV_LINK_MODE=copy uv sync --frozen --all-groups --no-editable
+        # The chemical component dictionary, built once here rather than on every
+        # first run (it writes into the package directory, which is read-only at
+        # run time).
+        /alphafold3_venv/bin/build_data
+
+        mkdir -p /models /work
+
+    %environment
+        export PATH="/hmmer/bin:/alphafold3_venv/bin:$PATH"
+        # Upstream's workaround for an XLA issue that otherwise inflates
+        # compilation time enormously.
+        export XLA_FLAGS="--xla_gpu_enable_triton_gemm=false"
+        export XLA_PYTHON_CLIENT_PREALLOCATE=true
+        export XLA_CLIENT_MEM_FRACTION=0.95
+        export PYTHONNOUSERSITE=1
+        export PYTHONUNBUFFERED=1
+        export LANG=C.UTF-8
+
+    %runscript
+        exec python /app/alphafold/run_alphafold.py "$@"
+
+    %test
+        set -eu
+        export PATH="/hmmer/bin:/alphafold3_venv/bin:$PATH"
+        python -c "import alphafold3; print('alphafold3 imports')"
+        python -c "from alphafold3.model import params; print('params module OK')"
+        jackhmmer -h > /dev/null && echo "hmmer OK"
+        # Import the entry point and read a flag off it, rather than running
+        # `--help`: absl exits 1 on --help, which fails a `set -e` %test and looks
+        # like a broken image when nothing is wrong.
+        #
+        # No weights and no GPU here: this proves the image is complete, not that a
+        # fold runs. It also asserts the two things this image deliberately does
+        # NOT ship -- weights and databases -- are absent, so a later build that
+        # quietly bakes them in fails here instead of shipping restricted bytes.
+        python -c "
+    import sys; sys.path.insert(0, '/app/alphafold')
+    import run_alphafold
+    assert run_alphafold.MODEL_DIR is not None
+    print('run_alphafold imports; flags wired')"
+        test ! -e /models/af3.bin.zst || { echo "FAIL: weights baked into the image"; exit 1; }
+        echo "weights absent from the image, as intended"
+
+    %help
+        AlphaFold 3, inference only. Model parameters are NOT in this image; bind
+        them read-only and pass --model_dir. Use is governed by
+        WEIGHTS_TERMS_OF_USE.md (non-commercial).
+
+        Genetic databases are absent by design. Supply the target alignment in the
+        input JSON as `unpairedMsa` and pass --norun_data_pipeline.
+- id: weights
+  type: local
+  kind: directory
+  locations: []
+- id: driver
+  type: local
+  kind: file
+  bundled: drivers/af3/score_af3.py
+bindings:
+  runtime.container: image
+  runtime.model_dir: weights
+  driver_script: driver

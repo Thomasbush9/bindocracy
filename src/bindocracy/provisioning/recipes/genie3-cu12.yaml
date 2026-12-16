@@ -1,0 +1,180 @@
+schema_version: 1
+id: genie3-cu12
+version: d77ae5ac-cu12-1
+tool: genie3
+description: >-
+  Build Genie 3 with PyTorch CUDA 12.8, embedded JAX CUDA support, public Genie
+  checkpoints, ProteinMPNN and baked ColabFold multimer parameters. No host CUDA
+  overlays are needed. Requires an x86-64 build host, network access, permitted
+  Apptainer/Singularity builds and a CUDA 12.8-compatible NVIDIA GPU/driver at runtime.
+  Installs the binder workflow; training datasets and optional ESMFold weights are
+  not downloaded. GPU qualification is separate from the build.
+license:
+  name: Apache-2.0; AlphaFold 2 parameters CC BY 4.0
+  url: https://github.com/aqlaboratory/genie3/blob/d77ae5ac04212ff1e8b29b585859a3244c614804/LICENSE
+  acceptance_required: false
+  notes: >-
+    Genie checkpoints at yeqinglin/genie3 declare Apache-2.0. ProteinMPNN,
+    ColabFold, FoldSeek, DSSP, alignment tools and other dependencies retain
+    their respective licenses. No PyRosetta or gated checkpoint credentials.
+source:
+  url: https://github.com/aqlaboratory/genie3
+  revision: d77ae5ac04212ff1e8b29b585859a3244c614804
+  evidence: >-
+    Public setup.py, scripts/setup/setup.sh and scripts/setup/download.sh.
+    Inline definition adapts the production Miniforge/PyTorch cu128 image,
+    pins public helper sources and embeds the production JAX 0.6.2 plugin,
+    cuDNN 9.8.0.87 and ptxas 12.8.61 fixes instead of requiring host overlays.
+assets:
+  - id: image
+    type: build
+    kind: sif
+    path: genie3.sif
+    repository: https://github.com/aqlaboratory/genie3.git
+    revision: d77ae5ac04212ff1e8b29b585859a3244c614804
+    definition: scripts/container/bindocracy-genie3.def
+    definition_contents: |
+      Bootstrap: docker
+      From: condaforge/miniforge3:26.3.2-3
+
+      %labels
+          Upstream https://github.com/aqlaboratory/genie3
+          SourceRevision d77ae5ac04212ff1e8b29b585859a3244c614804
+          WeightsRevision 9ae31ebb8c56eebdc05ab282a8fd3f6a6d2a03a2
+          PyTorchVersion 2.7.1
+          CUDAWheelVersion 12.8
+          JAXVersion 0.6.2
+          Modification Pinned-dependencies-and-embedded-CUDA-support
+
+      %files
+          setup.py /opt/genie3/setup.py
+          src /opt/genie3/src
+          scripts/setup /opt/genie3/scripts/setup
+          examples /opt/genie3/examples
+          data/design /opt/genie3/data/design
+          README.md /opt/genie3/README.md
+          LICENSE /opt/genie3/LICENSE
+
+      %post
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          export GIT_TERMINAL_PROMPT=0
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          export SSL_CERT_DIR=/etc/ssl/certs
+          export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates git wget libgfortran5
+          rm -rf /var/lib/apt/lists/*
+          conda create -n genie3 -c conda-forge python=3.10 pip git -y
+          export PATH=/opt/conda/envs/genie3/bin:/opt/conda/bin:$PATH
+          python -m pip install --no-cache-dir torch==2.7.1 torchvision==0.22.1 --index-url https://download.pytorch.org/whl/cu128
+          printf '%s\n' 'torch==2.7.1' 'torchvision==0.22.1' 'jax==0.6.2' 'jaxlib==0.6.2' 'colabfold==1.6.3' > /opt/genie3/pip-constraints.txt
+          export PIP_CONSTRAINT=/opt/genie3/pip-constraints.txt
+          export GENIE3_CACHE_ROOT=/opt/genie3/packages/.cache
+          export XDG_CACHE_HOME=$GENIE3_CACHE_ROOT/xdg-cache
+          export GENIE3_COLABFOLD_DATA_DIR=$XDG_CACHE_HOME/colabfold
+          cd /opt/genie3
+          # Preserve upstream installation stages while fixing immutable helper
+          # revisions and replacing the obsolete cuda12_pip extra. Model code
+          # is unchanged. ColabFold 1.6.3 supports JAX 0.6.2 without overriding
+          # an incompatible older ColabFold dependency declaration.
+          python - <<'PY'
+      from pathlib import Path
+      setup = Path('scripts/setup/setup.sh')
+      text = setup.read_text()
+      replacements = {
+          'git+https://github.com/NVIDIA/dllogger.git': 'git+https://github.com/NVIDIA/dllogger.git@0478734ff7be75adde8d160e04872664d1c62e5f',
+          'git+https://github.com/sokrypton/openfold.git': 'git+https://github.com/sokrypton/openfold.git@5b3e9b800441a6e0543935e31bcf52937aabd189',
+          'git+https://github.com/sokrypton/esm.git': 'git+https://github.com/sokrypton/esm.git@f6ef2277cd3e2b75ff4e4c8a8efa7457671ddb33',
+          'https://github.com/martinpacesa/BindCraft/raw/refs/heads/main/functions/dssp': 'https://raw.githubusercontent.com/martinpacesa/BindCraft/7713aa0d0d351e4117a8befeb8541f3a8ebd3368/functions/dssp',
+          '"jax[cuda12_pip]"': '"jax==0.6.2"',
+      }
+      for old, new in replacements.items():
+          if text.count(old) != 1:
+              raise RuntimeError(f'Pinned Genie setup no longer matches {old}')
+          text = text.replace(old, new)
+      setup.write_text(text.replace('#!/bin/bash\n', '#!/bin/bash\n# Bindocracy: pinned dependency revisions; CUDA dependencies embedded by definition.\n', 1))
+      PY
+          # Preinstall these public, pinned sources at the repository-relative
+          # locations the upstream setup script and runtime already use.
+          mkdir -p packages
+          git clone https://github.com/dauparas/ProteinMPNN.git packages/ProteinMPNN
+          git -C packages/ProteinMPNN checkout --detach 8907e6671bfbfc92303b5f79c4b5e6ce47cdef57
+          git clone https://github.com/DunbrackLab/IPSAE.git packages/IPSAE
+          git -C packages/IPSAE checkout --detach 6174cf9e71cb1bd660cc805856a18c4871a6dec3
+          git clone https://github.com/pylelab/USalign.git packages/TMscore
+          git -C packages/TMscore checkout --detach 23f14ffcf8647f2dc1c0e01043db3a7f3a661c28
+          g++ -O3 -ffast-math -o packages/TMscore/TMscore packages/TMscore/TMscore.cpp -lm
+          g++ -O3 -ffast-math -o packages/TMscore/TMalign packages/TMscore/TMalign.cpp -lm
+          bash scripts/setup/setup.sh --verbose
+
+          # Match the known working plugin/torch stack. Do not resolve the
+          # plugin's with-cuda extra against torch's conflicting cuDNN pin.
+          # Torch supplies the CUDA runtime; its cuDNN stays installed while
+          # the ABI-compatible 9.8 library is isolated on the loader path.
+          python -m pip install --no-cache-dir --no-deps jax-cuda12-plugin==0.6.2 jax-cuda12-pjrt==0.6.2
+          python -m pip install --no-cache-dir --no-deps --target /opt/genie3/cuda/cudnn nvidia-cudnn-cu12==9.8.0.87
+          python -m pip install --no-cache-dir --no-deps --target /opt/genie3/cuda/nvcc nvidia-cuda-nvcc-cu12==12.8.61
+          test -f /opt/genie3/cuda/cudnn/nvidia/cudnn/lib/libcudnn.so.9
+          test -x /opt/genie3/cuda/nvcc/nvidia/cuda_nvcc/bin/ptxas
+          test -f /opt/genie3/cuda/nvcc/nvidia/cuda_nvcc/nvvm/libdevice/libdevice.10.bc
+          hf download yeqinglin/genie3 --revision 9ae31ebb8c56eebdc05ab282a8fd3f6a6d2a03a2 --include 'pretrained/**' --local-dir /opt/genie3
+          # Create the destination for the launcher's writable Lightning bind.
+          mkdir -p /opt/genie3/lightning_logs
+          conda clean -afy
+
+      %environment
+          export PATH=/opt/genie3/cuda/nvcc/nvidia/cuda_nvcc/bin:/opt/conda/envs/genie3/bin:/opt/conda/bin:$PATH
+          export LD_LIBRARY_PATH=/opt/genie3/cuda/cudnn/nvidia/cudnn/lib:/opt/conda/envs/genie3/lib:${LD_LIBRARY_PATH:-}
+          export LIBRARY_PATH=/opt/conda/envs/genie3/lib:${LIBRARY_PATH:-}
+          export XLA_FLAGS=--xla_gpu_cuda_data_dir=/opt/genie3/cuda/nvcc/nvidia/cuda_nvcc
+          export JAX_PLATFORMS=cuda
+          unset PYTHONPATH
+          export PYTHONNOUSERSITE=1
+          export PYTHONUNBUFFERED=1
+          export GENIE3_COLABFOLD_DATA_DIR=/opt/genie3/packages/.cache/xdg-cache/colabfold
+          export XDG_CACHE_HOME=${GENIE3_RUNTIME_CACHE:-${TMPDIR:-/tmp}/genie3-cache}
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+          export SSL_CERT_DIR=/etc/ssl/certs
+          export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+
+      %runscript
+          cd /opt/genie3
+          exec /opt/conda/envs/genie3/bin/genie3 "$@"
+
+      %test
+          set -eu
+          export JAX_PLATFORMS=cpu
+          cd /opt/genie3
+          /opt/conda/envs/genie3/bin/genie3 --help > /dev/null
+          /opt/conda/envs/genie3/bin/python - <<'PY'
+      from importlib.metadata import version
+      from pathlib import Path
+      import torch, jax, colabfold.batch
+      assert torch.__version__.startswith('2.7.1'), torch.__version__
+      assert torch.version.cuda == '12.8', torch.version.cuda
+      for name in ('jax', 'jaxlib', 'jax-cuda12-plugin', 'jax-cuda12-pjrt'):
+          assert version(name) == '0.6.2', name
+      assert Path('pretrained/v1/checkpoints/step=600000.ckpt').stat().st_size > 1_000_000
+      for index in range(1, 6):
+          assert Path(f'packages/.cache/xdg-cache/colabfold/params/params_model_{index}_multimer_v3.npz').stat().st_size > 100_000_000
+      assert Path('packages/ProteinMPNN/vanilla_model_weights/v_48_020.pt').stat().st_size > 1_000_000
+      PY
+          test -x packages/TMscore/TMalign
+          test -x packages/TMscore/TMscore
+          test -x packages/dssp-2.3.0/mkdssp
+          command -v foldseek > /dev/null
+
+      %help
+          Self-contained Genie 3 binder design runtime. Use --nv and the bundled
+          Bindocracy driver for writable caches and per-task configurations.
+          The image includes the JAX CUDA plugin, cuDNN and ptxas; do not supply
+          host overlays unless deliberately overriding these dependencies.
+          Optional ESMFold weights and training data are not downloaded.
+  - id: driver
+    type: local
+    kind: file
+    bundled: drivers/genie3/run_genie3.py
+bindings:
+  runtime.container: image
+  driver.script: driver

@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 from bindocracy.campaign import control
-from bindocracy.pipelines.execution import completed_run
+from bindocracy.launches.execution import completed_run
 from bindocracy.pipelines.planning import load_pipeline
 from bindocracy.runs.designset import DesignSet
 from bindocracy.runs.manifest import RunManifest

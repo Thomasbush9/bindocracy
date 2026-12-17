@@ -47,8 +47,10 @@ def finish_generator(record):
             write_boltzgen_task(output, task.task_id, rows=4, status={"status": "succeeded"})
         else:
             table = (RFD4_FIXTURE / "per_example_metrics.csv").read_text().replace(RFD4_EXAMPLE, record["target"])
-            write_rfd4_task(output, task.task_id, table=table,
-                            status={"task_id": task.task_id, "status": "succeeded"})
+            write_rfd4_task(output, task.task_id, table=table, status={
+                "task_id": task.task_id, "status": "succeeded", "exit_code": 0,
+                "finished_at": "2026-08-28T12:00:00+00:00",
+            })
     return finish(record)
 
 

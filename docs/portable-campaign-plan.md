@@ -11,10 +11,12 @@ initial supported deployment is **Slurm**; standalone GPU execution remains a
 later portability milestone. Existing installer recipes do not establish GPU
 qualification for every tool/hardware combination.
 
-**Current gap:** `run --all` executes generator configurations sequentially.
-Existing scoring pipelines and database ingestion provide building blocks, but
-do not yet provide the parallel, multi-generator/multi-scorer round below.
-All unchecked items are planned work, not shipped capabilities.
+**Current implementation:** the parallel round uses `generate-all` for generation
+only, or `pipeline-init --all-generators` / repeated `--design` with scorers.
+Each launch retains its own job count and resources; the campaign owns the total
+worker/GPU budget. Database ingestion is the phase barrier. Different hotspot
+contexts receive separate scoring branches, never a silently mixed objective.
+The checklist below separates implementation from full model qualification.
 
 ### Execution contract
 
@@ -54,7 +56,7 @@ siblings' scores or mark dependent stages complete.
 
 ### Next implementation checklist and independent session boundaries
 
-- [ ] **G1 — Parallel generation admission.** Replace the sequential all-generators
+- [x] **G1 — Parallel generation admission.** Replace the sequential all-generators
   path with one durable scheduling authority for the approved round. Reuse the
   existing Slurm/Snakemake execution and frozen-plan contracts. Expose a clear
   generation-only entry point, provisionally `bindocracy generate-all`, and
@@ -65,7 +67,7 @@ siblings' scores or mark dependent stages complete.
   controllers as design jobs. Reconnection or a lost submission reply cannot
   duplicate tasks.
 
-- [ ] **G2 — Database barrier and round selection.** Own round/run membership,
+- [x] **G2 — Database barrier and round selection.** Own round/run membership,
   coordinated idempotent ingestion, committed-completion state, and the frozen
   union of candidates produced by the selected generation runs. Do not let
   independent workers race to write the database. Preserve candidate identities,
@@ -74,7 +76,7 @@ siblings' scores or mark dependent stages complete.
   empty results and interrupted ingestion have explicit outcomes; replay does
   not duplicate designs; unrelated campaign results never enter the round.
 
-- [ ] **G3 — Parallel scoring and combined pipeline.** Extend the existing
+- [x] **G3 — Parallel scoring and combined pipeline.** Extend the existing
   `pipeline-init` / `pipeline-run` interface to select multiple generator launches
   and scorer configurations. A single reviewed plan runs parallel generation,
   waits for G2's committed barrier, then runs independent scorers in parallel.

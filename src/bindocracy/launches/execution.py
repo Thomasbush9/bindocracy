@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import tempfile
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,16 +24,21 @@ from bindocracy.launches.authoring import effective_target, load_campaign, load_
 from bindocracy.launches.models import LaunchConfig
 from bindocracy.onboarding.project import validate_tool_settings
 from bindocracy.onboarding.templates import render_template
-from bindocracy.runs.designset import build_design_set, write_design_set
+from bindocracy.runs.designset import DesignSet, build_design_set, write_design_set
 from bindocracy.runs.inputs import TargetDigest
 from bindocracy.runs.manifest import RunManifest
-from bindocracy.runs.selection import select
-from bindocracy.store.query import DesignQuery
+from bindocracy.runs.selection import read_only
+from bindocracy.runs.status import read_task_status
+from bindocracy.store.query import DesignQuery, select_designs
 from bindocracy.store.records import RunKind, canonical_json, sha256_text
 from bindocracy.tools import load_configs, plugin_for
 
 _RUN_ID = re.compile(r"r[0-9]{4,}")
 _IDENTITY = ("campaign", "target", "tool", "config", "run_id", "stage", "parent_run_id")
+
+
+class AdmissionUnavailable(ValueError):
+    """Other executions currently occupy the campaign's worker or GPU budget."""
 
 
 def _write(path: Path, value) -> None:
@@ -116,25 +122,153 @@ def _verify_source(manifest: RunManifest) -> None:
             )
 
 
-def _source(root: Path, run_id: str | None) -> RunManifest:
-    if run_id is None:
-        raise ValueError("Scoring requires a source run: score-run RUN --scorer CONFIG.")
+def _completed_manifest(root: Path, run_id: str, connection) -> RunManifest:
     record = read_record(root, run_id)
-    if record["stage"] != "design":
-        raise ValueError("The scoring source must be a design run, not another scoring run.")
     result = Path(record["result_directory"])
-    if not (result / "generation.done").is_file() or not (result / "ingested.json").is_file():
+    if not all((result / name).is_file() for name in ("generation.done", "collected.json", "ingested.json")):
         raise ValueError(f"Run {run_id} has not finished collection/ingestion; inspect bindocracy status.")
     manifest = RunManifest.read(result / "run.json")
-    if manifest.name != run_id or manifest.tool != record["tool"]:
-        raise ValueError(f"Source run {run_id} does not match its archived execution")
+    expected_kind = RunKind.GENERATE if record["stage"] == "design" else RunKind.EVALUATE
+    if (manifest.name != run_id or manifest.tool != record["tool"]
+            or manifest.kind != expected_kind or manifest.directory != result):
+        raise ValueError(f"Run {run_id} manifest differs from the recorded execution")
+    plan = load_plan(record["plan"], verify=False)
+    frozen = plan.get("launch", {})
+    if (any(frozen.get(key) != record.get(key) for key in _IDENTITY)
+            or frozen.get("parent_run_ids", []) != record.get("parent_run_ids", [])
+            or plan["database"] != record["database"]
+            or len(plan["runs"]) != 1 or plan["runs"][0]["manifest"] != str(result / "run.json")
+            or plan.get("artifacts", {}).get(str(result / "run.json")) != sha256_file(result / "run.json")):
+        raise ValueError(f"Run {run_id} manifest differs from its frozen execution identity")
     _verify_source(manifest)
+    if not manifest.tasks:
+        raise ValueError(f"Run {run_id} contains no tasks")
+    if expected_kind == RunKind.EVALUATE:
+        # Planning computed these from exact frozen DesignSet.shard membership,
+        # not ceiling(size / jobs) * jobs. The final shard can be shorter or empty.
+        scope = plan["runs"][0]["scope"]
+        requested = manifest.workflow["n_designs"]
+        task_counts = scope["shard_candidates"]
+        if (scope["input_candidates"] != requested or sum(task_counts) != requested
+                or len(task_counts) != len(manifest.tasks)):
+            raise ValueError(f"Run {run_id} has inconsistent frozen scoring membership")
+    else:
+        requested = manifest.designs_per_task * len(manifest.tasks)
+        task_counts = [manifest.designs_per_task] * len(manifest.tasks)
+    for task, expected_count in zip(manifest.tasks, task_counts, strict=True):
+        status = read_task_status(manifest.path(task.status))
+        wrong_count = status is not None and status.n_produced is not None and (
+            status.n_produced != expected_count if expected_kind == RunKind.EVALUATE
+            else status.n_produced < expected_count
+        )
+        if (status is None or status.task_id != task.task_id or status.status != "succeeded"
+                or status.finished_at is None or status.exit_code not in (None, 0)
+                or wrong_count or not manifest.path(task.designs).is_file()):
+            raise ValueError(f"Run {run_id} contains failed, partial or missing task results")
+    rows = connection.execute(
+        "SELECT run_id, name, tool, kind, status, n_produced, n_requested, model_config_id "
+        "FROM runs WHERE run_id = ? OR name = ?", [manifest.run_id, run_id],
+    ).fetchall()
+    if (len(rows) != 1 or rows[0][:4] != (manifest.run_id, run_id, manifest.tool, expected_kind.value)
+            or rows[0][7] != manifest.model_config_id):
+        raise ValueError(f"Run {run_id} has no unique matching database ingestion")
+    row = rows[0]
+    if (row[4] != "succeeded" or row[5] <= 0 or row[5] < row[6] or row[6] != requested
+            or expected_kind == RunKind.EVALUATE and row[5] != requested):
+        raise ValueError(f"Run {run_id} is failed, partial or empty in the database; no downstream stage may start")
+    if expected_kind == RunKind.GENERATE:
+        count = connection.execute("SELECT count(*) FROM designs WHERE run_id = ?", [manifest.run_id]).fetchone()[0]
+        if count != row[5]:
+            raise ValueError(f"Run {run_id} has partial or inconsistent committed candidates")
     return manifest
 
 
-def _materialize(campaign, root: Path, launch, inputs: Path, source_run: str | None, *, validate: bool = True):
+def completed_run(root: Path, run_id: str) -> dict:
+    """Prove successful tasks and committed ingestion before downstream work."""
+    record = read_record(root, run_id)
+    result = Path(record["result_directory"])
+    if not all((result / name).is_file() for name in ("generation.done", "collected.json", "ingested.json")):
+        raise ValueError(f"Run {run_id} has not finished collection/ingestion")
+    with read_only(record["database"]) as connection:
+        manifest = _completed_manifest(root, run_id, connection)
+    return {
+        "run_id": run_id, "database_run_id": manifest.run_id,
+        "result_directory": str(result), "tool": manifest.tool, "stage": record["stage"],
+        "target": GeneralConfig.model_validate(manifest.config.general_config_json).target.model_dump(mode="json"),
+    }
+
+
+def _source(root: Path, run_id: str | None) -> RunManifest:
+    if run_id is None:
+        raise ValueError("Scoring requires a source run: score-run RUN --scorer CONFIG.")
+    completed_run(root, run_id)
+    record = read_record(root, run_id)
+    if record["stage"] != "design":
+        raise ValueError("The scoring source must be a design run, not another scoring run.")
+    return RunManifest.read(Path(record["result_directory"]) / "run.json")
+
+
+def _source_ids(source_run: str | None, source_runs: Sequence[str] | None) -> tuple[str, ...]:
+    if source_run is not None and source_runs is not None:
+        raise ValueError("source_run and source_runs are mutually exclusive")
+    if source_runs is None:
+        return (source_run,) if source_run is not None else ()
+    if isinstance(source_runs, (str, bytes)) or not source_runs:
+        raise ValueError("source_runs must be a nonempty sequence of run IDs")
+    if any(not isinstance(item, str) or not _RUN_ID.fullmatch(item) for item in source_runs):
+        raise ValueError("Source run IDs must look like r0001")
+    if len(set(source_runs)) != len(source_runs):
+        raise ValueError("Source runs must be unique")
+    return tuple(sorted(source_runs))
+
+
+def _selection(root: Path, source_ids: tuple[str, ...], *, freeze: bool = False):
+    if not source_ids:
+        raise ValueError("Scoring requires a source run: score-run RUN --scorer CONFIG.")
+    for run_id in source_ids:
+        record = read_record(root, run_id)
+        if record["stage"] != "design":
+            raise ValueError("The scoring source must be a design run, not another scoring run.")
+        if not (Path(record["result_directory"]) / "ingested.json").is_file():
+            raise ValueError(f"Run {run_id} has not finished collection/ingestion")
+    database = root / "campaign.duckdb"
+    query = DesignQuery(run_names=source_ids, require_sequence=False)
+    # The same advisory lock used by ingestion covers validation AND selection.
+    with read_only(database) as connection:
+        sources = tuple(_completed_manifest(root, run_id, connection) for run_id in source_ids)
+        target = TargetConfig.model_validate(sources[0].config.general_config_json["target"])
+        if any(TargetConfig.model_validate(source.config.general_config_json["target"]) != target
+               for source in sources[1:]):
+            raise ValueError("Source runs have mixed target contexts; score each target/epitope separately")
+        rows = select_designs(connection, query)
+        identities = {source.name: source.run_id for source in sources}
+        if any(identities.get(row.run_name) != row.run_id for row in rows):
+            raise ValueError("Source selection differs from the exact committed database identities")
+        if {row.run_id for row in rows} != set(identities.values()) or any(not row.sequence for row in rows):
+            raise ValueError("Every source run must contribute nonempty sequence candidates; none may be silently omitted")
+    selection = build_design_set(rows, database=database, query=query)
+    if freeze:
+        # Independent scorers must not silently select different memberships if
+        # an operator subsequently changes a supposedly committed source run.
+        group = {"sources": identities, "digest": selection.digest}
+        key = sha256_text(canonical_json(identities)).split(":")[1]
+        path = root / ".bindocracy" / "source-groups" / f"{key}.json"
+        if path.exists():
+            if json.loads(path.read_text()) != group:
+                raise ValueError("Committed source-group membership changed after it was frozen")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            control._atomic(path, group)
+    return sources[0], selection
+
+
+def _materialize(
+    campaign, root: Path, launch, inputs: Path, source_run: str | None, *,
+    validate: bool = True, source: RunManifest | None = None, selection: DesignSet | None = None,
+):
     inputs.mkdir(parents=True, exist_ok=True)
-    source = _source(root, source_run) if launch.stage == "score" else None
+    if launch.stage == "score" and source is None:
+        source, selection = _selection(root, _source_ids(source_run, None))
     target = effective_target(
         campaign, launch,
         source_target=TargetConfig.model_validate(source.config.general_config_json["target"]) if source else None,
@@ -160,14 +294,7 @@ def _materialize(campaign, root: Path, launch, inputs: Path, source_run: str | N
         problems = validate_tool_settings(launch.tool, launch.settings)
         if problems:
             raise ValueError("Scorer installation requires attention:\n- " + "\n- ".join(problems))
-        database = root / "campaign.duckdb"
-        query = DesignQuery(run_names=(source.name,))
-        rows, query = select(database, query)
-        if any(row.run_id != source.run_id for row in rows):
-            raise ValueError(f"Source run name {source.name} is ambiguous in the campaign database.")
-        _, design_set = write_design_set(
-            build_design_set(rows, database=database, query=query), inputs / "selection",
-        )
+        _, design_set = write_design_set(selection, inputs / "selection")
         model = {
             **launch.settings, "schema_version": 1, "tool": launch.tool,
             "name": f"{campaign.name}-{launch.tool}",
@@ -224,6 +351,7 @@ def prepare_launch(
     directory: Path, name: str, *, source_run: str | None = None,
     launch_override: LaunchConfig | None = None, preparation_key: str | None = None,
     controller_override: Controller | None = None,
+    source_runs: Sequence[str] | None = None, worker_limit: int | None = None,
 ) -> dict:
     """Freeze an execution; an optional durable key never allocates a second run.
 
@@ -231,6 +359,10 @@ def prepare_launch(
     It is archived normally, without rewriting the user's editable launch.
     Interrupted, unpublished preparations remain evidence, not replacement runs.
     """
+    source_ids = _source_ids(source_run, source_runs)
+    source_run = source_ids[0] if len(source_ids) == 1 else None
+    if worker_limit is not None and (type(worker_limit) is not int or worker_limit <= 0):
+        raise ValueError("worker_limit must be a positive integer")
     campaign, root = load_campaign(directory)
     with _locked(root):
         campaign, _ = load_campaign(root)
@@ -242,12 +374,16 @@ def prepare_launch(
                 }),
             })
         launch = launch_override or load_launch(root, name)
-        digest = _execution_target_digest(campaign, root, launch, source_run)
+        if launch.stage == "design" and source_ids:
+            raise ValueError("A design launch cannot be used as a scorer.")
+        digest = _execution_target_digest(campaign, root, launch, source_ids[0] if source_ids else None)
         _unchanged_target(campaign, root, digest)
         request = {
             "name": name, "source_run": source_run,
             "launch": launch.model_dump(mode="json"), "target_digest": digest,
             "controller": campaign.site.controller.model_dump(mode="json"),
+            **({"source_runs": list(source_ids)} if len(source_ids) > 1 else {}),
+            **({"worker_limit": worker_limit} if worker_limit is not None else {}),
         }
         reservation = None
         if preparation_key is not None:
@@ -273,8 +409,23 @@ def prepare_launch(
                     )
                 plan = load_plan(record["plan"])
                 return {**record, "digest": plan["digest"], "warnings": [], "state": "WAITING"}
+        source = selection = None
+        if launch.stage == "score":
+            source, selection = _selection(root, source_ids, freeze=True)
         with tempfile.TemporaryDirectory(prefix="bindocracy-check-") as temporary:
-            _materialize(campaign, root, launch, Path(temporary), source_run)
+            tool_plan, _, _ = _materialize(
+                campaign, root, launch, Path(temporary), source_run, source=source, selection=selection,
+            )
+        if worker_limit is not None:
+            workers = min(worker_limit, campaign.site.max_workers, tool_plan.jobs)
+            if launch.resources.gpus:
+                workers = min(
+                    workers,
+                    (campaign.site.max_total_gpus - campaign.site.controller.gpus) // launch.resources.gpus,
+                )
+            campaign = campaign.model_copy(update={
+                "site": Site.model_validate({**campaign.site.model_dump(mode="json"), "max_workers": workers}),
+            })
         runs = root / "runs"
         if runs.is_symlink():
             raise ValueError(f"Campaign runs directory must not be a symlink: {runs}")
@@ -293,11 +444,15 @@ def prepare_launch(
         destination.mkdir()
         inputs = destination / "inputs"
         try:
-            _, notes, target = _materialize(campaign, root, launch, inputs, source_run, validate=False)
+            _, notes, target = _materialize(
+                campaign, root, launch, inputs, source_run,
+                validate=False, source=source, selection=selection,
+            )
             identity = {
                 "campaign": campaign.name, "target": target.name, "tool": launch.tool,
                 "config": name, "run_id": run_id, "stage": launch.stage,
                 "parent_run_id": source_run,
+                **({"parent_run_ids": list(source_ids)} if len(source_ids) > 1 else {}),
             }
             _write(inputs / "campaign.yaml", campaign.model_dump(mode="json"))
             _write(inputs / "launch.yaml", launch.model_dump(mode="json"))
@@ -350,12 +505,16 @@ def submit_launch(directory: Path, run_id: str, approve: str, *, scheduler=None)
         plan = load_plan(record["plan"])
         if approve != plan["digest"]:
             raise ValueError("--approve must exactly match the frozen plan digest")
-        if any(plan.get("launch", {}).get(key) != record.get(key) for key in _IDENTITY):
+        if (any(plan.get("launch", {}).get(key) != record.get(key) for key in _IDENTITY)
+                or plan.get("launch", {}).get("parent_run_ids", []) != record.get("parent_run_ids", [])):
             raise ValueError("Execution record differs from the frozen launch identity")
         current = control.status(record["plan"], scheduler=scheduler)
         if current["attempts"]:
             # A retry never reserves twice or starts a second execution.
             return {**record, "state": current["state"], "execution": current}
+        workers, gpus = _reservation(plan)
+        if workers > campaign.site.max_workers or gpus > campaign.site.max_total_gpus:
+            raise ValueError("Frozen run reservation exceeds the campaign worker/GPU limits")
         reserved_workers = reserved_gpus = 0
         active = []
         for previous in _records(root):
@@ -363,14 +522,13 @@ def submit_launch(directory: Path, run_id: str, approve: str, *, scheduler=None)
                 continue
             view = control.status(previous["plan"], scheduler=scheduler)
             if view["state"] in {"active", "unknown", "cancelling"}:
-                workers, gpus = _reservation(load_plan(previous["plan"], verify=False))
-                reserved_workers += workers
-                reserved_gpus += gpus
+                previous_workers, previous_gpus = _reservation(load_plan(previous["plan"], verify=False))
+                reserved_workers += previous_workers
+                reserved_gpus += previous_gpus
                 active.append(previous["run_id"])
-        workers, gpus = _reservation(plan)
         if (workers + reserved_workers > campaign.site.max_workers or
                 gpus + reserved_gpus > campaign.site.max_total_gpus):
-            raise ValueError(
+            raise AdmissionUnavailable(
                 f"Campaign concurrency/GPU budget is occupied (active or uncertain: {', '.join(active) or 'none'}). "
                 f"Run {run_id} remains WAITING, not submitted. Inspect status, then retry "
                 f"launch-submit {run_id} --approve {approve}. No automatic queue is running."

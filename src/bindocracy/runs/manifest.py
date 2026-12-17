@@ -187,6 +187,8 @@ class RunManifest(ManifestModel):
     @property
     def parent_run_id(self) -> str | None:
         """Exact source UUID, including pre-parent-field frozen campaign runs."""
+        if "parent_run_ids" in self.workflow and self.parent_run_ids:
+            return None
         parent = self.workflow.get("parent_run_id")
         if parent is not None:
             if not isinstance(parent, str) or not parent:
@@ -239,6 +241,20 @@ class RunManifest(ManifestModel):
                 or parent_manifest.tool != identity.get("tool")):
             raise ManifestError("source manifest disagrees with frozen source identity")
         return parent_manifest.run_id
+
+    @property
+    def parent_run_ids(self) -> tuple[str, ...]:
+        """Exact source UUIDs; a union has no arbitrary single parent."""
+        if "parent_run_ids" in self.workflow:
+            parents = self.workflow["parent_run_ids"]
+            if (not isinstance(parents, list) or not parents
+                    or any(not isinstance(parent, str) or not parent for parent in parents)
+                    or len(set(parents)) != len(parents)
+                    or self.workflow.get("parent_run_id") is not None):
+                raise ManifestError("invalid frozen parent run UUIDs")
+            return tuple(parents)
+        parent = self.parent_run_id
+        return (parent,) if parent is not None else ()
 
     def to_run_record(self) -> RunRecord:
         """The run row this manifest describes, before any output is parsed."""

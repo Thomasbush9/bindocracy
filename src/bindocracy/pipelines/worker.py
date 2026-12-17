@@ -17,9 +17,10 @@ def run(plan_path: Path, attempt_id: str, *, scheduler=None, clock=time.time, sl
         print(json.dumps(report), flush=True)
         if report["state"] == "COMPLETED":
             return 0
-        if report["state"] in {"BLOCKED", "FAILED", "DEADLINE", "PREPARATION_FAILED"}:
-            return 2
         remaining = report["deadline_at"] - clock()
+        if (report["state"] in {"BLOCKED", "FAILED", "DEADLINE", "PREPARATION_FAILED"}
+                and (not report["outstanding"] or remaining <= 0)):
+            return 2
         sleep(max(0, min(plan["pipeline"]["poll_seconds"], remaining)))
 
 

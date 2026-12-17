@@ -1,4 +1,4 @@
-"""Editable sequential pipelines with explicit, reviewable scientific dependencies."""
+"""Editable parallel pipelines with explicit, reviewable scientific dependencies."""
 from __future__ import annotations
 
 from typing import Literal
@@ -20,6 +20,8 @@ class Stage(ConfigModel):
     name: str
     launch: str
     source: str | None = None
+    sources: list[str] = Field(default_factory=list)
+    after: list[str] = Field(default_factory=list)
     structures_from: str | None = None
     metric_inputs: dict[str, MetricDependency] = Field(default_factory=dict)
     deadline_seconds: int = Field(gt=0, strict=True)
@@ -28,6 +30,19 @@ class Stage(ConfigModel):
     @classmethod
     def names(cls, value: str) -> str:
         return safe_name(value)
+
+    @model_validator(mode="after")
+    def source_selection(self):
+        if self.source is not None and self.sources:
+            raise ValueError("Choose source or sources, not both")
+        for label, values in (("sources", self.sources), ("after", self.after)):
+            if len(values) != len(set(values)):
+                raise ValueError(f"Stage {self.name}: duplicate {label} references")
+            for value in values:
+                safe_name(value)
+        if "source" in self.sources or "source" in self.after:
+            raise ValueError("sources and after must name pipeline stages, not the external source")
+        return self
 
     @field_validator("metric_inputs")
     @classmethod
@@ -41,7 +56,7 @@ class Pipeline(ConfigModel):
     schema_version: Literal[1] = 1
     name: str
     source_run: str | None = Field(default=None, pattern=r"^r[0-9]{4,}$")
-    concurrency: Literal[1] = 1
+    concurrency: int = Field(default=1, gt=0, strict=True)
     deadline_seconds: int = Field(gt=0, strict=True)
     poll_seconds: int = Field(default=15, ge=1, le=300, strict=True)
     controller: Controller
@@ -62,7 +77,7 @@ class Pipeline(ConfigModel):
         for stage in self.stages:
             if stage.name in seen:
                 raise ValueError(f"Duplicate stage name: {stage.name}")
-            references = [stage.source, stage.structures_from,
+            references = [stage.source, *stage.sources, *stage.after, stage.structures_from,
                           *(item.stage for item in stage.metric_inputs.values())]
             if any(reference is not None and reference not in seen for reference in references):
                 raise ValueError(f"Stage {stage.name}: dependencies must name an earlier stage or source")

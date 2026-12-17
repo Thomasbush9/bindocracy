@@ -58,7 +58,9 @@ def finish_generation(record, *, status="succeeded", ingest=True):
     output = Path(record["result_directory"])
     target = yaml.safe_load(Path(record["campaign_config"]).read_text())["target"]["name"]
     table = (RFD4_FIXTURE / "per_example_metrics.csv").read_text().replace(RFD4_EXAMPLE, target)
-    write_rfd4_task(output, 0, table=table, status={"task_id": 0, "status": status})
+    write_rfd4_task(output, 0, table=table, status={
+        "task_id": 0, "status": status, "finished_at": "2026-01-01T00:00:00+00:00",
+    })
     return finish(record, ingest=ingest)
 
 
@@ -435,7 +437,9 @@ def test_prediction_structure_and_metric_bind_to_same_exact_database_run(campaig
                      "metrics": {"iptm": 0.7}, "seconds": 1.0, "failed": None,
                      "structure": f"structures/{entry.index}.cif"})
     (task_dir / "metrics.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
-    (task_dir / "status.json").write_text(json.dumps({"task_id": 0, "status": "succeeded"}))
+    (task_dir / "status.json").write_text(json.dumps({
+        "task_id": 0, "status": "succeeded", "finished_at": "2026-01-01T00:00:00+00:00",
+    }))
     finish(record)
     complete_scheduler(scheduler, record)
     second = tick(path, attempt, scheduler=scheduler.transport, clock=clock)

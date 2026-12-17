@@ -19,6 +19,11 @@ def prediction_prefix(launch) -> str | None:
     return plugin_for(launch.tool).config_type.model_construct().metric_prefix
 
 
+def candidate_source(stage: dict) -> tuple[str, ...]:
+    """One canonical source identity for inference and dependency checks."""
+    return tuple(sorted(stage.get("sources") or ([stage["source"]] if stage.get("source") else [])))
+
+
 def _choose(candidates, *, stage, field, command):
     if len(candidates) != 1:
         choices = ", ".join(candidates) or "none"
@@ -78,7 +83,7 @@ def wire(document: dict, launches: dict, *, metrics=(), structures=(), directory
         needs_structure = launch.settings.get("builtin") == "epitope" or "structure" in function.get("inputs", ())
         if needs_structure and not stage["structures_from"]:
             candidates = [producer for producer in prefixes if producer != name
-                          and stages[producer].get("source") == stage.get("source")
+                          and candidate_source(stages[producer]) == candidate_source(stage)
                           and launches[producer].settings.get("save_structures", True)]
             stage["structures_from"] = _choose(
                 candidates, stage=name, field="structures_from",
@@ -113,7 +118,7 @@ def wire(document: dict, launches: dict, *, metrics=(), structures=(), directory
                 continue
             candidates = {}
             for producer, emitted in outputs.items():
-                if producer == name or stages[producer].get("source") != stage.get("source"):
+                if producer == name or candidate_source(stages[producer]) != candidate_source(stage):
                     continue
                 # No fuzzy alias/name matching: only standard semantics or the
                 # exact stored metric name are safe to infer.
@@ -134,7 +139,8 @@ def wire(document: dict, launches: dict, *, metrics=(), structures=(), directory
     seen = {"source"}
     while pending:
         for index, stage in enumerate(pending):
-            references = {stage.get("source"), stage["structures_from"],
+            references = {stage.get("source"), *stage.get("sources", ()), *stage.get("after", ()),
+                          stage["structures_from"],
                           *(binding["stage"] for binding in stage["metric_inputs"].values())} - {None}
             if references <= seen:
                 ordered.append(pending.pop(index))

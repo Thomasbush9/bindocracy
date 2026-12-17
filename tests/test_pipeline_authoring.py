@@ -54,11 +54,13 @@ def document(root):
     return yaml.safe_load(pipeline_path(root).read_text())
 
 
-def generators(root):
+def generators(root, *, concurrency=None):
     change(root / "launches/rfd4_proteina/config.yaml", lambda launch:
            launch["settings"]["sampling"].update(designs_per_job=4, batch_size=2))
     publish_launch(root / "launches/second", load_launch(root, "rfd4_proteina"))
     init_generation_pipeline(root, "screen", ["rfd4_proteina", "second"])
+    if concurrency is not None:
+        change(pipeline_path(root), lambda raw: raw.update(concurrency=concurrency))
 
 
 @pytest.mark.parametrize("preset,prefix", [
@@ -179,8 +181,8 @@ def test_missing_pipeline_and_plan_give_next_commands(campaign):
         current_plan(campaign, "screen")
 
 
-def test_multiple_generators_execute_sequentially_and_score_exact_source(campaign):
-    generators(campaign)
+def test_explicit_serial_pipeline_scores_exact_source(campaign):
+    generators(campaign, concurrency=1)
     scorer(campaign, "sequence", "sequence")
     change(pipeline_path(campaign), lambda raw: raw["stages"].append({
         "name": "score-second", "launch": "sequence", "source": "second", "deadline_seconds": 60,
@@ -202,8 +204,8 @@ def test_multiple_generators_execute_sequentially_and_score_exact_source(campaig
 
 
 @pytest.mark.parametrize("stop", ["failed", "deadline"])
-def test_generator_batch_stops_without_launching_later_generators(campaign, stop):
-    generators(campaign)
+def test_serial_pipeline_stops_without_launching_later_generators(campaign, stop):
+    generators(campaign, concurrency=1)
     if stop == "deadline":
         change(pipeline_path(campaign), lambda raw: raw["stages"][0].update(deadline_seconds=2))
     path, attempt, scheduler, clock = approve(campaign)
@@ -220,8 +222,8 @@ def test_generator_batch_stops_without_launching_later_generators(campaign, stop
     assert len(scheduler.args) == 2
 
 
-def test_generator_batch_restart_reuses_exact_second_run(campaign, monkeypatch):
-    generators(campaign)
+def test_serial_pipeline_restart_reuses_exact_second_run(campaign, monkeypatch):
+    generators(campaign, concurrency=1)
     path, attempt, scheduler, clock = approve(campaign)
     first = tick(path, attempt, scheduler=scheduler.transport, clock=clock)
     record = read_record(campaign, first["stages"][0]["run_id"])

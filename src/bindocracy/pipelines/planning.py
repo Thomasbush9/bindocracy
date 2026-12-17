@@ -35,7 +35,7 @@ from bindocracy.onboarding.scorers import (
 from bindocracy.onboarding.templates import merge
 from bindocracy.paths import DRIVER_ROOT, IO_HELPER, PACKAGE_ROOT
 from bindocracy.pipelines.models import Pipeline
-from bindocracy.pipelines.wiring import wire
+from bindocracy.pipelines.wiring import candidate_source, wire
 from bindocracy.runs.manifest import RunManifest
 from bindocracy.store.records import canonical_json, sha256_text
 from bindocracy.tools import plugin_for
@@ -53,7 +53,7 @@ def location(directory: Path, name: str) -> tuple[Path, Path]:
 def _document(campaign, name, stages, source_run=None):
     deadline = max(1, slurm_walltime_seconds(campaign.site.controller.walltime) - 30)
     return {
-        "name": name, "source_run": source_run, "concurrency": 1,
+        "name": name, "source_run": source_run, "concurrency": campaign.site.max_workers,
         "deadline_seconds": deadline, "poll_seconds": 15,
         "controller": campaign.site.controller.model_dump(mode="json"),
         "stages": [{"structures_from": None, "metric_inputs": {}, "deadline_seconds": deadline,
@@ -75,7 +75,7 @@ def _publish(base, document):
 
 
 def _source_target(root, source_run):
-    from bindocracy.pipelines.execution import completed_run
+    from bindocracy.launches.execution import completed_run
 
     identity = completed_run(root, source_run)
     if identity["stage"] != "design":
@@ -132,29 +132,57 @@ def _preset_scorers(campaign, root, name, preset, *, design, source_run):
 
 
 def init_pipeline(directory: Path, name: str, scorers: list[str], *,
-                  design: str | None = None, source_run: str | None = None,
+                  design: str | list[str] | None = None, source_run: str | None = None,
                   preset: str | None = None, metrics=(), structures=()) -> dict:
     campaign, root = load_campaign(directory)
     _, base = location(root, name)
     if base.exists():
         raise ValueError(f"Pipeline already exists; complete missing bindings with bindocracy pipeline-repair {name} --directory {root}")
-    if design and source_run:
+    designs = [design] if isinstance(design, str) else list(design or [])
+    if designs and source_run:
         raise ValueError("Choose --design or --source-run, not both")
+    if len(set(designs)) != len(designs) or any(value == "source" for value in designs):
+        raise ValueError("Supply unique generator launch names, excluding 'source'")
     if preset and scorers:
         raise ValueError("Choose --preset or repeated --scorer, not both")
-    if design and load_launch(root, design).stage != "design":
-        raise ValueError("--design must name an existing generator launch")
-    if preset:
-        scorers = _preset_scorers(campaign, root, name, preset, design=design, source_run=source_run)
-    if not scorers:
+    if not preset and not scorers:
         raise ValueError("Supply --scorer NAME or --preset boltz2-smoke")
     if len(set(scorers)) != len(scorers) or any(value in {"source", "design"} for value in scorers):
         raise ValueError("Scorer stage names must be unique and not 'source' or 'design'")
-    for scorer in scorers:
-        materialize_scorer(root, scorer)
-    stages = [{"name": "design", "launch": design, "source": None}] if design else []
-    stages.extend({"name": scorer, "launch": scorer, "source": "design" if design else "source"}
-                  for scorer in scorers)
+    # Keep a scientific context per hotspot/target representation. Combining
+    # different contexts into one predictor input would silently change the loss.
+    groups = {}
+    stages = []
+    for generator in designs:
+        launch = load_launch(root, generator)
+        if launch.stage != "design":
+            raise ValueError("--design must name an existing generator launch")
+        stage_name = "design" if len(designs) == 1 else generator
+        if stage_name in scorers:
+            raise ValueError(f"Generator/scorer stage name collision: {stage_name}")
+        stages.append({"name": stage_name, "launch": generator, "source": None})
+        context = canonical_json(effective_target(campaign, launch).model_dump(mode="json"))
+        groups.setdefault(context, []).append((stage_name, generator))
+    generator_names = [stage["name"] for stage in stages]
+    contexts = list(groups.values()) or [[]]
+    for index, group in enumerate(contexts, 1):
+        suffix = f"-context{index}" if len(contexts) > 1 else ""
+        selected_scorers = (_preset_scorers(
+            campaign, root, name + suffix, preset,
+            design=group[0][1] if group else None, source_run=source_run,
+        ) if preset else scorers)
+        for scorer in selected_scorers:
+            materialize_scorer(root, scorer)
+            stage_name = scorer + (suffix if not preset else "")
+            if stage_name in generator_names:
+                raise ValueError(f"Generator/scorer stage name collision: {stage_name}")
+            sources = [item[0] for item in group]
+            stages.append({
+                "name": stage_name, "launch": scorer,
+                "source": sources[0] if len(sources) == 1 else ("source" if not sources else None),
+                "sources": sources if len(sources) > 1 else [],
+                "after": generator_names,
+            })
     document = _document(campaign, name, stages, source_run)
     launches = {stage["name"]: load_launch(root, stage["launch"]) for stage in stages}
     # Publish an editable, explicitly unwired document on ambiguity so the
@@ -165,6 +193,15 @@ def init_pipeline(directory: Path, name: str, scorers: list[str], *,
         _publish(base, document)
         raise
     return _publish(base, wired)
+
+
+def generator_launches(directory: Path) -> list[str]:
+    """List campaign generator configurations, excluding evaluator launches."""
+    _, root = load_campaign(directory)
+    return sorted(
+        path.parent.name for path in (root / "launches").glob("*/config.yaml")
+        if load_launch(root, path.parent.name).stage == "design"
+    )
 
 
 def init_generation_pipeline(directory: Path, name: str, launches: list[str]) -> dict:
@@ -267,6 +304,8 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
     source = document.source_run
     source_target, source_identity = _source_target(root, source) if source else (None, None)
     targets = {}
+    task_counts = {}
+    levels = {}
     stages_by_name = {stage.name: stage for stage in document.stages}
     for stage in document.stages:
         if not (root / "launches" / stage.launch / "config.yaml").exists():
@@ -276,20 +315,25 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
         if launch.resources.gpus > campaign.site.max_total_gpus:
             raise ValueError(f"Stage {stage.name} exceeds campaign GPU ceiling")
         if launch.stage == "design":
-            if stage.source or stage.structures_from or stage.metric_inputs:
+            if stage.source or stage.sources or stage.structures_from or stage.metric_inputs:
                 raise ValueError("A generator must have source=None and no scorer dependencies")
             targets[stage.name] = effective_target(campaign, launch)
-            check_launch(root, stage.launch)
+            task_counts[stage.name] = check_launch(root, stage.launch)["tasks"]
         else:
-            if stage.source == "source":
+            references = list(candidate_source(stage.model_dump(mode="json")))
+            if not references:
+                raise ValueError(f"Stage {stage.name}: source must reference an exact generator stage or source")
+            if references == ["source"]:
                 if not source:
                     raise ValueError(f"Supply a design run: bindocracy pipeline-plan {name} --source-run rNNNN --directory {root}")
-            elif stage.source not in by_name or by_name[stage.source].stage != "design":
-                raise ValueError(f"Stage {stage.name}: source must reference an exact generator stage or source")
-            targets[stage.name] = effective_target(
-                campaign, launch,
-                source_target=source_target if stage.source == "source" else targets[stage.source],
-            )
+                context = source_target
+            else:
+                if any(value not in by_name or by_name[value].stage != "design" for value in references):
+                    raise ValueError(f"Stage {stage.name}: sources must reference exact generator stages")
+                context = targets[references[0]]
+                if any(targets[value] != context for value in references):
+                    raise ValueError(f"Stage {stage.name}: source contexts differ; use separate scorer branches per hotspot")
+            targets[stage.name] = effective_target(campaign, launch, source_target=context)
             validate_protocol(launch.tool, launch.settings, launch.resources)
             problems = validate_tool_settings(launch.tool, launch.settings)
             if problems:
@@ -340,13 +384,34 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
                 if dependency is None or dependency.stage != "score":
                     raise ValueError("metric_inputs must reference an earlier prediction/function stage")
             for reference in {stage.structures_from, *(binding.stage for binding in stage.metric_inputs.values())} - {None}:
-                if (stages_by_name[reference].source != stage.source
+                if (candidate_source(stages_by_name[reference].model_dump(mode="json"))
+                        != candidate_source(stage.model_dump(mode="json"))
                         or targets[reference] != targets[stage.name]):
                     raise ValueError(
                         f"Stage {stage.name}: dependency {reference} has a different source target or design set; "
-                        "all structure/metric inputs must score the exact same generator/source run"
+                        "all structure/metric inputs must score the exact same frozen source selection"
                     )
         by_name[stage.name] = launch
+        dependencies = {stage.source, *stage.sources, *stage.after, stage.structures_from,
+                        *(binding.stage for binding in stage.metric_inputs.values())} - {None, "source"}
+        levels[stage.name] = 1 + max((levels[value] for value in dependencies), default=-1)
+    # Freeze fair worker shares by dependency layer. Admission still accounts for
+    # all active campaign work, including other pipelines and standalone runs.
+    stage_workers = {}
+    for stage in document.stages:
+        peers = [other for other in document.stages if levels[other.name] == levels[stage.name]]
+        simultaneous = min(document.concurrency, len(peers), campaign.site.max_workers)
+        share = max(1, campaign.site.max_workers // simultaneous)
+        launch = by_name[stage.name]
+        if launch.resources.gpus:
+            # A common worker share must fit heterogeneous GPU costs too:
+            # a 3-GPU launch plus a 1-GPU launch fits a four-GPU budget at
+            # one worker each, not one and two workers respectively.
+            gpu_cost = sum(sorted(
+                (by_name[other.name].resources.gpus for other in peers), reverse=True,
+            )[:simultaneous])
+            share = min(share, max(1, campaign.site.max_total_gpus // gpu_cost))
+        stage_workers[stage.name] = min(share, task_counts.get(stage.name, share))
     # Every revision has a distinct directory. An old approval never addresses a
     # newly authored revision, even if another terminal plans at the same time.
     revision = base / "plans" / uuid4().hex
@@ -414,6 +479,7 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
         "campaign": campaign.name, "target": campaign.target.name,
         "plan_dir": str(revision), "python": str(Path(sys.executable).absolute()),
         "pipeline": document.model_dump(mode="json"), "launches": launches,
+        "stage_workers": stage_workers, "task_counts": task_counts,
         "source_identity": source_identity,
         "targets": {name: target.model_dump(mode="json") for name, target in targets.items()},
         "site": {**campaign.site.model_dump(mode="json"),

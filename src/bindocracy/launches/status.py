@@ -12,7 +12,7 @@ from bindocracy.campaign.plan import load_plan
 from bindocracy.cli_output import human_style
 from bindocracy.runs.index import LaunchIdentity
 
-_IDENTITY = ("campaign", "target", "tool", "config", "run_id", "stage", "parent_run_id")
+_IDENTITY = ("campaign", "target", "tool", "config", "run_id", "stage", "parent_run_id", "parent_run_ids")
 _PATHS = ("plan", "database", "result_directory", "campaign_config", "launch_config")
 
 
@@ -123,7 +123,7 @@ def _run(manifest_path: Path, root: Path, scheduler) -> dict:
             return row
         # Historical status checks identity, not the installed source or live authoring files.
         plan = load_plan(plan_path, verify=False)
-        if plan.get("launch") != launch.model_dump(mode="json"):
+        if LaunchIdentity.model_validate(plan.get("launch")) != launch:
             raise ValueError("execution manifest and frozen plan have different launch identities")
         if plan["database"] != row["database"] or str(Path(plan["runs"][0]["manifest"]).parent) != row["result_directory"]:
             raise ValueError("execution manifest and frozen plan have different result paths")

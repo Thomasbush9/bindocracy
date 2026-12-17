@@ -132,7 +132,9 @@ def inspect_execution(root: Path, directory: Path, scheduler) -> tuple[dict, dic
     plan = load_plan(expected["plan"], verify=False)
     if plan.get("benchmark") or plan.get("attempt_id"):
         raise Refusal("Benchmark executions require their owning controller")
-    if plan.get("launch") != identity or plan["database"] != record["database"]:
+    if ({**plan.get("launch", {}), "parent_run_ids": plan.get("launch", {}).get("parent_run_ids", [])}
+            != {**identity, "parent_run_ids": identity.get("parent_run_ids", [])}
+            or plan["database"] != record["database"]):
         raise Refusal("Execution and frozen plan identities disagree")
     if len(plan["runs"]) != 1:
         raise Refusal("Expected one immutable launch execution")
@@ -192,13 +194,13 @@ def inspect_execution(root: Path, directory: Path, scheduler) -> tuple[dict, dic
             raise Refusal(f"Task {task.task_id} claims success without successful output evidence")
         statuses.append(status)
     if record["stage"] == "score":
-        parent_id = manifest.parent_run_id
-        if not parent_id:
-            raise Refusal("Scoring manifest lacks an authoritative frozen parent UUID; no parent was inferred")
-        parent_path = confined(
-            root, root / "runs" / record["parent_run_id"] / "results" / record["parent_run_id"] / "run.json",
-        )
-        parent = RunManifest.read(parent_path)
-        if parent.run_id != parent_id or parent.name != record["parent_run_id"]:
-            raise Refusal("Frozen scoring parent and execution provenance disagree")
+        parent_ids = manifest.parent_run_ids
+        sources = record.get("parent_run_ids") or ([record["parent_run_id"]] if record.get("parent_run_id") else [])
+        if not parent_ids or len(parent_ids) != len(sources):
+            raise Refusal("Scoring manifest lacks authoritative frozen parent UUIDs; no parent was inferred")
+        for source, parent_id in zip(sources, parent_ids, strict=True):
+            parent_path = confined(root, root / "runs" / source / "results" / source / "run.json")
+            parent = RunManifest.read(parent_path)
+            if parent.run_id != parent_id or parent.name != source:
+                raise Refusal("Frozen scoring parent and execution provenance disagree")
     return record, plan, manifest, statuses

@@ -196,6 +196,31 @@ def launch_run(
     _interactive_run(directory, name)
 
 
+def generate_all(
+    directory: Annotated[Path, typer.Option()] = Path("."),
+    name: Annotated[str | None, typer.Option(help="Persistent batch name; defaults to a new unique name.")] = None,
+    plan_only: Annotated[bool, typer.Option(help="Freeze and print the batch for exact-digest automation; do not submit.")] = False,
+) -> None:
+    """Review once and run all generator configurations under shared campaign limits."""
+    from bindocracy.pipelines.cli import pipeline_plan, pipeline_run
+    from bindocracy.pipelines.planning import generator_launches, init_generation_pipeline
+
+    if not plan_only and not can_prompt():
+        fail("Use generate-all --name NAME --plan-only, then pipeline-run NAME --approve DIGEST.")
+    try:
+        choices = generator_launches(directory)
+        if not choices:
+            raise ValueError("No generator configurations. Use bindocracy launch-add NAME --tool TOOL.")
+        name = name or "batch-" + uuid4().hex[:12]
+        init_generation_pipeline(directory, name, choices)
+    except _ERRORS as error:
+        fail(error, code="launch_error")
+    if plan_only:
+        pipeline_plan(name, directory=directory)
+    else:
+        pipeline_run(name, directory=directory)
+
+
 def run_command(
     name: Annotated[str | None, typer.Argument(help="Launch configuration; prompted if several exist.")] = None,
     directory: Annotated[Path, typer.Option()] = Path("."),
@@ -216,19 +241,13 @@ def run_command(
                 raise ValueError("run requires a generator; use score-run for an evaluator configuration.")
             choices = [name]
         else:
-            choices = sorted(
-                path.parent.name for path in (root / "launches").glob("*/config.yaml")
-                if load_launch(root, path.parent.name).stage == "design"
-            )
+            from bindocracy.pipelines.planning import generator_launches
+
+            choices = generator_launches(root)
         if not choices:
             raise ValueError("No generator configurations. Use bindocracy launch-add NAME --tool TOOL.")
         if all_launches:
-            from bindocracy.pipelines.cli import pipeline_run
-            from bindocracy.pipelines.planning import init_generation_pipeline
-
-            batch = "batch-" + uuid4().hex[:12]
-            init_generation_pipeline(root, batch, choices)
-            pipeline_run(batch, directory=root)
+            generate_all(directory=root)
             return
         if name is None:
             if len(choices) == 1:
@@ -305,3 +324,4 @@ def register(root: typer.Typer) -> None:
     root.command("status")(status_command)
     root.command("campaign-status")(status_command)
     root.command("run")(run_command)
+    root.command("generate-all")(generate_all)

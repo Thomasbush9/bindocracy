@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a18 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a19 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -16,14 +16,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a18-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a19-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a18-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a19-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -564,8 +564,9 @@ defaults → campaign tool settings → explicit CLI options. Worker `--account`
 ```bash
 bindocracy launch-check rfd4_proteina
 bindocracy run rfd4_proteina
-# Or launch every generation configuration through a persistent CPU controller:
-bindocracy run --all
+# Or launch every generation configuration under shared campaign limits:
+bindocracy generate-all
+# Existing spelling remains supported: bindocracy run --all
 bindocracy status
 bindocracy status --tool rfd4_proteina --config rfd4_proteina
 ```
@@ -582,11 +583,24 @@ submission leaves that run `WAITING`: prepared, **not queued in Slurm**. Status
 rather than repeating `run` is the way to inspect an existing execution.
 Campaign-wide concurrency/GPU admission refuses another submission while capacity
 is occupied or uncertain. Prepared standalone runs are not automatically queued
-for later. `run --all` instead creates a persistent sequential generation pipeline:
-it runs each selected generation configuration, including every task requested by
-its sampling settings, and advances only after successful collection/ingestion.
-It survives closing the terminal and respects campaign worker/GPU ceilings.
-It does not include scorer configurations or make autonomous scientific choices.
+for later. `generate-all` (also `run --all`) creates a persistent generation
+pipeline: independent generator configurations can run together, including every
+job requested by their `settings.sampling.jobs`. When capacity is occupied,
+the batch waits and admits the remaining configurations automatically. It survives
+closing the terminal. Controllers are CPU orchestration jobs, not generation jobs.
+
+Set `site.max_workers` and `site.max_total_gpus` in `campaign.yaml` to the aggregate
+budget. Each launch still owns its job count and per-job resources. The pipeline
+freezes a fair worker share for each simultaneously eligible stage; a one-GPU
+ceiling intentionally serializes one-GPU generators, even if many jobs were
+requested. `pipeline.yaml` also exposes `concurrency`, the maximum number of active
+stages; newly authored pipelines inherit the campaign worker limit. Existing
+pipelines with `concurrency: 1` remain serial until you author and approve a new
+revision. No scheduler availability or GPU allocation is guaranteed by a plan.
+
+For automation, use `generate-all --name round1 --plan-only`, then
+`pipeline-run round1 --approve DIGEST`. Generation-only batches exclude scorer
+configurations and do not make autonomous scientific choices.
 
 Status groups target/campaign and shows tool, configuration, run, stage, actual
 Slurm IDs, state, GPUs, elapsed time and available pending/failure reasons.
@@ -694,7 +708,29 @@ automatically wires structures and score inputs in
 manual dependency YAML is needed. Geometry is omitted when the source has no
 hotspots; ranking then uses confidence only. Each stage retains its own worker
 resources and scientific settings. To generate candidates first, replace
-`--source-run r0002` with `--design NAME`.
+`--source-run r0002` with one or more `--design NAME` options, or use
+`--all-generators`:
+
+```bash
+# Any registered generator launches, not a hard-coded pair of tools:
+bindocracy pipeline-init round1 --all-generators --preset boltz2-smoke
+# Or choose an explicit subset and existing editable scorers:
+bindocracy pipeline-init round2 --design site-a --design site-b \
+  --scorer folded --scorer sequence
+bindocracy pipeline-run round2
+```
+
+Independent generators run within the campaign budget. **Every selected generator
+must finish successfully and commit ingestion before any scorer starts.** Scorers
+then evaluate the exact union of those database candidates, not older campaign
+results or designs arriving from another round. Independent scorers run together;
+geometry and ranking wait for their actual structure/metric producers.
+
+Launches with different hotspot contexts get separate scoring branches while
+sharing the all-generation barrier. Their edited scorer launch configurations
+remain reusable; stage names include `-context1`, `-context2`, etc. Each branch
+keeps its own source context and candidate membership. Do not manually combine
+different hotspot contexts into a single `sources` list.
 
 Existing named project scorers remain supported:
 
@@ -746,11 +782,14 @@ bindocracy pipeline-results review --stage review-ranking \
 Use the exact stage identifier printed by `pipeline-status`, such as
 `review-ranking`, rather than the shorthand `ranking`.
 
-The persistent CPU controller survives closing the terminal. It advances only
-after a stage has finished, its outputs are collected, and database ingestion
-succeeded. Failed, partial or uncertain runs stop progression. To reconnect a
-stopped controller, use `pipeline-run review --resume`; this neither reruns
-failed scientific jobs nor extends the approved deadline.
+The persistent CPU controller survives closing the terminal. Dependencies release
+only after their producers finish, outputs are collected, and database ingestion
+succeeds. Failed, partial, empty or uncertain generation never silently releases
+scoring. Successful sibling results remain in the database; already submitted
+siblings retain their approved walltimes. To reconnect a stopped controller, use
+`pipeline-run review --resume`; this neither reruns failed scientific jobs nor
+extends the approved deadline. Reconnecting an active or uncertain submission
+does not submit duplicate work.
 
 For scripts or an agent, use `pipeline-plan review`, read its `digest`, then
 `pipeline-run review --approve EXACT_DIGEST`. `--json` exposes structured

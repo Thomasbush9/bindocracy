@@ -295,7 +295,7 @@ def _launch_request(tmp_path, configs, *, stage="design"):
     index["launch"] = {
         "campaign": general["campaign"]["name"], "target": general["target"]["name"],
         "tool": model["tool"], "config": "baseline", "run_id": "execution",
-        "stage": stage, "parent_run_id": "r0001" if stage == "score" else None,
+        "stage": stage, "parent_run_id": None,
     }
     request[0].write_text(yaml.safe_dump(index))
     return request, index["launch"]
@@ -303,12 +303,13 @@ def _launch_request(tmp_path, configs, *, stage="design"):
 
 @pytest.mark.parametrize("fixture,stage", [("configs", "design"), ("chai1_config_files", "score")])
 def test_frozen_launch_identity_and_replay(request, tmp_path, fixture, stage):
-    from bindocracy.runs.index import load_workflow_index
+    from bindocracy.runs.index import LaunchIdentity, load_workflow_index
 
     paths, identity = _launch_request(tmp_path, request.getfixturevalue(fixture), stage=stage)
     plan = build_plan(*paths)
-    assert plan["launch"] == identity
-    assert load_workflow_index(plan["workflow_index"]).launch.model_dump(mode="json") == identity
+    expected = LaunchIdentity.model_validate(identity)
+    assert LaunchIdentity.model_validate(plan["launch"]) == expected
+    assert load_workflow_index(plan["workflow_index"]).launch == expected
     assert build_plan(*paths)["digest"] == plan["digest"]
     authored = yaml.safe_load(paths[0].read_text())
     authored["launch"]["config"] = "other"

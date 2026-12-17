@@ -11,6 +11,7 @@ from bindocracy.cli_output import can_prompt, emit, fail
 from bindocracy.pipelines.execution import pipeline_status, submit_pipeline
 from bindocracy.pipelines.planning import (
     current_plan,
+    generator_launches,
     init_pipeline,
     load_pipeline,
     plan_pipeline,
@@ -28,11 +29,18 @@ def pipeline_init(
     preset: Annotated[str | None, typer.Option(help="MODEL-smoke: prediction, optional epitope geometry, and explicit smoke ranking.")] = None,
     metric: Annotated[list[str] | None, typer.Option(help="Exact input: STAGE:ALIAS=PRODUCER:METRIC[:REPLICATE]. Repeatable.")] = None,
     structures: Annotated[list[str] | None, typer.Option(help="Exact structure input: STAGE=PRODUCER. Repeatable.")] = None,
-    design: Annotated[str | None, typer.Option(help="Existing generator launch; otherwise use --source-run.")] = None,
+    design: Annotated[list[str] | None, typer.Option(help="Existing generator launch; repeat for parallel generation before scoring.")] = None,
     source_run: Annotated[str | None, typer.Option(help="Existing successfully ingested design run, e.g. r0001.")] = None,
+    all_generators: Annotated[bool, typer.Option(help="Include every generator launch in this campaign before scoring.")] = False,
 ) -> None:
     """Save an editable YAML pipeline; preserve all existing scorer configurations."""
     try:
+        if all_generators:
+            if design or source_run:
+                raise ValueError("Choose --all-generators, repeated --design, or --source-run")
+            design = generator_launches(directory)
+            if not design:
+                raise ValueError("No generator configurations. Use bindocracy launch-add NAME --tool TOOL.")
         result = init_pipeline(directory, name, scorer or [], design=design, source_run=source_run,
                                preset=preset, metrics=metric or (), structures=structures or ())
     except _ERRORS as error:
@@ -57,7 +65,8 @@ def pipeline_repair(
 def _summary(plan):
     document = plan["pipeline"]
     controller = document["controller"]
-    lines = [f"Pipeline {plan['name']} — sequential stages", f"Approval digest: {plan['digest']}",
+    lines = [f"Pipeline {plan['name']} — dependency-driven, up to {document['concurrency']} active stages",
+             f"Approval digest: {plan['digest']}",
              f"Frozen plan: {Path(plan['plan_dir']) / 'plan.json'}",
              (f"Controller: {controller['account']}/{controller['partition']}; {controller['cpus']} CPU, "
               f"{controller['memory_gb']} GiB, {controller['walltime']}; zero GPUs"),
@@ -65,9 +74,16 @@ def _summary(plan):
              f"Campaign ceiling: {plan['site']['max_workers']} workers, {plan['site']['max_total_gpus']} GPUs"]
     for stage in document["stages"]:
         resource = plan["launches"][stage["name"]]["resources"]
-        lines.append(f"  {stage['name']}: {stage['launch']}; {resource['gpus']} GPU, {resource['cpus']} CPU, "
+        workers = plan.get("stage_workers", {}).get(stage["name"], plan["site"]["max_workers"])
+        tasks = plan.get("task_counts", {}).get(stage["name"])
+        workload = f"{tasks} generation jobs" if tasks is not None else "exact committed candidate set"
+        source = ", ".join(stage.get("sources", ())) or stage.get("source") or "target"
+        lines.append(f"  {stage['name']}: {stage['launch']}; {workload}; up to {workers} workers")
+        lines.append(f"    {resource['gpus']} GPU, {resource['cpus']} CPU, "
                      f"{resource['memory_gb']} GiB, {resource['walltime']} per worker; "
-                     f"stage deadline {stage['deadline_seconds']}s; source={stage['source']}")
+                     f"stage deadline {stage['deadline_seconds']}s; source={source}")
+        if stage.get("after"):
+            lines.append("    after committed completion: " + ", ".join(stage["after"]))
         if stage["structures_from"]:
             lines.append(f"    structures_from: {stage['structures_from']}")
         for alias, binding in stage["metric_inputs"].items():

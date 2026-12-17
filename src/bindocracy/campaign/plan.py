@@ -274,8 +274,8 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
             raise PlanError("campaign run_root must be inside benchmark workspace")
     if plan_path.exists():
         existing = load_plan(plan_path)
-        launch = index.launch.model_dump(mode="json") if index.launch is not None else None
-        if existing.get("launch") != launch:
+        launch = LaunchIdentity.model_validate(existing["launch"]) if existing.get("launch") is not None else None
+        if launch != index.launch:
             raise PlanError("plan belongs to a different launch")
         if any(existing.get(key) != value for key, value in identity.items()):
             raise PlanError("plan belongs to a different benchmark attempt")
@@ -363,18 +363,30 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
         artifacts[str(snapshot)] = _hash(snapshot)
         loaded = load_configs(general_snapshot, snapshot)
         tool_plan = plugin.tool_plan(loaded)
-        if index.launch is not None and index.launch.parent_run_id is not None:
-            # The human launch ID identifies an exact immutable source, never
-            # whichever run of the configuration happened to finish last.
+        if index.launch is not None and (index.launch.parent_run_id is not None or index.launch.parent_run_ids):
+            # Human launch IDs resolve to exact committed source UUIDs. Keep
+            # the scalar field for old single-source consumers, never invent
+            # a scalar parent for a union.
             from bindocracy.launches.execution import _source
 
-            parent = _source(database.parent, index.launch.parent_run_id)
+            parents = [
+                _source(database.parent, source)
+                for source in (index.launch.parent_run_ids or [index.launch.parent_run_id])
+            ]
             if tool_plan.kind != RunKind.EVALUATE:
                 raise PlanError("Only a scoring launch may declare a parent run")
+            if len(parents) == 1:
+                workflow = {"parent_run_id": parents[0].run_id}
+                inputs = {"parent_run_manifest": parents[0].directory / "run.json"}
+            else:
+                workflow = {"parent_run_ids": [parent.run_id for parent in parents]}
+                inputs = {
+                    f"parent_run_manifest_{index}": parent.directory / "run.json"
+                    for index, parent in enumerate(parents)
+                }
             tool_plan = replace(
-                tool_plan,
-                workflow={**tool_plan.workflow, "parent_run_id": parent.run_id},
-                inputs={**tool_plan.inputs, "parent_run_manifest": parent.directory / "run.json"},
+                tool_plan, workflow={**tool_plan.workflow, **workflow},
+                inputs={**tool_plan.inputs, **inputs},
             )
         if index.launch is not None and (
             index.launch.tool != loaded.tool
@@ -576,8 +588,8 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
 def _verify(plan: dict) -> None:
     _validate_launch(plan)
     index = load_workflow_index(plan["workflow_index"])
-    launch = index.launch.model_dump(mode="json") if index.launch is not None else None
-    if launch != plan.get("launch"):
+    launch = LaunchIdentity.model_validate(plan["launch"]) if plan.get("launch") is not None else None
+    if index.launch != launch:
         raise PlanError("frozen workflow index has a different launch identity")
     if plan["source_root"] != str(PACKAGE_ROOT):
         raise PlanError("plan requires a different bindocracy installation")

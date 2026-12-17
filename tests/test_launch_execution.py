@@ -1,5 +1,6 @@
 """Target-scoped authoring through frozen execution, submission and real CPU scoring."""
 
+import csv
 import json
 import subprocess
 from pathlib import Path
@@ -17,7 +18,12 @@ from bindocracy.campaign.plan import load_plan
 from bindocracy.cli import app
 from bindocracy.launches import cli as launch_cli
 from bindocracy.launches.authoring import add_launch, effective_target, load_campaign, load_launch
-from bindocracy.launches.execution import check_launch, prepare_launch, submit_launch
+from bindocracy.launches.execution import (
+    AdmissionUnavailable,
+    check_launch,
+    prepare_launch,
+    submit_launch,
+)
 from bindocracy.launches.status import render_status, status_report
 from bindocracy.runs.designset import DesignSet
 from bindocracy.runs.manifest import RunManifest
@@ -204,7 +210,7 @@ def test_admission_counts_active_and_unknown_runs_and_submission_is_idempotent(c
     for state in ("PENDING", "UNKNOWN"):
         for job in scheduler.jobs.values():
             job["state"] = state
-        with pytest.raises(ValueError, match="remains WAITING"):
+        with pytest.raises(AdmissionUnavailable, match="remains WAITING"):
             submit_launch(campaign, second["run_id"], second["digest"], scheduler=scheduler.transport)
         assert len(scheduler.args) == before
     for job in scheduler.jobs.values():
@@ -218,7 +224,12 @@ def finish_saved_generation(record):
     output = Path(record["result_directory"])
     target = yaml.safe_load(Path(record["campaign_config"]).read_text())["target"]["name"]
     table = (RFD4_FIXTURE / "per_example_metrics.csv").read_text().replace(RFD4_EXAMPLE, target)
-    write_rfd4_task(output, 0, table=table)
+    produced = len(list(csv.DictReader(table.splitlines())))
+    write_rfd4_task(output, 0, table=table, status={
+        "task_id": 0, "status": "succeeded", "n_attempted": produced, "n_produced": produced,
+        "started_at": "2026-08-28T11:00:00+00:00", "finished_at": "2026-08-28T12:00:00+00:00",
+        "exit_code": 0,
+    })
     collect_step(output / "run.json", output / "collected.json", output / "logs/collect.log")
     ingest_step(record["database"], output / "collected.json",
                 output / "ingested.json", output / "logs/ingest.log")
@@ -284,6 +295,7 @@ def test_scoring_freezes_only_source_candidates_and_runs_real_cpu_metrics(campai
 
 def test_hotspot_variants_share_database_and_scoring_preserves_original_context(campaign, tmp_path):
     config = campaign / "launches/rfd4_proteina/config.yaml"
+    change(config, lambda launch: launch["settings"]["sampling"].update(designs_per_job=4, batch_size=2))
     change(config, lambda launch: launch.update(hotspots=[4]))
     first = prepare_launch(campaign, "rfd4_proteina")
     source = finish_saved_generation(first)

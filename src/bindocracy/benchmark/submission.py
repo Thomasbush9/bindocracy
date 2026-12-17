@@ -169,6 +169,16 @@ def _atomic_json(path: Path, value: Any) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+def _run_parents(run: dict) -> list[str]:
+    parents = run.get("workflow_metadata", {}).get("parent_run_ids", [])
+    if (not isinstance(parents, list)
+            or any(not isinstance(parent, str) or not parent for parent in parents)
+            or len(set(parents)) != len(parents)
+            or parents and run.get("parent_run_id")):
+        raise SubmissionError("invalid source run lineage")
+    return parents or ([run["parent_run_id"]] if run.get("parent_run_id") else [])
+
+
 def _collect_provenance(connection, members: list[str], extra_runs: list[str]) -> dict:
     designs, runs, configs = {}, {}, {}
     pending = list(members)
@@ -204,8 +214,7 @@ def _collect_provenance(connection, members: list[str], extra_runs: list[str]) -
         referenced.extend(item["run_id"] for item in model.get("metric_inputs", {}).values())
         if referenced:
             pending.extend(resolve_run_ids(connection, tuple(referenced)))
-        if run["parent_run_id"]:
-            pending.append(run["parent_run_id"])
+        pending.extend(_run_parents(run))
     return {"designs": designs, "runs": runs, "configs": configs}
 
 
@@ -462,14 +471,26 @@ def _check_submission(path: str | Path, *, policy: SubmissionPolicy | None = Non
             raise SubmissionError("candidate source identity mismatch")
     for kind, parent in (("designs", "parent_design_id"), ("runs", "parent_run_id")):
         records = lineage.get(kind, {})
+        complete = set()
         for key, record in records.items():
-            visited = {key}
-            ancestor = record.get(parent)
-            while ancestor:
-                if ancestor in visited or ancestor not in records:
+            visiting = set()
+            pending = [(key, False)]
+            while pending:
+                ancestor, leaving = pending.pop()
+                if leaving:
+                    visiting.remove(ancestor)
+                    complete.add(ancestor)
+                    continue
+                if ancestor in complete:
+                    continue
+                if ancestor in visiting or ancestor not in records:
                     raise SubmissionError("cyclic or incomplete lineage")
-                visited.add(ancestor)
-                ancestor = records[ancestor].get(parent)
+                visiting.add(ancestor)
+                pending.append((ancestor, True))
+                current = records[ancestor]
+                parents = (_run_parents(current) if kind == "runs"
+                           else ([current[parent]] if current.get(parent) else []))
+                pending.extend((source, False) for source in parents)
             if kind == "designs" and record.get("run_id") not in lineage.get("runs", {}):
                 raise SubmissionError("missing source run")
             if kind == "runs" and record.get("model_config_id") not in lineage.get("configs", {}):

@@ -19,7 +19,7 @@ identifies an execution, not a configuration" was always supposed to mean.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 import yaml
 from pydantic import Field, model_validator
@@ -45,6 +45,17 @@ class LaunchIdentity(ConfigModel):
     run_id: str = Field(min_length=1, pattern=r"^[A-Za-z0-9._-]+$")
     stage: Literal["design", "score"]
     parent_run_id: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z0-9._-]+$")
+    parent_run_ids: list[Annotated[str, Field(min_length=1, pattern=r"^[A-Za-z0-9._-]+$")]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def exact_parents(self) -> Self:
+        if self.parent_run_id is not None and self.parent_run_ids:
+            raise ValueError("parent_run_id and parent_run_ids are mutually exclusive")
+        if len(set(self.parent_run_ids)) != len(self.parent_run_ids):
+            raise ValueError("parent_run_ids must be unique")
+        if self.stage == "design" and (self.parent_run_id is not None or self.parent_run_ids):
+            raise ValueError("Only scoring launches may declare parent runs")
+        return self
 
 
 class WorkflowIndex(ConfigModel):

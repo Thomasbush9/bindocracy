@@ -9,48 +9,16 @@ from uuid import uuid4
 
 from bindocracy.campaign import control
 from bindocracy.campaign.models import Controller
-from bindocracy.config.models import GeneralConfig
-from bindocracy.launches.execution import _verify_source, prepare_launch, read_record, submit_launch
+from bindocracy.launches import execution as launches
+from bindocracy.launches.execution import AdmissionUnavailable, prepare_launch, submit_launch
 from bindocracy.launches.models import LaunchConfig
+from bindocracy.launches.status import _state as _execution_state
 from bindocracy.launches.status import status_report
 from bindocracy.pipelines.planning import load_pipeline
-from bindocracy.runs.manifest import RunManifest
-from bindocracy.runs.selection import read_only
-from bindocracy.runs.status import read_task_status
 
-_ACTIVE = {"PENDING", "RUNNING", "COMPLETING", "CONFIGURING"}
+_ACTIVE = {"PENDING", "RUNNING", "COMPLETING", "CONFIGURING", "SUSPENDED", "RESIZING", "REQUEUED"}
+_OUTSTANDING = _ACTIVE | {"SUBMITTED", "UNKNOWN", "CANCELLING"}
 _STOPPED = {"BLOCKED", "FAILED", "DEADLINE", "PREPARATION_FAILED"}
-
-
-def completed_run(root: Path, run_id: str) -> dict:
-    """Prove collection AND successful database ingestion, not just a green job."""
-    record = read_record(root, run_id)
-    result = Path(record["result_directory"])
-    if not all((result / name).is_file() for name in ("generation.done", "collected.json", "ingested.json")):
-        raise ValueError(f"Run {run_id} has not finished collection/ingestion")
-    manifest = RunManifest.read(result / "run.json")
-    if manifest.name != run_id or manifest.tool != record["tool"]:
-        raise ValueError(f"Run {run_id} manifest differs from the recorded execution")
-    _verify_source(manifest)
-    for task in manifest.tasks:
-        status = read_task_status(manifest.path(task.status))
-        if status is None or status.task_id != task.task_id or status.status != "succeeded":
-            raise ValueError(f"Run {run_id} contains failed, partial or missing task results")
-        if not manifest.path(task.designs).is_file():
-            raise ValueError(f"Run {run_id} is missing task output")
-    with read_only(record["database"]) as connection:
-        row = connection.execute(
-            "SELECT name, tool, kind, status, n_produced, n_requested FROM runs WHERE run_id = ?",
-            [manifest.run_id],
-        ).fetchone()
-    expected_kind = "generate" if record["stage"] == "design" else "evaluate"
-    if not row or row[:3] != (run_id, manifest.tool, expected_kind):
-        raise ValueError(f"Run {run_id} has no matching database ingestion")
-    if row[3] != "succeeded" or row[4] <= 0 or row[4] < row[5]:
-        raise ValueError(f"Run {run_id} is {row[3]}, partial or empty in the database; no downstream stage may start")
-    return {"run_id": run_id, "database_run_id": manifest.run_id,
-            "result_directory": str(result), "tool": manifest.tool, "stage": record["stage"],
-            "target": GeneralConfig.model_validate(manifest.config.general_config_json).target.model_dump(mode="json")}
 
 
 def _save(plan, journal):
@@ -74,15 +42,18 @@ def _report(plan, journal):
             "controller": plan["pipeline"]["controller"], "attempts": journal["attempts"],
             "stages": [{"name": stage["name"], "launch": stage["launch"],
                         **journal["stages"][stage["name"]]} for stage in plan["pipeline"]["stages"]],
+            "outstanding": any(saved.get("execution_state") in _OUTSTANDING
+                               for saved in journal["stages"].values()),
             "verification_limits": plan["verification_limits"]}
 
 
 def _stop(plan, journal, state, error, stage=None):
-    journal.update(state=state, error=str(error))
+    # Preserve the first reason admission closed, even while siblings finish.
+    if journal["state"] not in _STOPPED:
+        journal.update(state=state, error=str(error))
     if stage is not None:
         journal["stages"][stage].update(state=state, error=str(error))
     _save(plan, journal)
-    return _report(plan, journal)
 
 
 def submit_pipeline(plan_path: Path, approve: str, *, resume=False, scheduler=None, clock=time.time) -> dict:
@@ -147,27 +118,55 @@ def submit_pipeline(plan_path: Path, approve: str, *, resume=False, scheduler=No
         return _report(plan, journal)
 
 
+def _sources(stage):
+    return [stage["source"]] if stage.get("source") else stage.get("sources", [])
+
+
+def _dependencies(stage):
+    scientific = set(_sources(stage))
+    scientific.update(item["stage"] for item in stage["metric_inputs"].values())
+    if stage["structures_from"]:
+        scientific.add(stage["structures_from"])
+    return scientific, scientific | set(stage.get("after", []))
+
+
+def _ready(journal, stage):
+    _, references = _dependencies(stage)
+    return all(reference == "source" or journal["stages"][reference]["state"] == "COMPLETED"
+               for reference in references)
+
+
 def _bind(plan, journal, stage):
     root = Path(plan["campaign_directory"])
     bindings = {}
-    references = {stage["source"], stage["structures_from"],
-                  *(item["stage"] for item in stage["metric_inputs"].values())} - {None}
-    for reference in references:
+    scientific, references = _dependencies(stage)
+    for reference in sorted(references):
         if reference == "source":
             run_id = plan["pipeline"]["source_run"]
             expected = plan.get("source_identity")
         else:
-            saved = journal["stages"][reference]
-            if saved["state"] != "COMPLETED":
+            dependency = journal["stages"][reference]
+            if dependency["state"] != "COMPLETED":
                 raise ValueError(f"Dependency {reference} has not completed and been ingested")
-            run_id = saved["run_id"]
-            expected = saved
-        identity = completed_run(root, run_id)
+            run_id = dependency["run_id"]
+            expected = dependency
+        identity = launches.completed_run(root, run_id)
         if expected and identity["database_run_id"] != expected["database_run_id"]:
             raise ValueError(f"Dependency {reference} database run identity changed")
-        if identity["target"] != plan["targets"][stage["name"]]:
+        # A pure completion barrier intentionally permits different hotspot contexts.
+        if reference in scientific and identity["target"] != plan["targets"][stage["name"]]:
             raise ValueError(f"Dependency {reference} source target differs from the approved scientific context")
         bindings[reference] = identity
+    saved = journal["stages"][stage["name"]]
+    if "bindings" in saved and saved["bindings"] != bindings:
+        raise ValueError("Frozen stage dependency bindings changed")
+    candidates = [bindings[reference] for reference in _sources(stage)]
+    for reference in scientific - set(_sources(stage)) - {"source"}:
+        upstream = journal["stages"][reference].get("candidate_sources")
+        if upstream is not None and {item["database_run_id"]: item for item in upstream} != {
+            item["database_run_id"]: item for item in candidates
+        }:
+            raise ValueError(f"Dependency {reference} has different candidate-source identities")
     launch = LaunchConfig.model_validate(plan["launches"][stage["name"]])
     if launch.tool == "function":
         settings = dict(launch.settings)
@@ -179,12 +178,37 @@ def _bind(plan, journal, stage):
             for alias, item in stage["metric_inputs"].items()
         }
         launch = launch.model_copy(update={"settings": settings})
-    source = bindings[stage["source"]]["run_id"] if stage["source"] else None
-    return launch, source, bindings
+    return launch, candidates, bindings
+
+
+def _completion(plan, stage, saved):
+    identity = launches.completed_run(Path(plan["campaign_directory"]), saved["run_id"])
+    if saved["database_run_id"] is not None and identity["database_run_id"] != saved["database_run_id"]:
+        raise ValueError("Completed stage database run identity changed")
+    if identity["target"] != plan["targets"][stage["name"]]:
+        raise ValueError("Stage source target differs from the approved scientific context")
+    return identity
+
+
+def _observe(plan, stage, saved, row, *, clock=None):
+    """Reflect every owned execution, including after another stage closes admission."""
+    saved["execution_state"] = row["state"]
+    if row["state"] == "COMPLETED" or saved["state"] == "COMPLETED":
+        identity = _completion(plan, stage, saved)
+        saved.update(state="COMPLETED", database_run_id=identity["database_run_id"])
+        if clock is not None and "completed_at" not in saved:
+            saved["completed_at"] = clock()
+        saved.pop("error", None)
+    elif row["state"] in _ACTIVE | {"WAITING"}:
+        saved["state"] = row["state"]
+        saved.pop("error", None)
+    else:
+        saved["state"] = row["state"]
+        raise ValueError(f"Stage {stage['name']}: {row['state']}: {row.get('error') or 'no automatic retry'}")
 
 
 def tick(plan_path: Path, attempt_id: str, *, scheduler=None, clock=time.time) -> dict:
-    """One controller transition; injectable clock/transport, no sleeps or inference."""
+    """Observe all executions before admitting dependency-ready stages up to the cap."""
     plan = load_pipeline(plan_path, verify=False)
     scheduler = scheduler or control.Slurm(timeout=10)
     with control._locked(plan):
@@ -192,83 +216,124 @@ def tick(plan_path: Path, attempt_id: str, *, scheduler=None, clock=time.time) -
         if (not journal["attempts"] or journal["attempts"][-1]["id"] != attempt_id
                 or journal.get("approved_digest") != plan["digest"]):
             raise ValueError("Worker has no current approved controller attempt")
-        if journal["state"] == "COMPLETED" or journal["state"] in _STOPPED:
+        if journal["state"] == "COMPLETED":
             return _report(plan, journal)
+        if journal["state"] not in _STOPPED:
+            journal["state"] = "RUNNING"
+        if journal["attempts"][-1]["cancel_requested"]:
+            _stop(plan, journal, "BLOCKED", "Pipeline controller cancellation requested; no further jobs submitted")
         if clock() >= journal["deadline_at"]:
-            return _stop(plan, journal, "DEADLINE", "Pipeline approval deadline expired; no further jobs submitted. Existing stage jobs remain visible in status.")
-        try:
-            load_pipeline(plan_path)
-        except (OSError, ValueError) as error:
-            return _stop(plan, journal, "BLOCKED", error)
+            _stop(plan, journal, "DEADLINE", "Pipeline approval deadline expired; no further jobs submitted. Existing stage jobs remain visible in status.")
+        if journal["state"] not in _STOPPED:
+            try:
+                load_pipeline(plan_path)
+            except (OSError, ValueError) as error:
+                _stop(plan, journal, "BLOCKED", error)
         root = Path(plan["campaign_directory"])
-        journal["state"] = "RUNNING"
-        for stage in plan["pipeline"]["stages"]:
+        stages = plan["pipeline"]["stages"]
+        rows = {}
+        if any(saved["run_id"] for saved in journal["stages"].values()):
+            try:
+                report = status_report(root, scheduler=scheduler, include_pipelines=False)
+                rows = {row["run_id"]: row for row in report["runs"]}
+                if report["errors"]:
+                    _stop(plan, journal, "BLOCKED", "; ".join(report["errors"]))
+            except (OSError, ValueError, RuntimeError, KeyError) as error:
+                _stop(plan, journal, "BLOCKED", error)
+        # Never let an earlier ready stage outrun a later sibling's failed status.
+        for stage in stages:
             saved = journal["stages"][stage["name"]]
-            if saved["state"] == "COMPLETED":
+            if saved["run_id"] is not None:
                 try:
-                    identity = completed_run(root, saved["run_id"])
-                    if identity["database_run_id"] != saved["database_run_id"]:
-                        raise ValueError("Completed stage database run identity changed")
-                    if identity["target"] != plan["targets"][stage["name"]]:
-                        raise ValueError("Completed stage source target differs from the approved scientific context")
-                except (OSError, ValueError, RuntimeError) as error:
-                    return _stop(plan, journal, "BLOCKED", error, stage["name"])
+                    row = rows.get(saved["run_id"])
+                    if row is None:
+                        saved["execution_state"] = "UNKNOWN"
+                        raise ValueError("Cannot resolve the exact saved stage execution")
+                    _observe(plan, stage, saved, row, clock=clock)
+                except (OSError, ValueError, RuntimeError, KeyError) as error:
+                    _stop(plan, journal, "BLOCKED", error, stage["name"])
+            elif saved["state"] in _STOPPED:
+                _stop(plan, journal, saved["state"], saved["error"], stage["name"])
+            if saved["state"] != "COMPLETED" and "deadline_at" in saved and clock() >= saved["deadline_at"]:
+                _stop(plan, journal, "DEADLINE", f"Stage {stage['name']} deadline expired; no downstream jobs submitted", stage["name"])
+        occupied = sum(saved.get("execution_state") in _OUTSTANDING for saved in journal["stages"].values())
+        for stage in stages:
+            if journal["state"] in _STOPPED:
+                break
+            saved = journal["stages"][stage["name"]]
+            if saved["state"] == "COMPLETED" or saved.get("execution_state") in _OUTSTANDING:
+                continue
+            if not _ready(journal, stage):
                 continue
             if "started_at" not in saved:
-                saved["started_at"] = clock()
-                saved["deadline_at"] = min(journal["deadline_at"], clock() + stage["deadline_seconds"])
+                now = clock()
+                saved.update(started_at=now, deadline_at=min(journal["deadline_at"], now + stage["deadline_seconds"]))
                 _save(plan, journal)
-            if clock() >= saved["deadline_at"]:
-                return _stop(plan, journal, "DEADLINE", f"Stage {stage['name']} deadline expired; no downstream jobs submitted", stage["name"])
-            if saved["run_id"] is None:
+            if clock() >= min(journal["deadline_at"], saved["deadline_at"]):
+                _stop(plan, journal, "DEADLINE", f"Stage {stage['name']} deadline expired; no further jobs submitted", stage["name"])
+                break
+            if occupied >= plan["pipeline"].get("concurrency", 1):
+                continue
+            preparing = saved["run_id"] is None
+            if preparing:
                 try:
-                    launch, source, bindings = _bind(plan, journal, stage)
-                    saved.update(state="PREPARING", bindings=bindings,
-                                 preparation_key=f"pipeline:{plan['digest']}:{stage['name']}")
+                    launch, candidates, bindings = _bind(plan, journal, stage)
+                    sources = [identity["run_id"] for identity in candidates]
+                    saved.update(state="PREPARING", bindings=bindings, candidate_sources=candidates,
+                                 source_runs=sources, preparation_key=f"pipeline:{plan['digest']}:{stage['name']}")
                     _save(plan, journal)
                     record = prepare_launch(
-                        root, stage["launch"], source_run=source, launch_override=launch,
+                        root, stage["launch"], launch_override=launch,
+                        source_run=sources[0] if stage.get("source") else None,
+                        source_runs=sources if stage.get("sources") else None,
+                        worker_limit=plan.get("stage_workers", {}).get(stage["name"]),
                         preparation_key=saved["preparation_key"],
                         controller_override=Controller.model_validate(plan["pipeline"]["controller"]),
                     )
                     saved.update(run_id=record["run_id"], digest=record["digest"], state="WAITING",
-                                 plan=record["plan"], result_directory=record["result_directory"])
+                                 execution_state="WAITING", plan=record["plan"],
+                                 result_directory=record["result_directory"])
                     _save(plan, journal)
+                except AdmissionUnavailable as error:
+                    saved.update(state="WAITING", execution_state="WAITING", error=str(error))
+                    _save(plan, journal)
+                    continue
                 except (OSError, ValueError, RuntimeError, KeyError) as error:
-                    return _stop(plan, journal, "PREPARATION_FAILED", error, stage["name"])
+                    _stop(plan, journal, "PREPARATION_FAILED", error, stage["name"])
+                    break
             try:
-                report = status_report(root, config=stage["launch"], scheduler=scheduler, include_pipelines=False)
-                rows = [row for row in report["runs"] if row["run_id"] == saved["run_id"]]
-                if report["errors"] or len(rows) != 1:
-                    raise ValueError("Cannot resolve the exact saved stage execution")
-                row = rows[0]
-                if row["state"] == "WAITING":
-                    load_pipeline(plan_path)
-                    if clock() >= min(journal["deadline_at"], saved["deadline_at"]):
-                        return _stop(plan, journal, "DEADLINE", "Deadline reached during preparation; stage remains unsubmitted", stage["name"])
-                    # The ordinary submit journal owns acceptance/reconciliation.
-                    # Even a crash before this call returns cannot duplicate it.
-                    saved["state"] = "SUBMITTING"
-                    _save(plan, journal)
-                    submit_launch(root, saved["run_id"], saved["digest"], scheduler=scheduler)
-                    saved["state"] = "SUBMITTED"
-                    _save(plan, journal)
-                    return _report(plan, journal)
-                if row["state"] in _ACTIVE:
-                    saved["state"] = row["state"]
-                    _save(plan, journal)
-                    return _report(plan, journal)
-                if row["state"] != "COMPLETED":
-                    return _stop(plan, journal, "BLOCKED", f"Stage {stage['name']}: {row['state']}: {row.get('error', 'no automatic retry')}", stage["name"])
-                identity = completed_run(root, saved["run_id"])
-                if identity["target"] != plan["targets"][stage["name"]]:
-                    raise ValueError("Stage source target differs from the approved scientific context")
-                saved.update(state="COMPLETED", database_run_id=identity["database_run_id"], completed_at=clock())
-                saved.pop("error", None)
+                load_pipeline(plan_path)
+                # Fresh preparation already checked bindings; a queued execution
+                # must recheck them before its first scheduler side effect.
+                if not preparing:
+                    _bind(plan, journal, stage)
+                if clock() >= min(journal["deadline_at"], saved["deadline_at"]):
+                    _stop(plan, journal, "DEADLINE", "Deadline reached during preparation; stage remains unsubmitted", stage["name"])
+                    break
+                # Durable launch intents handle lost replies and controller crashes.
+                # WAITING preparations reserve no workers and consume no active slot.
+                saved["state"] = "SUBMITTING"
+                _save(plan, journal)
+                submitted = submit_launch(root, saved["run_id"], saved["digest"], scheduler=scheduler)
+                if submitted["state"] == "active":
+                    saved.update(state="SUBMITTED", execution_state="SUBMITTED")
+                    saved.pop("error", None)
+                else:
+                    state, error = _execution_state(submitted["execution"])
+                    _observe(plan, stage, saved, {"state": state, "error": error}, clock=clock)
+                occupied += saved.get("execution_state") in _OUTSTANDING
+                _save(plan, journal)
+            except AdmissionUnavailable as error:
+                saved.update(state="WAITING", execution_state="WAITING", error=str(error))
                 _save(plan, journal)
             except (OSError, ValueError, RuntimeError, KeyError) as error:
-                return _stop(plan, journal, "BLOCKED", error, stage["name"])
-        journal.update(state="COMPLETED", error=None)
+                # Submission may have been accepted; retain its identity and close
+                # admission until reconciliation, never silently retry science.
+                saved["execution_state"] = "UNKNOWN"
+                _stop(plan, journal, "BLOCKED", error, stage["name"])
+                break
+        if journal["state"] not in _STOPPED and all(saved["state"] == "COMPLETED" for saved in journal["stages"].values()):
+            journal.update(state="COMPLETED", error=None)
         _save(plan, journal)
         return _report(plan, journal)
 
@@ -299,7 +364,17 @@ def pipeline_status(plan_path: Path, *, scheduler=None, executions: dict | None 
         if executions is None:
             observed = status_report(Path(plan["campaign_directory"]), scheduler=scheduler, include_pipelines=False)
             executions = {row["run_id"]: row for row in observed["runs"]}
+        definitions = {stage["name"]: stage for stage in plan["pipeline"]["stages"]}
         for stage in result["stages"]:
             if stage["run_id"]:
-                stage["execution"] = executions.get(stage["run_id"])
+                row = executions.get(stage["run_id"])
+                stage["execution"] = row
+                if row is not None:
+                    try:
+                        _observe(plan, definitions[stage["name"]], stage, row)
+                    except (OSError, ValueError, RuntimeError, KeyError) as error:
+                        stage.update(state="BLOCKED", error=str(error))
+                        if result["state"] not in _STOPPED:
+                            result.update(state="BLOCKED", error=str(error))
+        result["outstanding"] = any(stage.get("execution_state") in _OUTSTANDING for stage in result["stages"])
     return result

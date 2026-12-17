@@ -4,13 +4,140 @@
 
 **Second milestone:** the user chooses a single agent or a named team to operate the same approved job workflow, with a deadline, resource limits, and durable status. **Third milestone:** add literature and retrospective results analysis as optional agent capabilities. Neither documents nor agents are dependencies of the manual library.
 
+## Current implementation priorities — parallel generation, then parallel scoring
+
+This checklist is the next manual-workflow milestone, ahead of agents. The
+initial supported deployment is **Slurm**; standalone GPU execution remains a
+later portability milestone. Existing installer recipes do not establish GPU
+qualification for every tool/hardware combination.
+
+**Current gap:** `run --all` executes generator configurations sequentially.
+Existing scoring pipelines and database ingestion provide building blocks, but
+do not yet provide the parallel, multi-generator/multi-scorer round below.
+All unchecked items are planned work, not shipped capabilities.
+
+### Execution contract
+
+One campaign owns one target and one database. A round selects named generator
+launches and scorer configurations. Each launch retains its own scientific
+settings, job count and per-job resources. Campaign-wide limits cap aggregate
+workers and GPUs; they must not impose an artificial tool-by-tool dependency.
+
+For example, a round with N RFD4 jobs and M FreeBindCraft jobs makes all N+M
+generation tasks eligible for scheduling. Slurm availability and approved
+resource limits determine how many actually run together. A controller is not
+counted as a requested generation job.
+
+The phase order is:
+
+1. Freeze and approve the selected generators, scorers and resource limits.
+2. Submit independent generator jobs without waiting for another tool to finish.
+3. Collect each completed run and commit its designs/provenance to the campaign
+   database through coordinated writes.
+4. After every selected generation run has completed successfully and ingestion
+   is committed, freeze the exact database candidate selection for this round.
+5. Make independent scorers eligible together against that same frozen selection.
+   Collect their scores into the same database; run dependent geometry/ranking
+   stages only when their required upstream measurements are committed.
+
+“Parallel scorers” means independent scorer configurations and their shards;
+it does not remove real dependencies between prediction, geometry and ranking.
+The round selection must preserve origins and must not accidentally include
+older campaign designs, overlapping rounds or subsequent database arrivals.
+
+A failed, cancelled, partial or uncertain generator blocks the scoring barrier
+by default. Keep successful results and report the blocking runs. Scoring a
+successful subset requires an explicitly reviewed selection and approval, not
+a silent fallback. An empty candidate set is reported explicitly without
+launching model scoring jobs. A scorer failure must not discard successful
+siblings' scores or mark dependent stages complete.
+
+### Next implementation checklist and independent session boundaries
+
+- [ ] **G1 — Parallel generation admission.** Replace the sequential all-generators
+  path with one durable scheduling authority for the approved round. Reuse the
+  existing Slurm/Snakemake execution and frozen-plan contracts. Expose a clear
+  generation-only entry point, provisionally `bindocracy generate-all`, and
+  migrate the existing `run --all` behavior to the same implementation. Preserve
+  launch-local settings and enforce aggregate worker/GPU limits across active
+  campaign work. Acceptance: multiple jobs from two generator tools overlap when
+  capacity permits, queue without loss when capacity is smaller, and never count
+  controllers as design jobs. Reconnection or a lost submission reply cannot
+  duplicate tasks.
+
+- [ ] **G2 — Database barrier and round selection.** Own round/run membership,
+  coordinated idempotent ingestion, committed-completion state, and the frozen
+  union of candidates produced by the selected generation runs. Do not let
+  independent workers race to write the database. Preserve candidate identities,
+  source runs, configurations, hotspots and native artifacts. Acceptance: early
+  completion of one generator never releases scoring; failure, cancellation,
+  empty results and interrupted ingestion have explicit outcomes; replay does
+  not duplicate designs; unrelated campaign results never enter the round.
+
+- [ ] **G3 — Parallel scoring and combined pipeline.** Extend the existing
+  `pipeline-init` / `pipeline-run` interface to select multiple generator launches
+  and scorer configurations. A single reviewed plan runs parallel generation,
+  waits for G2's committed barrier, then runs independent scorers in parallel.
+  Reuse G1's admission authority and shared budget rather than introducing a
+  second scheduler. Each scorer records protocol, candidate selection and
+  exact source provenance, including selections spanning several source runs.
+  Acceptance: scorers cannot start before the barrier, independent scorers
+  overlap within limits, scores appear in the same DB, dependent stages wait,
+  and resume/cancellation do not duplicate submissions or lose completed work.
+
+- [ ] **G4 — Fresh-user end-to-end qualification.** Own public-command acceptance,
+  not execution implementation. Install/link tools, register one target, author
+  two generator launches with multiple tasks, select structural scorers, approve
+  one combined round, disconnect/reconnect, inspect results, then add a launch
+  at a different hotspot on the same target. Verify actual GPU outputs, job
+  counts, overlap where capacity permits, candidate/score DB contents, provenance
+  and resource ceilings. Cover limited capacity, generator/scorer failure,
+  partial and empty results, and restart recovery with deterministic small
+  fixtures; qualify real model execution separately. Manual source edits or
+  external scheduler scripts are not acceptable installation/workflow fixes.
+
+- [ ] **U1 — Readable campaign results and selection.** Show generation and scoring
+  coverage, missing/failed measurements, origin, hotspot, structures and lineage
+  without asking users to read raw JSON or write SQL. Let users freeze a reviewed
+  candidate selection for further work. Make status distinguish queued workers,
+  active workers, controllers, ingestion and the phase barrier.
+
+- [ ] **O1 — First-class optimization rounds.** Build on the existing optimizer
+  contract: selected database candidates → Mosaic refinement → child designs
+  with parent lineage → independent rescoring. Expose editable scientific and
+  compute settings through the same launch/pipeline experience. Do not equate
+  another de novo generator run with refinement of selected parents.
+
+- [ ] **T1 — Shared target preparation.** Prepare and validate the PDB/CIF
+  representations required by selected tools from one target registration,
+  preserving sequence, chain and hotspot mappings. Integrate ProtForge MSA as
+  a managed preparation tool with a recipe, external database requirements,
+  resources, reuse criteria and provenance. Reuse the existing preparation hook
+  where appropriate; importing its source alone does not complete integration.
+  No ProtForge implementation is requested as part of this roadmap update.
+
+- [ ] **I1 — Installer resource defaults and GPU qualification.** Make build
+  resource recommendations tool-specific, surface the actual failure cause
+  rather than the allocation banner, and offer a separate approved GPU test
+  after a CPU container build. Distinguish installed, file-validated and
+  GPU-qualified states. Recheck the default TUI path, not only installs with
+  manually increased build memory.
+
+**Integration ownership:** settle the round state, admission and frozen-selection
+contracts before parallel implementation. G1 owns shared execution changes;
+G2 owns DB/barrier changes; G3 consumes both contracts and owns pipeline/CLI
+composition. G4 develops acceptance coverage independently. Keep one integration
+owner for shared schemas and root CLI changes. U1, O1 and T1 consume the same
+provenance and selection contracts rather than introducing another workflow
+engine. This plan does not authorize submitting GPU jobs.
+
 ## M1 — Ship a portable library that actually runs jobs
 
 **Product shape:** one Bindocracy distribution and CLI. Selectively port the colleague's experiment initializer, profiles, and recovery tests; don't vendor a second engine or ask users to initialize a submodule. Inspect the donor default branch and unique feature-branch changes before porting. Preserve mainline's Slurm executor pin unless a replacement passes deployment qualification.
 
 **User journey:** install from a wheel or locked clone → create an experiment outside the installation → select `local` or `slurm` and specify resource limits → resolve and check assets → inspect plan → run → inspect status, logs, exit reason, and output. No source edits, lab paths, agent provider, or personal account defaults. Expose the same validated inputs, job IDs and statuses to Python callers and machine-readable CLI clients. A user should not need to write a Snakefile or submit script.
 
-**Supported environments for the first release:** a standalone Linux host with local execution and a Linux Slurm cluster with a shared filesystem. Local CPU execution must work without a GPU or Slurm binaries. GPU tools need a compatible runtime/device and their own qualification; a CPU smoke is not workstation GPU support. Do not claim native macOS, Windows, or other schedulers until tested.
+**Deployment sequence:** first qualify a Linux Slurm cluster with a shared filesystem and the current manual workflow above. Then qualify a standalone Linux host with local execution. Local CPU execution must work without a GPU or Slurm binaries. GPU tools need a compatible runtime/device and their own qualification; a CPU smoke is not workstation GPU support. The original P0–P4 matrix below describes the broader portability target, not a claim that both deployments are already supported. Do not claim native macOS, Windows, or other schedulers until tested.
 
 | Session | Owns | Acceptance / handoff |
 |---|---|---|

@@ -9,7 +9,7 @@ import sys
 from collections import deque
 from pathlib import Path
 
-from textual import on
+from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -40,6 +40,7 @@ from .install import _check_asset, _linked_directory, _merge_missing, _put
 from .layout import installation_root, managed_content
 from .schema import DirectoryBinding, Recipe
 from .setup import _prepare_inputs
+from .weights import weight_bundles, weight_status
 
 # Stable field IDs also identify inline validation messages.
 _PROJECT_FIELDS = (
@@ -151,9 +152,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     }
     #step-title { color: $primary; text-style: bold; height: auto; margin: 0 1; }
     #status { height: auto; max-height: 3; padding: 0 1; }
-    #status.error, .field-error { color: $error; }
-    #status.success { color: $success; }
-    #status.warning { color: $warning; }
+    #status.error, #weight-status.error, .field-error { color: $error; }
+    #status.success, #weight-status.success { color: $success; }
+    #status.warning, #weight-status.warning { color: $warning; }
     #logs { height: 6; }
     #technical { height: auto; max-height: 9; }
     #actions { height: 3; padding: 0 1; }
@@ -231,7 +232,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         with Vertical(id="manager"):
             with Vertical(id="inventory"):
                 with Vertical(id="tool-list"):
-                    yield Input(placeholder="Search tools by name…", id="search")
+                    yield Input(placeholder="Search tools, models or installation options…", id="search")
                     yield DataTable(id="tool-table", cursor_type="row")
                 yield Static("Select a tool", id="details", markup=False)
             with VerticalScroll(id="tool-form"):
@@ -289,6 +290,24 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                     yield Static("", id="tool-info", markup=False)
                     yield Static("", id="definition", markup=False)
                 yield Static("", id="outcome", markup=False)
+            with VerticalScroll(id="weights-form"):
+                yield Label("Model data · no container build or GPU submission")
+                yield Select([(name, name) for name in weight_bundles()],
+                             value="boltz2", allow_blank=False, id="weight-model")
+                yield Static("", id="weight-status", markup=False)
+                yield Static("", id="weight-info", markup=False)
+                yield Label("Weights directory (models are added; existing files are never overwritten)")
+                yield Input(id="weight-directory")
+                yield Label("Use weights with")
+                yield Select([("Structure scorer", "scorer"), ("Mosaic design", "mosaic")],
+                             value="scorer", allow_blank=False, id="weight-tool")
+                yield Checkbox("I accept these model and auxiliary-data license terms", id="weight-license")
+                yield Checkbox("Change this registered tool to this weights directory", id="weight-replace")
+                yield Static(
+                    "A compatible image is still required. If the tool is not registered, "
+                    "download first, then link its image and this weights folder. "
+                    "Chai-1 downloads its weights during Install new; AF3 requires authorized files.",
+                    classes="hint", markup=False)
         yield Static(self.status_text, id="status", markup=False)
         with Collapsible(title="Technical details", id="technical", collapsed=True):
             yield RichLog(id="logs", markup=False, max_lines=1000, wrap=True)
@@ -296,6 +315,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             yield Button("Back", id="back")
             yield Button("Save project", id="save-project", variant="primary")
             yield Button("Continue", id="choose-tool", variant="primary")
+            yield Button("Model weights", id="weights")
+            yield Button("Download weights", id="weights-download", variant="primary")
             yield Button("Check installation", id="preview-inputs", variant="primary")
             yield Button("Register tool", id="use-existing", variant="primary")
             yield Button("Install and register", id="install", variant="primary")
@@ -309,26 +330,29 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         title = {"project": "Project setup", "browse": "1 · Choose a tool",
                  "configure": "2 · Locate files or choose an installation",
                  "review": "3 · Review and confirm", "running": "Adding tool…",
-                 "success": "Tool registered"}[step]
-        if self.recipe and step not in {"project", "browse"}:
+                 "success": "Tool registered", "weights": "Model weights",
+                 "weights-running": "Downloading model weights…"}[step]
+        if self.recipe and step not in {"project", "browse", "weights", "weights-running"}:
             title += f" — {self.recipe.tool}"
         self.query_one("#step-title", Static).update(title)
         self.query_one("#project-form").display = step == "project"
         self.query_one("#manager").display = step != "project"
         self.query_one("#inventory").display = step == "browse"
-        self.query_one("#tool-form").display = step not in {"project", "browse"}
+        self.query_one("#tool-form").display = step not in {"project", "browse", "weights", "weights-running"}
+        self.query_one("#weights-form").display = step in {"weights", "weights-running"}
         self.query_one("#configure").display = step == "configure"
         self.query_one("#review").display = step in {"review", "running"}
         self.query_one("#outcome").display = step == "success"
         self.query_one("#tool-details").display = step in {"configure", "review"}
         link = self.query_one("#mode", Select).value == "link"
         visible = {
-            "back": step in {"configure", "review"},
+            "back": step in {"configure", "review", "weights"},
+            "weights": step == "browse", "weights-download": step == "weights",
             "save-project": step == "project", "choose-tool": step == "browse",
             "preview-inputs": step == "configure" and self.recipe is not None,
             "use-existing": step == "review" and link,
             "install": step == "review" and not link,
-            "cancel": step == "running", "another": step == "success",
+            "cancel": step in {"running", "weights-running"}, "another": step == "success",
             "done": step in {"browse", "success"},
         }
         for identifier, show in visible.items():
@@ -402,7 +426,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         if self._closing:
             return
         for identifier in ("project-form", "manager", "save-project", "choose-tool",
-                           "back", "preview-inputs", "use-existing", "install", "another"):
+                           "back", "preview-inputs", "use-existing", "install", "another",
+                           "weights", "weights-download"):
             self.query_one(f"#{identifier}").disabled = value
         if not value:
             self.query_one("#choose-tool").disabled = self.selected_tool is None
@@ -447,8 +472,15 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         query = self.query_one("#search", Input).value.casefold().strip()
         table = self.query_one("#tool-table", DataTable)
         table.clear()
+        recipe_matches = {
+            entry["tool"] for entry in self.report["recipes"]
+            if query in " ".join(entry.get(key, "") for key in
+                                 ("id", "display_name", "description")).casefold()
+        }
         for row in self.report["tools"]:
-            if query in " ".join(str(row.get(key, "")) for key in ("id", "display_name", "category", "description")).casefold():
+            if row["id"] in recipe_matches or query in " ".join(
+                str(row.get(key, "")) for key in ("id", "display_name", "category", "description")
+            ).casefold():
                 table.add_row(row["display_name"], row["status"], key=row["id"])
         self.query_one("#choose-tool").disabled = not bool(table.row_count)
         if not table.row_count:
@@ -558,12 +590,18 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.query_one("#allow-build").display = building
         self.query_one("#accept-license").display = bool(self.recipe and self.recipe.license.acceptance_required)
         if self.recipe:
-            self.query_one("#requirements-help", Static).update(
+            description = next(
+                (entry["description"] for entry in self.report["recipes"]
+                 if entry["id"] == self.recipe_key), self.recipe.description,
+            )
+            guidance = (
                 "Choose this tool's SIF or a folder containing images, even if it contains several tools. "
                 "Bundled by Bindocracy companions are supplied automatically; custom paths take precedence. "
                 "Check installation asks only for missing external assets, such as weights; nothing is copied."
-                if link else "Choose a destination. Bundled companions are supplied automatically. "
-                "Required external assets remain your responsibility; listed acquisitions run only after confirmation.")
+                if link else "Choose a destination. Listed downloads and builds run after confirmation; "
+                "only assets marked External required need existing files."
+            )
+            self.query_one("#requirements-help", Static).update(f"{description}\n\n{guidance}")
             self.query_one("#license-terms", Static).update(
                 f"License: {self.recipe.license.name}\n{self.recipe.license.url}")
         self.query_one("#preview-inputs", Button).label = "Check installation" if link else "Review install"
@@ -981,36 +1019,10 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 for identifier in ("allow-build", "fakeroot", "local-build"):
                     if self.query_one(f"#{identifier}", Checkbox).value:
                         command.append(f"--{identifier}")
-            self.last_command = command
-            self.stderr.clear()
             self._status("Adding tool. Downloads/builds may take time; open Technical details for logs. Esc cancels.")
-            self.process = await asyncio.create_subprocess_exec(
-                *command, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE, start_new_session=True)
-            stdout_task = asyncio.create_task(self.process.stdout.read())
-            stderr_task = asyncio.create_task(self._read_stderr())
-            self._io_task = asyncio.gather(stdout_task, stderr_task)
-            if self.cancel_requested:
-                await self._terminate_process()
-            try:
-                stdout, _ = await asyncio.shield(self._io_task)
-                code = await self.process.wait()
-            finally:
-                if self.process.returncode is None:
-                    await self._terminate_process()
-                for task in (stdout_task, stderr_task):
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
-            if self.cancel_requested:
-                self._status("Cancelled; owned process group stopped. Completed assets may remain; inspect logs and refresh/retry before reuse. No success reported.")
+            result = await self._run_command(command)
+            if result is None:
                 return
-            if code:
-                raise ValueError(f"CLI exited {code}: {''.join(self.stderr) or stdout.decode(errors='replace')}")
-            payload = json.loads(stdout)
-            if not isinstance(payload, dict) or payload.get("ok") is not True or not isinstance(payload.get("result"), dict):
-                raise ValueError("CLI did not return a successful registration result")
-            result = payload["result"]
             project, config = await asyncio.to_thread(project_api.load_project, self.project_path, validate_installation=False)
             if result.get("tool") != self.recipe.tool or self.recipe.tool not in project.tools:
                 raise ValueError("CLI result does not match a registered tool")
@@ -1040,6 +1052,166 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             if self.step == "running":
                 self._show_step("configure")
             self._set_busy(False)
+
+    @on(Button.Pressed, "#weights")
+    def show_weights(self) -> None:
+        if not self.busy and self.project is not None:
+            self._show_step("weights")
+            self._weight_selection()
+            self._status("Review model requirements, destination and license before downloading.")
+            self.query_one("#weight-model").focus()
+
+    @on(Select.Changed, "#weight-model")
+    @on(Select.Changed, "#weight-tool")
+    def _weight_selection(self) -> None:
+        if self.project is None:
+            return
+        name = self.query_one("#weight-model", Select).value
+        if not isinstance(name, str):
+            return
+        bundle = weight_bundles()[name]
+        tool = "of3_upstream" if bundle.tool == "of3_upstream" else self.query_one("#weight-tool", Select).value
+        self.query_one("#weight-tool").display = bundle.tool != "of3_upstream"
+        old = lookup(self.project.tools.get(tool, {}), "runtime.weights")
+        with self.prevent(Input.Changed):
+            self.query_one("#weight-directory", Input).value = str(old or self.project.images_dir / "weights")
+        self.query_one("#weight-license", Checkbox).value = False
+        self.query_one("#weight-replace", Checkbox).value = False
+        self.query_one("#weight-info", Static).update(
+            f"{bundle.description}\nDownload: {bundle.download_bytes / 2**30:.1f} GiB; "
+            "allow additional space for extraction and staged downloads.\n"
+            f"{bundle.runtime_note}\nLicense: {bundle.license.name}\n{bundle.license.url}\n"
+            f"{bundle.license.notes}")
+        self._refresh_weight_status()
+
+    @on(Input.Changed, "#weight-directory")
+    def weight_directory_changed(self) -> None:
+        self._refresh_weight_status()
+
+    @work(exclusive=True, group="weight-status")
+    async def _refresh_weight_status(self) -> None:
+        if self.busy or self.step != "weights":
+            return
+        widget = self.query_one("#weight-status", Static)
+        button = self.query_one("#weights-download", Button)
+        widget.set_classes("")
+        widget.update("Checking local download…")
+        button.label = "Download weights"
+        name = self.query_one("#weight-model", Select).value
+        directory = self.query_one("#weight-directory", Input).value.strip()
+        if not directory:
+            widget.update("Choose a weights directory.")
+            return
+        try:
+            # Coalesce typing before touching a potentially remote filesystem.
+            await asyncio.sleep(0.15)
+            status = await asyncio.to_thread(weight_status, weight_bundles()[name], Path(directory))
+        except (OSError, ValueError, RuntimeError) as error:
+            if not self._closing:
+                widget.set_classes("error")
+                widget.update(f"Unable to inspect weights: {error}")
+            return
+        if self._closing or self.busy or self.step != "weights":
+            return
+        message, label, style = {
+            "downloaded": (
+                ("Already downloaded · recorded by Bindocracy.\n"
+                 "Quick file check only; Verify / register rechecks checksums. GPU compatibility is not tested."),
+                "Verify / register", "success"),
+            "unverified": (
+                ("Files found · no matching download receipt.\n"
+                 "Verify / register checks files before reuse. Untracked archives must be linked as an existing installation."),
+                "Verify / register", "warning"),
+            "incomplete": (
+                ("Incomplete download · required model files are missing or empty.\n"
+                 "Matching completed assets will be reused."),
+                "Complete download", "warning"),
+            "missing": ("Not downloaded in this directory.", "Download weights", ""),
+        }[status]
+        widget.set_classes(style)
+        widget.update(message)
+        button.label = label
+
+    @on(Button.Pressed, "#weights-download")
+    def download_weights(self) -> None:
+        if self.busy or self.step != "weights" or self.project_path is None:
+            return
+        name = self.query_one("#weight-model", Select).value
+        bundle = weight_bundles()[name]
+        accepted = self.query_one("#weight-license", Checkbox).value
+        if bundle.license.acceptance_required and not accepted:
+            self._status("Review the model terms and check license acceptance before downloading.", state="warning")
+            return
+        directory = self.query_one("#weight-directory", Input).value.strip()
+        if not directory:
+            self._status("Choose a weights directory.", state="error")
+            return
+        tool = "of3_upstream" if bundle.tool == "of3_upstream" else self.query_one("#weight-tool", Select).value
+        command = [sys.executable, "-m", "bindocracy.cli", "--json", "weights-install", name,
+                   "--project", str(self.project_path), "--directory", directory, "--tool", tool]
+        if accepted:
+            command.append("--accept-license")
+        if self.query_one("#weight-replace", Checkbox).value:
+            command.append("--replace-registration")
+        self.cancel_requested = False
+        self._set_busy(True)
+        self._show_step("weights-running")
+        self.operation = asyncio.create_task(self._operate_weights(command))
+
+    async def _operate_weights(self, command: list[str]) -> None:
+        try:
+            self._status("Downloading and verifying weights. Technical details shows progress; Esc cancels.")
+            result = await self._run_command(command)
+            if result is None:
+                return
+            self.project, self.project_path = await asyncio.to_thread(
+                project_api.load_project, self.project_path, validate_installation=False)
+            self._status(
+                f"Weights verified: {result['model']} in {result['directory']}. "
+                + ("Registration updated. " if result["registered"] else "Now link a compatible image to this weights folder. ")
+                + "GPU execution not tested.", state="success")
+        except (OSError, ValueError) as error:
+            self._status(f"Weight download failed: {error}", state="error")
+        finally:
+            if self.process is not None and self.process.returncode is None:
+                await self._terminate_process()
+            self.process = None
+            self._io_task = None
+            self._show_step("weights")
+            self._set_busy(False)
+            if not self._closing:
+                self._refresh_weight_status()
+
+    async def _run_command(self, command: list[str]) -> dict | None:
+        self.last_command = command
+        self.stderr.clear()
+        self.process = await asyncio.create_subprocess_exec(
+            *command, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE, start_new_session=True)
+        stdout_task = asyncio.create_task(self.process.stdout.read())
+        stderr_task = asyncio.create_task(self._read_stderr())
+        self._io_task = asyncio.gather(stdout_task, stderr_task)
+        if self.cancel_requested:
+            await self._terminate_process()
+        try:
+            stdout, _ = await asyncio.shield(self._io_task)
+            code = await self.process.wait()
+        finally:
+            if self.process.returncode is None:
+                await self._terminate_process()
+            for task in (stdout_task, stderr_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
+        if self.cancel_requested:
+            self._status("Cancelled; owned process group stopped. Completed assets may remain; retry verifies them. No success reported.")
+            return None
+        if code:
+            raise ValueError(f"CLI exited {code}: {''.join(self.stderr) or stdout.decode(errors='replace')}")
+        payload = json.loads(stdout)
+        if not isinstance(payload, dict) or payload.get("ok") is not True or not isinstance(payload.get("result"), dict):
+            raise ValueError("CLI did not return a successful result")
+        return payload["result"]
 
     async def _read_stderr(self) -> None:
         while chunk := await self.process.stderr.read(4096):

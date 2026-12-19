@@ -112,8 +112,9 @@ stay in the installed wheel; do not copy plugin Python files into an environment
 
 For the user workflow, prefer `setup`, `target-add`, `new-campaign`,
 `tools-link`/`tools-install`, `launch-add`, `run`, and `pipeline-init`.
-`run --all` is a persistent sequential batch of generation configurations, not
-an autonomous research loop. `pipeline-init --preset MODEL-smoke` creates and
+`generate-all` (also `run --all`) runs independent generation configurations in
+parallel within the campaign resource ceilings; it is not an autonomous research
+loop. `pipeline-init --preset MODEL-smoke` creates and
 wires standard scoring stages. Do not make the user write producer UUIDs or
 hand-wire an unambiguous standard pipeline. Preserve each source run's frozen
 hotspots when scoring; do not reuse a subsequently edited generator's target.
@@ -131,8 +132,26 @@ rejected. Their presence is not proof that another model is installable or that
 a particular cluster allows builds.
 
 Portable installation commands and recipe fields are documented in the
-[Slurm installation guide](install-slurm.md). GPU execution still uses Slurm;
-provisioning on another machine does not introduce a local execution backend.
+[Slurm installation guide](install-slurm.md). For scoring, use its
+[model and weight acquisition table](install-slurm.md#install-scoring-models-and-weights):
+a preset is a scientific protocol, not evidence that its model has an installer.
+The `scorer-mosaic-boltz2` recipe acquires Boltz2 weights and dictionaries only.
+`weights-list` exposes pinned, additive downloads for Boltz1/2, AF2, ESMFold2,
+Protenix mini/base, Promera and upstream OpenFold3. Use
+`--json weights-list` to review exact files, sizes, licenses and runtime notes;
+then `weights-install MODEL --project PROJECT --accept-license` only after
+approval. These bundles include auxiliary chemical data and required language
+models. They do not install missing runtime code. A different weights directory
+requires explicit registration replacement; never silently drop the models
+already used by a project. Do not modify a shared read-only library.
+Chai-1 embeds weights during its source build. AlphaFold 3 weights
+require the user's authorization and supplied file, never an access workaround.
+Use `--json tools-catalog` for machine-readable acquisition options,
+`tools-catalog RECIPE --definition` to review sources, and explicit
+`tools-install`/`tools-link` commands rather than TUI automation for unattended
+agents. Registration is a file check, not model execution qualification.
+GPU execution still uses Slurm; provisioning on another machine does not
+introduce a local execution backend.
 
 ---
 

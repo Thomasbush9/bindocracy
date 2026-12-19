@@ -56,6 +56,17 @@ siblings' scores or mark dependent stages complete.
 
 ### Next implementation checklist and independent session boundaries
 
+- [x] **W1 — Non-AF3 scoring weight acquisition.** Public `weights-list` /
+  `weights-install` and TUI **Model weights** cover Boltz1/2, AF2, ESMFold2 with
+  ESMC-6B, Protenix mini/base, Promera with TinyProt data, and upstream OpenFold3.
+  Chai-1 already embeds its public model data during source installation.
+  Downloads are pinned, additive and independently receipted; changed existing
+  files are refused. This is acquisition coverage, not all-backend image
+  installation or GPU qualification. The shipped Mosaic source image remains
+  Boltz2-only; other Mosaic backends need a compatible linked image. AF3 remains
+  user-supplied. Real structural scoring qualification stays under G4.
+
+
 - [x] **G1 — Parallel generation admission.** Replace the sequential all-generators
   path with one durable scheduling authority for the approved round. Reuse the
   existing Slurm/Snakemake execution and frozen-plan contracts. Expose a clear

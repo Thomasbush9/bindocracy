@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a19 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a21 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -11,19 +11,24 @@ This alpha is distributed as a wheel, not yet on PyPI.
 
 `RELEASE` is the directory containing the wheel and tested `constraints.txt`.
 It is only a convenience for installation, not a runtime environment variable.
+Each user-facing update gets a new version and a new `slurm-VERSION` directory
+containing its wheel and tested constraints. Previous release artifacts are never
+overwritten. Upgrade instructions name that exact release; installing a mutable
+source checkout is a development workflow, not a release upgrade.
+
 Choose one installer:
 
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a19-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a21-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a19-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a21-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -283,6 +288,144 @@ the command reports its build log. Re-run the same command after addressing the
 reported prerequisite. A completed installation records its source, assets and
 image hashes in a receipt. Linking an existing image remains available and does
 not rebuild it.
+
+### Install scoring models and weights
+
+A **scoring preset** describes how to evaluate candidates; it does not install a
+model. Install or link the runtime first. BoltzGen generation and Mosaic design
+are separate registrations from the `scorer` used for Boltz2 prediction.
+
+From your project directory, open `bindocracy tools --tui` (or `setup --tui`
+during initial setup):
+
+1. Select **Structure scorer (Mosaic)** (`scorer`; older wheels call it
+   **Structure scorer**), then **Continue**.
+2. Choose **Install new**. The shipped option is **Boltz2 scorer — build Mosaic
+   runtime** (`scorer-mosaic-boltz2`). No recipe file or separate weight download
+   is needed.
+3. Set **Install into** to a writable tools directory. In **Advanced settings**,
+   select the container builder and fakeroot if required by your cluster, and
+   review build CPU, RAM and walltime. Leave **Build on THIS machine** unchecked
+   on a login node.
+4. Choose **Review install**. Review the CPU Slurm allocation, build source,
+   downloads and destination, approve the source build, then choose **Install
+   and register**. Builds use the saved CPU controller account/partition, not
+   the GPU worker partition.
+5. After success, run `bindocracy tools-list` and `bindocracy check-install`.
+   These check registration and paths, not GPU inference.
+
+The recipe builds the Boltz2-only Mosaic image and downloads the execution
+wrapper, `weights/boltz/boltz2_conf.ckpt`, `weights/boltz/ccd.pkl` and the molecular
+dictionaries under `weights/boltz/mols`. Downloads have pinned checksums.
+Other Mosaic models are **not** installed by this recipe.
+
+Equivalent non-TUI commands for users and agents:
+
+```bash
+bindocracy tools-catalog scorer-mosaic-boltz2 --definition
+bindocracy tools-install scorer-mosaic-boltz2 --allow-build --fakeroot
+bindocracy tools-list
+bindocracy check-install
+```
+
+`--fakeroot` is site-dependent. The build defaults and overrides described above
+apply; the recipe estimates about 40 GB of temporary build space, not a measured
+disk minimum. Do not create scoring launch configurations until installation
+succeeds.
+
+To reuse an existing scoring installation, choose **Link existing installation**
+instead. Supply its directory or a previous Bindocracy project. A `.sif` alone
+is insufficient: the selected model's weights and compatible execution wrapper
+must also exist. **Check installation** exposes missing or ambiguous paths.
+Linking does not download missing weights or establish model compatibility.
+
+```bash
+bindocracy tools-link scorer-local --directory /path/to/existing-installation \
+  --accept-license
+```
+
+Accept only after reviewing the image and each model's terms. An empty weights
+directory passing a path check is not a usable scoring installation.
+
+| Scoring model or function | Acquisition in the tool store | Preset |
+| --- | --- | --- |
+| Boltz2 | `scorer-mosaic-boltz2`: build image and download weights | `boltz2-smoke` |
+| Chai-1 | `chai1-0.6.1-source`: build image with embedded public weights | `chai1-smoke` |
+| OpenFold 3 upstream | `of3_upstream-0.4.5`: build runtime and acquire preview2 checkpoint | `of3-upstream-smoke` |
+| AlphaFold 3 | `af3-source`: build runtime; user must supply separately authorized weights | Explicit reviewed config; no smoke preset |
+| Boltz1, AF2, ESMFold2 | `weights-install MODEL`: acquire model data; link a compatible Mosaic image separately | `boltz1-smoke`, `af2-smoke`, `esmfold2-smoke` |
+| Protenix mini/base, Promera | `weights-install protenix-mini`, `protenix-base`, or `promera`; compatible Mosaic image still required | `protenix-mini-smoke`, `protenix-base-smoke`, `promera-smoke` |
+| Sequence properties, hotspot geometry, weighted ranking | Bundled CPU functions; no model weights needed | `sequence`, `epitope`, `weighted-objective` |
+
+#### Add model weights without rebuilding an image
+
+Open `bindocracy tools --tui` and choose **Model weights**. Select the model,
+review the download size, runtime requirements and license, choose a writable
+weights directory and choose **Download weights**. This downloads data on the
+current node; it does not build a container or reserve GPUs. Allow temporary
+space for downloads and archive extraction. Cancellation stops the owned process;
+retry re-verifies completed assets rather than downloading them again.
+
+The selected model shows **Already downloaded**, **Not downloaded**,
+**Incomplete download**, or **Files found** for the chosen directory. This refreshes
+when you change models or directories and after a download finishes. Browsing uses
+download receipts and quick file checks, not multi-gigabyte checksum scans.
+**Verify / register** runs full verification and reuses matching files; it still
+requires any applicable license approval. A recorded download is not GPU/runtime
+qualification.
+
+The same interface is available to scripts and agents:
+
+```bash
+bindocracy weights-list
+bindocracy weights-install boltz2 --project /path/to/project --accept-license
+bindocracy weights-install af2 --project /path/to/project --accept-license
+bindocracy weights-install protenix-base --project /path/to/project --accept-license
+```
+
+Supported separate bundles: `boltz1`, `boltz2`, `af2`, `esmfold2`,
+`protenix-mini`, `protenix-base`, `promera`, and `of3-upstream`.
+Chai-1's source installer already embeds its weights and ESM2; use its normal
+**Install new** flow. Sequence/geometry/ranking need no download. AF3 remains
+explicitly excluded.
+
+By default, additions use the scorer's registered weights directory, or
+`images_dir/weights` before registration. `--directory PATH` selects another
+library; `--tool mosaic` associates the same model layout with an existing
+Mosaic design registration. Changing an existing registration to a different
+directory requires `--replace-registration`; it does **not** copy models from
+the previous library or rewrite existing launches. For an unregistered tool,
+download first and then link a compatible image, using the reported weights
+directory. OpenFold3 records its checkpoint path instead of a Mosaic weights root.
+
+Bundles include auxiliary data, not just one checkpoint: Boltz CCD/molecular
+files, all official AF2 parameter variants, Protenix chemical data and converted
+Equinox weights, Promera TinyProt CCD/taxonomy, and ESMFold2's separate ESMC-6B
+language model. ESMFold2 pins the older unbundled export expected by the supported
+Mosaic loader, not an interchangeable latest export. Hugging Face caches contain
+regular files and pinned refs, so they remain valid inside read-only container
+binds. Scoring runs use offline model loading.
+
+Downloads are SHA-256 checked; archives reject links, traversal and oversized
+contents. Existing conflicting files are refused, never overwritten. Receipts
+under `.bindocracy-weights` record exact sources. AF2's hash was measured from
+the official archive; it is not an independently published upstream checksum.
+Protenix/Promera skeleton pickles are trusted upstream model artifacts: the
+installer never deserializes them.
+
+**Downloaded is not runtime-qualified.** The bundled Boltz2-only image does not
+gain other Python backends by downloading their weights. Link a compatible
+Mosaic image for those backends and qualify a small scoring run separately.
+No new all-backend GPU qualification is implied by the download command.
+
+Use the upstream OpenFold 3 tool, not Mosaic's retired `of3` backend. The table is
+installation coverage, not a claim that all these models have been GPU-qualified
+on your cluster. A custom loss also needs the runtime and weights of its chosen
+prediction model.
+
+After Boltz2 installation, create the campaign pipeline with
+`bindocracy pipeline-init round1 --all-generators --preset boltz2-smoke`.
+Review the generated scientific and resource settings before `pipeline-run`.
 
 ### Link or install tools
 

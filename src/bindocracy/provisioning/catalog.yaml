@@ -29,9 +29,9 @@ tools:
       storage: *unknown
   scorer:
     category: Scoring
-    display_name: Structure scorer
-    description: Score designed structures using a separately configured model runtime.
-    repository_url: https://github.com/jwohlwend/boltz
+    display_name: Structure scorer (Mosaic)
+    description: Install Boltz2 with weights. Model weights downloads also cover Boltz1, AF2, ESMFold2, Protenix and Promera; these backends still require a compatible linked Mosaic image.
+    repository_url: https://github.com/Thomasbush9/mosaic
     documentation_url: https://github.com/jwohlwend/boltz#readme
   chai1:
     category: Scoring

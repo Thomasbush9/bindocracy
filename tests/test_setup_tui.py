@@ -8,12 +8,13 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_provisioning import SIF
+from test_provisioning import SIF, mock_download
 from test_provisioning import project as project  # noqa: PLC0414 -- expose pytest fixture
-from textual.widgets import Checkbox, Collapsible, Input, Select, Static
+from test_weights import bundle
+from textual.widgets import Button, Checkbox, Collapsible, Input, Select, Static
 
 from bindocracy.onboarding.project import load_project
-from bindocracy.provisioning import tui
+from bindocracy.provisioning import tui, weights
 
 
 def set_input(app, identifier, value):
@@ -82,6 +83,124 @@ async def load_recipe(app, pilot, path, *, install=False):
     await press_button(app, pilot, "load-recipe")
     assert app.recipe_key == str(path)
     app.query_one("#advanced", Collapsible).collapsed = True
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+def test_model_weights_license_and_existing_archive_error_use_public_cli(project, tmp_path, size):
+    root = tmp_path / "untracked weights"
+    (root / "alphafold/params").mkdir(parents=True)
+    (root / "alphafold/params/keep.npz").write_bytes(b"user data")
+    before = project.read_bytes()
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=size) as pilot:
+            await press_button(app, pilot, "weights")
+            assert app.step == "weights"
+            assert not app.query_one("#tool-form").display
+            app.query_one("#weight-model", Select).value = "af2"
+            await pilot.pause()
+            info = str(app.query_one("#weight-info", Static).render())
+            assert "multimer" in info and "CC-BY-4.0" in info
+            set_input(app, "weight-directory", root)
+            await press_button(app, pilot, "weights-download")
+            assert app.operation is None
+            assert "license acceptance" in app.status_text
+            app.query_one("#weight-license", Checkbox).value = True
+            await press_button(app, pilot, "weights-download")
+            await finish_operation(app)
+            assert app.step == "weights"
+            assert "Untracked archive directory" in app.status_text
+            assert app.last_command[:5] == [sys.executable, "-m", "bindocracy.cli", "--json", "weights-install"]
+            assert "no success" not in app.status_text.lower()  # Explicit failure, not cancellation.
+            await pilot.press("escape")
+            assert app.step == "browse"
+
+    asyncio.run(exercise())
+    assert project.read_bytes() == before
+    assert (root / "alphafold/params/keep.npz").read_bytes() == b"user data"
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+def test_weight_status_follows_model_directory_and_existing_downloads(project, tmp_path, monkeypatch, size):
+    model = bundle()
+    monkeypatch.setattr(tui, "weight_bundles", lambda: {
+        "boltz2": model, "af2": bundle(paths=("alphafold/params.npz",))})
+    root = load_project(project)[0].images_dir / "weights"
+    mock_download(monkeypatch, b"model-data")
+    weights.acquire_weights(model, root, accept_license=True)
+    before = project.read_bytes()
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=size) as pilot:
+            await press_button(app, pilot, "weights")
+            await app.workers.wait_for_complete()
+            status = app.query_one("#weight-status", Static)
+            button = app.query_one("#weights-download", Button)
+            assert "Already downloaded" in str(status.render())
+            assert str(button.label) == "Verify / register"
+            assert "Quick file check only" in str(status.render())
+            app.query_one("#weight-model", Select).value = "af2"
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            assert "Not downloaded" in str(status.render())
+            assert str(button.label) == "Download weights"
+            app.query_one("#weight-model", Select).value = "boltz2"
+            await pilot.pause()
+            set_input(app, "weight-directory", tmp_path / "another library")
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            assert "Not downloaded" in str(status.render())
+            set_input(app, "weight-directory", root)
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            assert "Already downloaded" in str(status.render())
+            (root / "boltz/model.ckpt").unlink()
+            await pilot.press("escape")
+            await press_button(app, pilot, "weights")
+            await app.workers.wait_for_complete()
+            assert "Incomplete download" in str(status.render())
+            assert str(button.label) == "Complete download"
+            set_input(app, "weight-directory", "")
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            assert "Choose a weights directory" in str(status.render())
+
+    asyncio.run(exercise())
+    assert project.read_bytes() == before
+    assert not (tmp_path / "another library").exists()
+
+
+def test_weight_status_refreshes_after_download_without_reopening(project, monkeypatch):
+    model = bundle()
+    monkeypatch.setattr(tui, "weight_bundles", lambda: {"boltz2": model})
+    mock_download(monkeypatch, b"model-data")
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await press_button(app, pilot, "weights")
+            await app.workers.wait_for_complete()
+            status = app.query_one("#weight-status", Static)
+            assert "Not downloaded" in str(status.render())
+            root = Path(app.query_one("#weight-directory", Input).value)
+
+            async def acquire_fixture(command):
+                result = weights.acquire_weights(model, root, accept_license=True)
+                return {**result, "model": "boltz2", "registered": False}
+
+            monkeypatch.setattr(app, "_run_command", acquire_fixture)
+            app.query_one("#weight-license", Checkbox).value = True
+            await press_button(app, pilot, "weights-download")
+            await finish_operation(app)
+            await app.workers.wait_for_complete()
+            assert "Weights verified" in app.status_text
+            assert "Already downloaded" in str(status.render())
+            assert str(app.query_one("#weights-download", Button).label) == "Verify / register"
+            assert (root / "boltz/model.ckpt").read_bytes() == b"model-data"
+
+    asyncio.run(exercise())
 
 
 def test_direct_sif_uses_bundled_companions_without_showing_path_prompts(project, tmp_path):
@@ -165,6 +284,81 @@ def test_search_navigation_and_single_primary_action(project, size):
 
     asyncio.run(exercise())
     assert project.read_bytes() == before
+
+
+@pytest.mark.parametrize("query", ["SCORER-MOSAIC-BOLTZ2", "Boltz2 scorer", "Protenix"])
+def test_scorer_search_exposes_boltz2_install_and_weight_downloads(project, query):
+    before = project.read_bytes()
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=(80, 24)) as pilot:
+            set_input(app, "search", query)
+            await pilot.pause()
+            assert app.selected_tool == "scorer"
+            await press_button(app, pilot, "choose-tool")
+            app.query_one("#mode", Select).value = "install"
+            await pilot.pause()
+            assert app.recipe_key == "scorer-mosaic-boltz2"
+            guidance = str(app.query_one("#requirements-help", Static).render())
+            assert "other Mosaic models are not installed" in guidance
+            assert "download Boltz2 weights" in guidance
+            checklist = str(app.query_one("#checklist", Static).render())
+            assert "Container image (.sif) — Will build" in checklist
+            assert "Checkpoint — Will download" in checklist
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            preview = str(app.query_one("#preview", Static).render())
+            assert "weights/boltz/boltz2_conf.ckpt" in preview
+            assert "weights/boltz/ccd.pkl" in preview
+            assert "weights/boltz/mols" in preview
+            assert "Slurm controllers/cpu" in preview
+            assert app.query_one("#install").display
+            assert not app.query_one("#allow-build", Checkbox).value
+            assert app.process is None
+
+    asyncio.run(exercise())
+    assert project.read_bytes() == before
+
+
+def test_scorer_link_requests_missing_weights_and_wrapper_before_registration(project, tmp_path):
+    root = tmp_path / "scoring assets"
+    root.mkdir()
+    (root / "mosaic.sif").write_bytes(SIF)
+    before = project.read_bytes()
+
+    async def exercise():
+        app = tui.SetupApp(config=project)
+        async with app.run_test(size=(80, 24)) as pilot:
+            set_input(app, "search", "scorer-local")
+            await pilot.pause()
+            assert app.selected_tool == "scorer"
+            await press_button(app, pilot, "choose-tool")
+            set_input(app, "directory", root)
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "configure"
+            assert not app.query_one("#use-existing").display
+            for key in ("weights", "wrapper"):
+                assert app.query_one(f"#{app.asset_fields[key]}-row").display
+                assert key in app._field_issues
+            assert project.read_bytes() == before
+
+            # Static registration fixtures, not usable model assets.
+            (root / "weights").mkdir()
+            (root / "mosaic-exec.sh").write_text("#!/bin/sh\nexit 1\n")
+            await press_button(app, pilot, "preview-inputs")
+            assert app.step == "review", app.status_text
+            app.query_one("#accept-license", Checkbox).value = True
+            await press_button(app, pilot, "use-existing")
+            await finish_operation(app)
+            assert app.step == "success", app.status_text
+            saved, _ = load_project(project)
+            runtime = saved.tools["scorer"]["runtime"]
+            assert runtime["container"] == str(root / "mosaic.sif")
+            assert runtime["weights"] == str(root / "weights")
+            assert runtime["exec_wrapper"] == str(root / "mosaic-exec.sh")
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("size", [(80, 24), (120, 40)])

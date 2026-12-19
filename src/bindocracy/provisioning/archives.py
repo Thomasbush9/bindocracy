@@ -49,7 +49,7 @@ def extract_tar(archive: Path, destination: Path, asset: ArchiveAsset) -> str:
                     relative_path(name)
                     if member.isdir() and name == asset.strip_prefix:
                         continue
-                    prefix = asset.strip_prefix + "/"
+                    prefix = asset.strip_prefix + "/" if asset.strip_prefix else ""
                     if not name.startswith(prefix):
                         raise ValueError(f"Archive member is outside strip_prefix: {name!r}")
                     relative = relative_path(name[len(prefix):])

@@ -117,7 +117,13 @@ class ArchiveAsset(RecipeModel):
     max_bytes: int = Field(gt=0)
 
     _url = field_validator("url")(secure_url)
-    _paths = field_validator("path", "strip_prefix")(relative_path)
+    _path = field_validator("path")(relative_path)
+
+    @field_validator("strip_prefix")
+    @classmethod
+    def valid_prefix(cls, value: str) -> str:
+        # Empty explicitly means a flat archive, e.g. official AF2 parameters.
+        return relative_path(value) if value else value
 
 
 class BuildAsset(RecipeModel):

@@ -1,0 +1,412 @@
+{
+  "af2": {
+    "description": "AlphaFold2 official monomer, pTM and multimer v3 parameters",
+    "license": {
+      "name": "CC-BY-4.0",
+      "url": "https://github.com/google-deepmind/alphafold",
+      "acceptance_required": true,
+      "notes": "Attribution required. SHA-256 measured from the official 5,587,968,000-byte archive; no independently published SHA-256 was found."
+    },
+    "assets": [
+      {
+        "id": "parameters",
+        "type": "archive",
+        "kind": "directory",
+        "path": "alphafold/params",
+        "url": "https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar",
+        "sha256": "36d4b0220f3c735f3296d301152b738c9776d16981d054845a68a1370b26cfe3",
+        "strip_prefix": "",
+        "max_files": 100,
+        "max_bytes": 6000000000
+      }
+    ],
+    "files": {},
+    "download_bytes": 5587968000,
+    "runtime_note": "Requires a compatible Mosaic AF2 runtime. Includes monomer/pTM and multimer-v3 parameters; sequence databases and MSAs are not included.",
+    "tool": "scorer"
+  },
+  "boltz1": {
+    "description": "Boltz-1 confidence model and chemical dictionary",
+    "license": {
+      "name": "MIT",
+      "url": "https://github.com/jwohlwend/boltz",
+      "acceptance_required": true,
+      "notes": "Review upstream model and third-party terms before downloading."
+    },
+    "assets": [
+      {
+        "id": "asset-0",
+        "type": "download",
+        "kind": "file",
+        "path": "boltz/boltz1_conf.ckpt",
+        "url": "https://huggingface.co/boltz-community/boltz-1/resolve/7c1d83b779e4c65ecc37dfdf0c6b2788076f31e1/boltz1_conf.ckpt",
+        "sha256": "fea245d912c570ec117b2277c2719f312a6fc109c07b6f6ef741690ee775c2f5"
+      },
+      {
+        "id": "asset-1",
+        "type": "download",
+        "kind": "file",
+        "path": "boltz/ccd.pkl",
+        "url": "https://huggingface.co/boltz-community/boltz-1/resolve/7c1d83b779e4c65ecc37dfdf0c6b2788076f31e1/ccd.pkl",
+        "sha256": "2d3b2f03a3c5665944adba51e33263511e51b21c9cd05d902f9c4b7c1e58d2f4"
+      }
+    ],
+    "files": {},
+    "download_bytes": 3941211842,
+    "runtime_note": "Requires a compatible Mosaic image; weights do not install model code.",
+    "tool": "scorer"
+  },
+  "boltz2": {
+    "description": "Boltz-2 confidence model, CCD and molecular dictionary",
+    "license": {
+      "name": "MIT; bundled dependencies retain their upstream terms",
+      "url": "https://github.com/Thomasbush9/mosaic",
+      "acceptance_required": false,
+      "notes": "Boltz2 code and weights are MIT-licensed; https://github.com/jwohlwend/boltz."
+    },
+    "assets": [
+      {
+        "id": "asset-0",
+        "type": "download",
+        "kind": "file",
+        "path": "boltz/boltz2_conf.ckpt",
+        "url": "https://huggingface.co/boltz-community/boltz-2/resolve/6fdef46d763fee7fbb83ca5501ccceff43b85607/boltz2_conf.ckpt",
+        "sha256": "090e82ac8c92f5e943fa1b39e7410a44027bea7243c0bbb3caa67a77fc1428e1"
+      },
+      {
+        "id": "asset-1",
+        "type": "download",
+        "kind": "file",
+        "path": "boltz/ccd.pkl",
+        "url": "https://huggingface.co/boltz-community/boltz-1/resolve/7c1d83b779e4c65ecc37dfdf0c6b2788076f31e1/ccd.pkl",
+        "sha256": "2d3b2f03a3c5665944adba51e33263511e51b21c9cd05d902f9c4b7c1e58d2f4"
+      },
+      {
+        "id": "asset-2",
+        "type": "archive",
+        "path": "boltz/mols",
+        "url": "https://huggingface.co/boltz-community/boltz-2/resolve/6fdef46d763fee7fbb83ca5501ccceff43b85607/mols.tar",
+        "sha256": "39e076d96dbec6b4e86982bbda16f3a53a2a60c9bdc17828d88f6f9a0c7d1fd7",
+        "strip_prefix": "mols",
+        "max_files": 100000,
+        "max_bytes": 2147483648
+      }
+    ],
+    "files": {},
+    "download_bytes": 4488082677,
+    "runtime_note": "Compatible with the shipped Boltz2 scoring image; other backends require their own compatible image.",
+    "tool": "scorer"
+  },
+  "esmfold2": {
+    "description": "ESMFold2 full predictor with the required ESMC-6B language model",
+    "license": {
+      "name": "MIT and ESM third-party model terms",
+      "url": "https://github.com/Biohub/esm/blob/main/THIRD_PARTY_NOTICE.md",
+      "acceptance_required": true,
+      "notes": "Review upstream model and third-party terms before downloading."
+    },
+    "assets": [
+      {
+        "id": "asset-0",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMFold2/snapshots/8fc3ff471022fdce52c77030685eb775de0c00a3/config.json",
+        "url": "https://huggingface.co/biohub/ESMFold2/resolve/8fc3ff471022fdce52c77030685eb775de0c00a3/config.json",
+        "sha256": "e9ec2496ec433a1dce18627ed4bf3785b4ce0c1d69e4bb4663dad1ab895da012"
+      },
+      {
+        "id": "asset-1",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMFold2/snapshots/8fc3ff471022fdce52c77030685eb775de0c00a3/model.safetensors",
+        "url": "https://huggingface.co/biohub/ESMFold2/resolve/8fc3ff471022fdce52c77030685eb775de0c00a3/model.safetensors",
+        "sha256": "138fd4350d6892b81ce6be7ff9bf5a93ae9d4d3751f46a27438a3f9f0dcefa0e"
+      },
+      {
+        "id": "asset-2",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMFold2/snapshots/8fc3ff471022fdce52c77030685eb775de0c00a3/ccd.pkl",
+        "url": "https://huggingface.co/biohub/ESMFold2/resolve/8fc3ff471022fdce52c77030685eb775de0c00a3/ccd.pkl",
+        "sha256": "9ff44b1927c6b9198e38ffe0928706827a09a350c15530beeeabebfa88038fc5"
+      },
+      {
+        "id": "asset-3",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/config.json",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/config.json",
+        "sha256": "c5566fab6a17fd674141331fe75de917b7904d99fb7a410d2b1593c21e576913"
+      },
+      {
+        "id": "asset-4",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00001-of-00006.safetensors",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00001-of-00006.safetensors",
+        "sha256": "bd90149ff223e6ac1a0cac6147a5ae0df20d3a21df4f65356a1f19cd14f4aa8a"
+      },
+      {
+        "id": "asset-5",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00002-of-00006.safetensors",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00002-of-00006.safetensors",
+        "sha256": "f75e2144d8269fe2eb4b3e0823fb089b94f176d8024153e85b8fb573a42294fa"
+      },
+      {
+        "id": "asset-6",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00003-of-00006.safetensors",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00003-of-00006.safetensors",
+        "sha256": "f699f01ecc9691d9c6470492765fe54b8b5d2e9f277c139e89427433ffdfe0b2"
+      },
+      {
+        "id": "asset-7",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00004-of-00006.safetensors",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00004-of-00006.safetensors",
+        "sha256": "46add1b7be098bbfdc3073884851ba3057f1b33ea23a158b650a37007dabd13d"
+      },
+      {
+        "id": "asset-8",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00005-of-00006.safetensors",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00005-of-00006.safetensors",
+        "sha256": "1e1cb62f060a34e18f54a31a76683ef888b8cec59e73315f5b31d25d45a1f88c"
+      },
+      {
+        "id": "asset-9",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00006-of-00006.safetensors",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model-00006-of-00006.safetensors",
+        "sha256": "56c73e13ae96e777ce65eee99364056069ef93b646470f352f83c5f1037b1b18"
+      },
+      {
+        "id": "asset-10",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model.safetensors.index.json",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/model.safetensors.index.json",
+        "sha256": "6846456e20e6ee2c37461f7bfc21d316d69bdaf165b925691afcb39e583244da"
+      },
+      {
+        "id": "asset-11",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/special_tokens_map.json",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/special_tokens_map.json",
+        "sha256": "0b7245ec86c8c3aeaf61523ba70dfa79be137e6283f127bd651adc30b4f15c74"
+      },
+      {
+        "id": "asset-12",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/tokenizer.json",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/tokenizer.json",
+        "sha256": "8d3447b278176e65fb3ef0224472927bf5fee3be46ea2bd77fad0111423cee1f"
+      },
+      {
+        "id": "asset-13",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--biohub--ESMC-6B/snapshots/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/tokenizer_config.json",
+        "url": "https://huggingface.co/biohub/ESMC-6B/resolve/45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a/tokenizer_config.json",
+        "sha256": "e8d8e40c9f92b334f0272e80bb65ed4043cb9836523cbae899e9859e8cbb8833"
+      }
+    ],
+    "files": {
+      "hf/hub/models--biohub--ESMFold2/refs/main": "8fc3ff471022fdce52c77030685eb775de0c00a3",
+      "hf/hub/models--biohub--ESMC-6B/refs/main": "45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a"
+    },
+    "download_bytes": 26765065169,
+    "runtime_note": "Pins the unbundled export expected by Mosaic ESMFold2Full and a separate ESMC-6B. Requires the matching Biohub Transformers/ESM runtime; newer bundled exports are not interchangeable.",
+    "tool": "scorer"
+  },
+  "of3-upstream": {
+    "description": "OpenFold3 preview2 checkpoint; CCD is embedded by the source installer",
+    "license": {
+      "name": "Apache-2.0 code and model weights; NVIDIA dependencies retain their terms",
+      "url": "https://huggingface.co/OpenFold/OpenFold3",
+      "acceptance_required": false,
+      "notes": "The upstream OpenFold model card declares Apache-2.0 for academic and commercial use. Checkpoint is obtained from the public upstream S3 bucket used by setup_openfold, not the model-hub form. CUDA and cuEquivariance components in the upstream environment retain NVIDIA terms; review those terms before redistributing built images."
+    },
+    "assets": [
+      {
+        "id": "asset-0",
+        "type": "download",
+        "kind": "file",
+        "path": "models/of3-p2-155k.pt",
+        "url": "https://openfold3-data.s3.amazonaws.com/openfold3-parameters/of3-p2-155k.pt",
+        "sha256": "af09eac4f29cef856633af07558cb143226fe95ebbef2c20921769d4a5f4bee4"
+      }
+    ],
+    "files": {},
+    "download_bytes": 2287928196,
+    "runtime_note": "Requires the upstream 0.4.5 image with embedded CCD. Not the retired Mosaic OpenFold3 backend.",
+    "tool": "of3_upstream"
+  },
+  "promera": {
+    "description": "Promera 2606 with TinyProt CCD and taxonomy databases",
+    "license": {
+      "name": "MIT; TinyProt database source terms also apply",
+      "url": "https://huggingface.co/escalante-bio/jpromera",
+      "acceptance_required": true,
+      "notes": "Review upstream model and third-party terms before downloading."
+    },
+    "assets": [
+      {
+        "id": "asset-0",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--escalante-bio--jpromera/snapshots/77c928c96adb4a20938bf9aa59e27859eccc3c1c/promera_2606.eqx",
+        "url": "https://huggingface.co/escalante-bio/jpromera/resolve/77c928c96adb4a20938bf9aa59e27859eccc3c1c/promera_2606.eqx",
+        "sha256": "bf27465148a5fe6a5d429d74ea7537d783f1b160a5b926382d227e4e58a6be45"
+      },
+      {
+        "id": "asset-1",
+        "type": "download",
+        "kind": "file",
+        "path": "hf/hub/models--escalante-bio--jpromera/snapshots/77c928c96adb4a20938bf9aa59e27859eccc3c1c/promera_2606.skeleton.pkl",
+        "url": "https://huggingface.co/escalante-bio/jpromera/resolve/77c928c96adb4a20938bf9aa59e27859eccc3c1c/promera_2606.skeleton.pkl",
+        "sha256": "3a36c0a38283e58367bc8e507d9c43c38f63b49d33ee52c81b1aea4dba41cc6f"
+      },
+      {
+        "id": "asset-2",
+        "type": "download",
+        "kind": "file",
+        "path": "tinyprot/ccd.lmdb/data.mdb",
+        "url": "https://huggingface.co/datasets/bjing-mit/tinyprot/resolve/081eca7cdee678606dfeb380dab27157d345fa81/ccd.lmdb/data.mdb",
+        "sha256": "cd892171e5a41a2a34f00abfe0251a48b132b678d386b07e2f54e972c8d31580"
+      },
+      {
+        "id": "asset-3",
+        "type": "download",
+        "kind": "file",
+        "path": "tinyprot/taxonomy.lmdb/data.mdb",
+        "url": "https://huggingface.co/datasets/bjing-mit/tinyprot/resolve/081eca7cdee678606dfeb380dab27157d345fa81/taxonomy.lmdb/data.mdb",
+        "sha256": "4a7c1715f468a45664213ee943d7d4837eac008b7327e8411047eaad76cc9d28"
+      }
+    ],
+    "files": {
+      "hf/hub/models--escalante-bio--jpromera/refs/main": "77c928c96adb4a20938bf9aa59e27859eccc3c1c"
+    },
+    "download_bytes": 11610218155,
+    "runtime_note": "Requires a compatible Mosaic image; weights do not install model code.",
+    "tool": "scorer"
+  },
+  "protenix-base": {
+    "description": "Protenix base converted JAX weights and chemical data",
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://huggingface.co/nickrb/protenij",
+      "acceptance_required": true,
+      "notes": "Review upstream model and third-party terms before downloading."
+    },
+    "assets": [
+      {
+        "id": "asset-0",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/protenix_base_default_v1.0.0.eqx",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/protenix_base_default_v1.0.0.eqx",
+        "sha256": "25a3bbdc9fc490b69836d81276387d4227d542ed7304e0438411e90d9a1f170c"
+      },
+      {
+        "id": "asset-1",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/protenix_base_default_v1.0.0.skeleton.pkl",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/protenix_base_default_v1.0.0.skeleton.pkl",
+        "sha256": "2c19fe27119b74abaf4f2f847e938afcdb1f2dc2ae28b1ba0a31dc2ae5bd0d8d"
+      },
+      {
+        "id": "asset-2",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/components.v20240608.cif",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/components.v20240608.cif",
+        "sha256": "7240b17369ccfbbcc86e2d02dc8c9db59f46c32e0420f58889c6c121c60bfef0"
+      },
+      {
+        "id": "asset-3",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/components.v20240608.cif.rdkit_mol.pkl",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/components.v20240608.cif.rdkit_mol.pkl",
+        "sha256": "2d6caced2d26c62015115a1d0a50f4106755a300e0c2a2d2b5c101c9038dcbcd"
+      },
+      {
+        "id": "asset-4",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/clusters-by-entity-40.txt",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/clusters-by-entity-40.txt",
+        "sha256": "4828f38172e9f6cc5b6c552c23012d5f1d73178c178a31482a1363991a16d3cf"
+      }
+    ],
+    "files": {},
+    "download_bytes": 2037390192,
+    "runtime_note": "Preconverted Equinox weights. Requires a compatible protenij backend; serialized skeletons are trusted upstream input, never opened by the installer.",
+    "tool": "scorer"
+  },
+  "protenix-mini": {
+    "description": "Protenix mini converted JAX weights and chemical data",
+    "license": {
+      "name": "Apache-2.0",
+      "url": "https://huggingface.co/nickrb/protenij",
+      "acceptance_required": true,
+      "notes": "Review upstream model and third-party terms before downloading."
+    },
+    "assets": [
+      {
+        "id": "asset-0",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/protenix_mini_default_v0.5.0.eqx",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/protenix_mini_default_v0.5.0.eqx",
+        "sha256": "de8105797cd3c6ead12e284fab7c1bd273f46976ec704cfef2d421de6c697283"
+      },
+      {
+        "id": "asset-1",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/protenix_mini_default_v0.5.0.skeleton.pkl",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/protenix_mini_default_v0.5.0.skeleton.pkl",
+        "sha256": "b5452b0982b0328a6851ff5c9d27a7e4f243d8d001c18c66192afd6543fd80e4"
+      },
+      {
+        "id": "asset-2",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/components.v20240608.cif",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/components.v20240608.cif",
+        "sha256": "7240b17369ccfbbcc86e2d02dc8c9db59f46c32e0420f58889c6c121c60bfef0"
+      },
+      {
+        "id": "asset-3",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/components.v20240608.cif.rdkit_mol.pkl",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/components.v20240608.cif.rdkit_mol.pkl",
+        "sha256": "2d6caced2d26c62015115a1d0a50f4106755a300e0c2a2d2b5c101c9038dcbcd"
+      },
+      {
+        "id": "asset-4",
+        "type": "download",
+        "kind": "file",
+        "path": "protenix/clusters-by-entity-40.txt",
+        "url": "https://huggingface.co/nickrb/protenij/resolve/81a257b61a82a17c41a7c20638460c04c29d97ad/clusters-by-entity-40.txt",
+        "sha256": "4828f38172e9f6cc5b6c552c23012d5f1d73178c178a31482a1363991a16d3cf"
+      }
+    ],
+    "files": {},
+    "download_bytes": 1099450266,
+    "runtime_note": "Preconverted Equinox weights. Requires a compatible protenij backend; serialized skeletons are trusted upstream input, never opened by the installer.",
+    "tool": "scorer"
+  }
+}

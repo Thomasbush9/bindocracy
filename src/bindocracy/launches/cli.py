@@ -17,6 +17,7 @@ from bindocracy.campaign.run_cli import _published_plan
 from bindocracy.cli_output import can_prompt, emit, fail, human_style
 from bindocracy.launches.authoring import add_launch, load_campaign, load_launch
 from bindocracy.launches.execution import check_launch, prepare_launch, submit_launch
+from bindocracy.launches.results import render_results, results_report
 from bindocracy.launches.status import render_status, status_report
 from bindocracy.onboarding.scorers import materialize_scorer
 
@@ -314,6 +315,20 @@ def status_command(
     emit(report, text=render_status(report))
 
 
+def results_command(
+    directory: Annotated[Path, typer.Option(help="Campaign directory.")] = Path("."),
+    source_run: Annotated[str | None, typer.Option(help="Exact producing run name or database ID.")] = None,
+    design: Annotated[str | None, typer.Option(help="Design ID or unique prefix; show sequence, files and scores.")] = None,
+    limit: Annotated[int, typer.Option(min=1, max=1000, help="Maximum candidates shown, not a score threshold.")] = 20,
+) -> None:
+    """Browse committed designs, origins, structural files and exact score coverage."""
+    try:
+        report = results_report(directory, source_run=source_run, design=design, limit=limit)
+    except _ERRORS as error:
+        fail(error, code="results_error")
+    emit(report, text=render_results(report))
+
+
 def register(root: typer.Typer) -> None:
     root.command("launch-add")(launch_add)
     root.command("launch-check")(launch_check)
@@ -322,6 +337,7 @@ def register(root: typer.Typer) -> None:
     root.command("launch-submit")(launch_submit)
     root.command("score-run")(score_run)
     root.command("status")(status_command)
+    root.command("results")(results_command)
     root.command("campaign-status")(status_command)
     root.command("run")(run_command)
     root.command("generate-all")(generate_all)

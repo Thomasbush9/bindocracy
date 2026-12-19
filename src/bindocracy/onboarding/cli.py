@@ -132,7 +132,7 @@ def target_add_command(
     name: Annotated[str, typer.Argument(help="Unique target name within this project.")],
     directory: Annotated[Path, typer.Option(help="Directory holding target structures, FASTA and optional MSA.")],
     project: ProjectOption = None,
-    structure: Annotated[Path | None, typer.Option(help="Explicit structure, relative to the target directory or absolute.")] = None,
+    structure: Annotated[list[Path] | None, typer.Option(help="Explicit structure; repeat for CIF and PDB. Paths are relative to the target directory or absolute.")] = None,
     fasta: Annotated[Path | None, typer.Option(help="Explicit FASTA; otherwise discover or derive it from structure.")] = None,
     chain: Annotated[str | None, typer.Option(help="Target chain; required when structure chains are ambiguous.")] = None,
     hotspots: Annotated[str | None, typer.Option(help="Comma-separated author residue IDs; empty means no hotspots.")] = None,
@@ -143,7 +143,7 @@ def target_add_command(
         settings, _ = load_project(project, validate_installation=False)
         selected = None if hotspots is None else tuple(value.strip() for value in hotspots.split(",") if value.strip())
         manifest = add_target(
-            settings, name, directory, structure=structure, fasta=fasta, chain=chain,
+            settings, name, directory, structure=tuple(structure) if structure else None, fasta=fasta, chain=chain,
             hotspots=selected, interactive=can_prompt() and not non_interactive,
         )
     except (OSError, ValueError, KeyError, yaml.YAMLError) as error:

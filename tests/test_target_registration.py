@@ -165,6 +165,30 @@ def test_explicit_fasta_must_match_selected_structure_chain(project, inputs):
         add_target(project, "wrong", inputs, chain="A", structure=Path("target.pdb"))
 
 
+def test_explicit_representations_are_both_validated_and_retained(project, inputs):
+    from biotite.structure.io import pdb as pdb_io
+    from biotite.structure.io import pdbx
+
+    source = pdb(inputs)
+    atoms = pdb_io.PDBFile.read(source).get_structure(model=1)
+    document = pdbx.CIFFile()
+    pdbx.set_structure(document, atoms)
+    cif = inputs / "target.cif"
+    document.write(cif)
+    add_target(project, "both", inputs, structure=(cif, source), chain="A", hotspots=("A7",))
+    target = load_target(project, "both")
+    assert target.structure_cif == cif and target.structure_pdb == source
+    assert target.hotspots == ("A7",)
+    with pytest.raises(ValueError, match="only one PDB"):
+        add_target(project, "duplicate", inputs, structure=(source, source), chain="A")
+    atoms.res_name[0] = "GLY"
+    pdbx.set_structure(document, atoms)
+    document.write(cif)
+    with pytest.raises(ValueError, match="does not exactly match"):
+        add_target(project, "mismatch", inputs, structure=(source, cif), chain="A")
+    assert not (project.project_dir / "targets/mismatch.yaml").exists()
+
+
 def test_explicit_structure_ignores_invalid_unused_counterpart(project, inputs):
     from biotite.structure.io import pdb as pdb_io
     from biotite.structure.io import pdbx

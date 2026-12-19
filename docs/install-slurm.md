@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a21 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a22 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -21,14 +21,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a21-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a22-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a21-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a22-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -107,6 +107,9 @@ FreeBindCraft's filter and advanced profiles are copied into each new launch for
 editing; changing them does not modify the installed package. Protein Hunter's
 MSA mode is also a launch choice (default `single`), not an installation question.
 Explicit custom companion paths and existing registered settings remain supported.
+When linking a previous wheel installation, references to its bundled companions
+are resolved from the current Bindocracy package; the old virtual environment is
+not required. Explicit `--asset` overrides and custom files are preserved.
 
 For the legacy shared layout, selecting `images/` or a SIF inside it also checks
 declared sibling locations such as `overlays/` and `mosaic_setup/weights`.
@@ -648,6 +651,11 @@ Paths and residue 67 above are examples; use your actual files and justified
 **author-numbered** hotspots. Files may remain in a shared target directory.
 Registration discovers files when unambiguous, asks otherwise, and can derive
 FASTA from the selected structure. `--hotspots ''` explicitly selects none.
+`--structure` selects only the representations you name. For a campaign mixing
+CIF-based tools (such as RFD4) and PDB-based tools (such as FreeBindCraft), repeat
+it: `--structure gfp.cif --structure gfp.pdb`. Both selected structures are
+validated against the target sequence, chain and author-numbered hotspots.
+Original structures are never converted or overwritten implicitly.
 The manifest is `targets/gfp.yaml`; original input paths must remain accessible.
 An existing target registration is never silently overwritten.
 
@@ -945,6 +953,33 @@ in the campaign database/run archives. The CSV is an export, not a replacement
 database. DIO3-style evaluation is now expressible as editable stages; reproducing
 a historical result still requires its exact target, model protocol, custom
 terms, weights and runtime.
+
+### Browse committed results without SQL
+
+```bash
+bindocracy results
+bindocracy results --source-run r0001
+bindocracy results --design ID_PREFIX
+bindocracy --json results --limit 100
+```
+
+The overview lists producing/evaluating runs, tools/configurations, frozen hotspots,
+registered structural files and measurement coverage. Candidate rows are bounded
+(default 20); a unique design ID prefix opens its sequence, parent lineage, local
+file availability and individual measurements. The database remains read-only.
+
+Coverage never combines evaluator runs, models or replicates. Missing rows are
+counted only against that evaluator's frozen candidate selection. Without the
+selection, coverage is reported as unknown rather than assuming every campaign
+design was requested. The metric table describes recorded metric names and
+replicates; it does not infer entirely absent protocol outputs or certify binding.
+Use `pipeline-results` for ranking one explicitly selected metric/replicate.
+
+`status` and `pipeline-status` distinguish requested tasks from Slurm jobs, queued
+and active workers from CPU controllers, and successful task outputs from pending
+collection/ingestion. Scorers waiting on generation name their uncommitted
+dependencies. `results` shows only committed database data; it never advances
+execution or silently ingests outputs.
 
 ## 8. Update the database and safely remove execution caches
 

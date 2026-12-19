@@ -8,6 +8,7 @@ import typer
 import yaml
 
 from bindocracy.cli_output import can_prompt, emit, fail
+from bindocracy.launches.status import progress_text
 from bindocracy.pipelines.execution import pipeline_status, submit_pipeline
 from bindocracy.pipelines.planning import (
     current_plan,
@@ -147,13 +148,19 @@ def _status_text(report):
         lines.append(report["error"])
     for stage in report["stages"]:
         lines.append(f"  {stage['name']:<24} {stage['state']:<20} {stage['run_id'] or 'not prepared'}")
+        if stage.get("phase"):
+            lines.append(f"    {stage['phase']}")
+        if stage.get("waiting_reason"):
+            lines.append(f"    {stage['waiting_reason']}")
+        if stage.get("execution"):
+            lines.append(f"    {progress_text(stage['execution'])}")
         if stage.get("database_run_id"):
             lines.append(f"    DB run: {stage['database_run_id']}")
         if stage.get("error"):
             lines.append(f"    {stage['error']}")
     for attempt in report["attempts"]:
         for job in attempt["jobs"]:
-            lines.append(f"Controller {job['id'] or 'unconfirmed'}: {job['state']}; log {attempt['log']}")
+            lines.append(f"CPU controller {job['id'] or 'unconfirmed'}: {job['state']} (not a design job); log {attempt['log']}")
     return "\n".join(lines)
 
 

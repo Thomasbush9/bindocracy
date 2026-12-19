@@ -104,6 +104,21 @@ def _local_candidates(asset, root: Path) -> set[Path]:
             if (base / location).exists()}
 
 
+def _relocated_bundle(asset, path: Path) -> Path:
+    """A previous wheel's bundled companions belong to the current installation.
+
+    Custom files and explicit --asset overrides retain their original identity.
+    Do not require the previous virtual environment to still exist.
+    """
+    if isinstance(asset, LocalAsset) and asset.bundled:
+        suffix = ("bindocracy", *Path(asset.bundled).parts)
+        parts = path.parts
+        if (len(parts) > len(suffix) and parts[-len(suffix):] == suffix
+                and parts[-len(suffix) - 1] in {"site-packages", "dist-packages"}):
+            return bundled_asset(asset.bundled)
+    return path.resolve()
+
+
 def _registered_candidates(recipe: Recipe, asset, registrations: list[dict]) -> set[Path]:
     candidates = set()
     for registered in registrations:
@@ -112,7 +127,7 @@ def _registered_candidates(recipe: Recipe, asset, registrations: list[dict]) -> 
             if not isinstance(value, str) or not value:
                 continue
             if binding == asset.id:
-                candidates.add(Path(value).expanduser().resolve())
+                candidates.add(_relocated_bundle(asset, Path(value).expanduser()))
             elif (isinstance(binding, DirectoryBinding) and not isinstance(asset, LocalAsset)
                   and asset.path.startswith(binding.directory + "/")):
                 relative = Path(asset.path).relative_to(binding.directory)
@@ -209,6 +224,7 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
     # Only inherit provenance/settings from registrations matching ALL selected
     # assets. Never attach one checkpoint revision to another installation.
     matching = []
+    by_id = {asset.id: asset for asset in recipe.assets}
     for registration in registrations:
         matches = True
         for field, binding in recipe.bindings.items():
@@ -224,7 +240,7 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
                     == assets[asset.id].expanduser().resolve() for asset in children
                 )
             else:
-                matches &= Path(value).resolve() == assets[binding].expanduser().resolve()
+                matches &= _relocated_bundle(by_id[binding], Path(value).expanduser()) == assets[binding].expanduser().resolve()
         if matches:
             matching.append(registration)
     settings = {}

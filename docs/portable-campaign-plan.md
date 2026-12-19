@@ -98,7 +98,7 @@ siblings' scores or mark dependent stages complete.
   overlap within limits, scores appear in the same DB, dependent stages wait,
   and resume/cancellation do not duplicate submissions or lose completed work.
 
-- [ ] **G4 — Fresh-user end-to-end qualification.** Own public-command acceptance,
+- [x] **G4 — Fresh-user end-to-end qualification.** Own public-command acceptance,
   not execution implementation. Install/link tools, register one target, author
   two generator launches with multiple tasks, select structural scorers, approve
   one combined round, disconnect/reconnect, inspect results, then add a launch
@@ -108,12 +108,18 @@ siblings' scores or mark dependent stages complete.
   partial and empty results, and restart recovery with deterministic small
   fixtures; qualify real model execution separately. Manual source edits or
   external scheduler scripts are not acceptable installation/workflow fixes.
+  Qualified Slurm scope: fresh uv/pip environments, linked RFD4/FreeBindCraft
+  installations, two tasks per generator, then Boltz2 complex prediction,
+  geometry and ranking in the same campaign DB. Source builds, other model
+  combinations and standalone GPU machines require separate qualification.
 
 - [ ] **U1 — Readable campaign results and selection.** Show generation and scoring
   coverage, missing/failed measurements, origin, hotspot, structures and lineage
   without asking users to read raw JSON or write SQL. Let users freeze a reviewed
   candidate selection for further work. Make status distinguish queued workers,
   active workers, controllers, ingestion and the phase barrier.
+  Read-only `results` browsing and explicit execution phases are implemented;
+  the joined browse → review → freeze-selection workflow remains open.
 
 - [ ] **O1 — First-class optimization rounds.** Build on the existing optimizer
   contract: selected database candidates → Mosaic refinement → child designs
@@ -123,7 +129,8 @@ siblings' scores or mark dependent stages complete.
 
 - [ ] **T1 — Shared target preparation.** Prepare and validate the PDB/CIF
   representations required by selected tools from one target registration,
-  preserving sequence, chain and hotspot mappings. Integrate ProtForge MSA as
+  preserving sequence, chain and hotspot mappings. Explicit paired PDB/CIF
+  registration is supported; managed conversion remains open. Integrate ProtForge MSA as
   a managed preparation tool with a recipe, external database requirements,
   resources, reuse criteria and provenance. Reuse the existing preparation hook
   where appropriate; importing its source alone does not complete integration.

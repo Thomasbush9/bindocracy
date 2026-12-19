@@ -102,7 +102,7 @@ def _sequence(path: Path) -> str:
 
 
 def add_target(project: Project, name: str, directory: Path, *,
-               structure: Path | None = None, fasta: Path | None = None,
+               structure: Path | tuple[Path, ...] | None = None, fasta: Path | None = None,
                chain: str | None = None, hotspots: tuple[str, ...] | None = None,
                interactive: bool = False) -> Path:
     manifest = _manifest(project, name)
@@ -136,9 +136,12 @@ def add_target(project: Project, name: str, directory: Path, *,
     # both before retaining them; filenames alone never establish equivalence.
     selected: dict[str, Path] = {}
     if structure is not None:
-        path = _explicit(structure, directory, _STRUCTURE, "structure")
-        kind = "pdb" if path.suffix.lower() == ".pdb" else "cif"
-        selected[kind] = path
+        for value in (structure,) if isinstance(structure, Path) else structure:
+            path = _explicit(value, directory, _STRUCTURE, "structure")
+            kind = "pdb" if path.suffix.lower() == ".pdb" else "cif"
+            if kind in selected:
+                raise ValueError(f"Select only one {kind.upper()} structure per target")
+            selected[kind] = path
     parsed = {}
     if structure is None:
         for kind, suffixes in (("cif", {".cif", ".mmcif"}), ("pdb", {".pdb"})):

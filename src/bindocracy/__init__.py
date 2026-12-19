@@ -1,3 +1,8 @@
 """bindocracy -- run many binder-design models from one place."""
 
-__version__ = "0.2.0a19"
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    __version__ = version("bindocracy")
+except PackageNotFoundError:
+    __version__ = "uninstalled"

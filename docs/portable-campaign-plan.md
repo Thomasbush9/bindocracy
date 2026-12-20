@@ -135,8 +135,9 @@ siblings' scores or mark dependent stages complete.
   ProtForge's local GPU ColabFold search to project settings, Slurm resources,
   query validation, provenance and sequence/settings-based cache reuse.
   Container, GPU-prepared databases and cache must be supplied explicitly;
-  no database download or downstream model rerun is included. A TUI/catalog
-  entry and a container build recipe remain separate installation work.
+  no database download or downstream model rerun is included. The setup TUI
+  provides an MSA page for linking, validating and saving these settings.
+  A catalog installer and a container build recipe remain separate work.
 
 - [ ] **I1 — Installer resource defaults and GPU qualification.** Make build
   resource recommendations tool-specific, surface the actual failure cause

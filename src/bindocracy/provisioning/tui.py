@@ -32,6 +32,7 @@ from textual.widgets import (
 from bindocracy.onboarding import project as project_api
 from bindocracy.onboarding.project import Project
 from bindocracy.onboarding.templates import lookup, runtime_fields
+from bindocracy.runs.msa import MsaConfig
 
 from .catalog import _requirements_text, catalog_report
 from .cli import _recipe, _recipes
@@ -55,6 +56,18 @@ _PROJECT_FIELDS = (
     ("site.controller.walltime", "controller-walltime", "Controller walltime", str),
     ("site.max_workers", "max-workers", "Maximum workers", int),
     ("site.max_total_gpus", "max-gpus", "Maximum total GPUs", int),
+)
+
+
+_MSA_FIELDS = (
+    ("container", "msa-container", "Container image (.sif) with GPU ColabFold search"),
+    ("database", "msa-database", "Existing GPU-prepared MMseqs database directory"),
+    ("cache", "msa-cache", "Existing alignment cache directory (not model weights)"),
+    ("resources.cpus", "msa-cpus", "Search CPUs"),
+    ("resources.memory_gb", "msa-memory", "Search RAM (GiB)"),
+    ("resources.walltime", "msa-walltime", "Search walltime (HH:MM:SS)"),
+    ("uniref_db", "msa-uniref", "UniRef database prefix"),
+    ("environment_db", "msa-environment", "Environmental database prefix"),
 )
 
 
@@ -152,8 +165,10 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     }
     #step-title { color: $primary; text-style: bold; height: auto; margin: 0 1; }
     #status { height: auto; max-height: 3; padding: 0 1; }
-    #status.error, #weight-status.error, .field-error { color: $error; }
-    #status.success, #weight-status.success { color: $success; }
+    #status.error, #weight-status.error, #msa-feedback.error, .field-error { color: $error; }
+    #status.success, #weight-status.success, #msa-feedback.success { color: $success; }
+    #msa-form { height: 1fr; border: round #5c588d; padding: 0 1; }
+    #msa-feedback { height: auto; margin: 1 0; }
     #status.warning, #weight-status.warning { color: $warning; }
     #logs { height: 6; }
     #technical { height: auto; max-height: 9; }
@@ -290,6 +305,27 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                     yield Static("", id="tool-info", markup=False)
                     yield Static("", id="definition", markup=False)
                 yield Static("", id="outcome", markup=False)
+            with VerticalScroll(id="msa-form"):
+                yield Static(
+                    "Link existing assets only. Nothing downloaded, built or submitted.",
+                    classes="hint", markup=False)
+                for _, identifier, label in _MSA_FIELDS[:3]:
+                    yield Label(label)
+                    yield Input(id=identifier)
+                yield Static(
+                    "Ask your cluster administrator for the GPU-ready database. "
+                    "New searches need writable cache space; completed alignments can be reused.",
+                    classes="hint", markup=False)
+                with Collapsible(title="Search resources and database options", id="msa-advanced", collapsed=True):
+                    yield Static("", id="msa-cluster", markup=False)
+                    for _, identifier, label in _MSA_FIELDS[3:]:
+                        yield Label(label)
+                        yield Input(id=identifier)
+                    yield Label("Container runtime")
+                    yield Select([(name, name) for name in ("auto", "singularity", "apptainer")],
+                                 value="auto", allow_blank=False, id="msa-runtime")
+                    yield Checkbox("Search environmental sequences too", value=True, id="msa-use-env")
+                yield Static("", id="msa-feedback", markup=False)
             with VerticalScroll(id="weights-form"):
                 yield Label("Model data · no container build or GPU submission")
                 yield Select([(name, name) for name in weight_bundles()],
@@ -316,6 +352,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             yield Button("Save project", id="save-project", variant="primary")
             yield Button("Continue", id="choose-tool", variant="primary")
             yield Button("Model weights", id="weights")
+            yield Button("MSA setup", id="msa")
+            yield Button("Check and save", id="msa-save", variant="primary")
             yield Button("Download weights", id="weights-download", variant="primary")
             yield Button("Check installation", id="preview-inputs", variant="primary")
             yield Button("Register tool", id="use-existing", variant="primary")
@@ -331,28 +369,32 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                  "configure": "2 · Locate files or choose an installation",
                  "review": "3 · Review and confirm", "running": "Adding tool…",
                  "success": "Tool registered", "weights": "Model weights",
-                 "weights-running": "Downloading model weights…"}[step]
-        if self.recipe and step not in {"project", "browse", "weights", "weights-running"}:
+                 "weights-running": "Downloading model weights…",
+                 "msa": "Target MSA · existing cluster assets",
+                 "msa-running": "Checking MSA assets…"}[step]
+        if self.recipe and step in {"configure", "review", "running", "success"}:
             title += f" — {self.recipe.tool}"
         self.query_one("#step-title", Static).update(title)
         self.query_one("#project-form").display = step == "project"
         self.query_one("#manager").display = step != "project"
         self.query_one("#inventory").display = step == "browse"
-        self.query_one("#tool-form").display = step not in {"project", "browse", "weights", "weights-running"}
+        self.query_one("#tool-form").display = step in {"configure", "review", "running", "success"}
         self.query_one("#weights-form").display = step in {"weights", "weights-running"}
+        self.query_one("#msa-form").display = step in {"msa", "msa-running"}
         self.query_one("#configure").display = step == "configure"
         self.query_one("#review").display = step in {"review", "running"}
         self.query_one("#outcome").display = step == "success"
         self.query_one("#tool-details").display = step in {"configure", "review"}
         link = self.query_one("#mode", Select).value == "link"
         visible = {
-            "back": step in {"configure", "review", "weights"},
+            "back": step in {"configure", "review", "weights", "msa"},
             "weights": step == "browse", "weights-download": step == "weights",
+            "msa": step == "browse", "msa-save": step == "msa",
             "save-project": step == "project", "choose-tool": step == "browse",
             "preview-inputs": step == "configure" and self.recipe is not None,
             "use-existing": step == "review" and link,
             "install": step == "review" and not link,
-            "cancel": step in {"running", "weights-running"}, "another": step == "success",
+            "cancel": step in {"running", "weights-running", "msa-running"}, "another": step == "success",
             "done": step in {"browse", "success"},
         }
         for identifier, show in visible.items():
@@ -427,7 +469,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             return
         for identifier in ("project-form", "manager", "save-project", "choose-tool",
                            "back", "preview-inputs", "use-existing", "install", "another",
-                           "weights", "weights-download"):
+                           "weights", "weights-download", "msa", "msa-save"):
             self.query_one(f"#{identifier}").disabled = value
         if not value:
             self.query_one("#choose-tool").disabled = self.selected_tool is None
@@ -1053,6 +1095,92 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 self._show_step("configure")
             self._set_busy(False)
 
+    @on(Button.Pressed, "#msa")
+    def show_msa(self) -> None:
+        if self.busy or self.project is None:
+            return
+        data = self.project.msa.model_dump(mode="json") if self.project.msa else {
+            name: field.default for name, field in MsaConfig.model_fields.items()
+            if not field.is_required()
+        }
+        if self.project.msa is None:
+            data["resources"] = data["resources"].model_dump(mode="json")
+        for key, identifier, _ in _MSA_FIELDS:
+            self.query_one(f"#{identifier}", Input).value = str(lookup(data, key) or "")
+        self.query_one("#msa-runtime", Select).value = data["runtime"]
+        self.query_one("#msa-use-env", Checkbox).value = data["use_env"]
+        self.query_one("#msa-cluster", Static).update(
+            f"One GPU per search · {self.project.cluster.account}/"
+            f"{self.project.cluster.default_partition}\n"
+            "Account and partition come from project settings, not the CPU controller.")
+        feedback = self.query_one("#msa-feedback", Static)
+        feedback.set_classes("")
+        feedback.update(
+            "Saved settings loaded. Check and save revalidates the files."
+            if self.project.msa else "Not configured. Supply all three existing paths, then Check and save.")
+        self._show_step("msa")
+        self._status("MSA setup checks files only; GPU/runtime qualification requires a target search.")
+        self.query_one("#msa-container").focus()
+
+    @on(Button.Pressed, "#msa-save")
+    def save_msa(self) -> None:
+        if self.busy or self.step != "msa" or self.project_path is None:
+            return
+        command = [sys.executable, "-m", "bindocracy.cli", "--json", "msa-setup",
+                   "--project", str(self.project_path)]
+        options = ("container", "database", "cache", "cpus", "memory-gb", "walltime",
+                   "uniref-db", "environment-db")
+        feedback = self.query_one("#msa-feedback", Static)
+        for (_, identifier, label), option in zip(_MSA_FIELDS, options, strict=True):
+            value = self.query_one(f"#{identifier}", Input).value.strip()
+            if not value:
+                feedback.set_classes("error")
+                feedback.update(f"Required: {label}. No settings saved.")
+                self._status(f"Required: {label}. No settings saved.", state="error")
+                self.query_one(f"#{identifier}").focus()
+                return
+            command.extend([f"--{option}", value])
+        command.extend(["--runtime", str(self.query_one("#msa-runtime", Select).value)])
+        command.append("--use-env" if self.query_one("#msa-use-env", Checkbox).value else "--no-use-env")
+        self.cancel_requested = False
+        feedback.set_classes("")
+        feedback.update("Checking image and database components…")
+        self._set_busy(True)
+        self._show_step("msa-running")
+        self.operation = asyncio.create_task(self._operate_msa(command))
+
+    async def _operate_msa(self, command: list[str]) -> None:
+        feedback = self.query_one("#msa-feedback", Static)
+        try:
+            result = await self._run_command(command)
+            if result is None:
+                feedback.update("Cancelled. Reopen MSA setup to inspect saved settings before retrying.")
+                return
+            self.project, self.project_path = await asyncio.to_thread(
+                project_api.load_project, self.project_path, validate_installation=False)
+            if self.project.msa is None or self.project.msa.model_dump(mode="json") != result.get("msa"):
+                raise ValueError("CLI result does not match saved MSA settings")
+            feedback.set_classes("success")
+            feedback.update(
+                f"MSA settings saved to {self.project_path}\n"
+                "Files validated; GPU execution not tested. Nothing downloaded or submitted.\n\n"
+                "Next, for a registered target:\n"
+                "bindocracy target-msa TARGET --dry-run\nbindocracy target-msa TARGET")
+            self._status("MSA settings saved. Target searches are a separate command.", state="success")
+        except (OSError, ValueError) as error:
+            feedback.set_classes("error")
+            feedback.update(f"MSA setup needs attention:\n{error}")
+            self._status("MSA setup failed. Correct the fields; details are shown in the form.", state="error")
+        finally:
+            if self.process is not None and self.process.returncode is None:
+                await self._terminate_process()
+            self.process = None
+            self._io_task = None
+            self._show_step("msa")
+            self._set_busy(False)
+            if not self._closing:
+                self.call_after_refresh(feedback.scroll_visible, animate=False)
+
     @on(Button.Pressed, "#weights")
     def show_weights(self) -> None:
         if not self.busy and self.project is not None:
@@ -1207,7 +1335,15 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self._status("Cancelled; owned process group stopped. Completed assets may remain; retry verifies them. No success reported.")
             return None
         if code:
-            raise ValueError(f"CLI exited {code}: {''.join(self.stderr) or stdout.decode(errors='replace')}")
+            message = ''.join(self.stderr) or stdout.decode(errors="replace")
+            try:
+                error = json.loads(message)
+            except json.JSONDecodeError:
+                pass
+            else:
+                if isinstance(error, dict) and isinstance(error.get("error"), dict):
+                    message = error["error"].get("message", message)
+            raise ValueError(f"CLI exited {code}: {message}")
         payload = json.loads(stdout)
         if not isinstance(payload, dict) or payload.get("ok") is not True or not isinstance(payload.get("result"), dict):
             raise ValueError("CLI did not return a successful result")

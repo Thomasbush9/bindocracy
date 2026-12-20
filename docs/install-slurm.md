@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a23 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a24 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -21,14 +21,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a23-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a24-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a23-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a24-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -664,7 +664,19 @@ An existing target registration is never silently overwritten.
 
 ### Optional: generate or reuse the target MSA
 
-Configure once per project, using existing cluster assets:
+Configure once per project, using existing cluster assets. Run
+`bindocracy setup --tui` (or `bindocracy tools --tui` in an existing project),
+choose **MSA setup**, and enter the container image, GPU-prepared database
+directory and existing alignment cache directory. **Search resources and database
+options** contains CPU/RAM/time, database prefixes, runtime and environmental-search
+settings. Account and GPU partition are inherited from your project.
+
+Choose **Check and save** to validate and persist the settings. Missing or
+incomplete assets are explained in the form; nothing is downloaded or submitted.
+Reopening the page loads your saved settings. **Back** leaves unsaved edits behind.
+Then run `target-msa` for a registered target as shown below.
+
+The equivalent non-TUI setup is:
 
 ```bash
 bindocracy msa-setup --container /shared/images/msa.sif \
@@ -721,9 +733,9 @@ msa:
     walltime: "08:00:00"
 ```
 
-Relative paths resolve from that YAML file. This first MSA integration links
-pre-existing assets through CLI/YAML; it is not a database installer or a TUI
-store entry. Search logs, input FASTA, command and resource provenance remain
+Relative paths resolve from that YAML file. MSA setup links pre-existing assets
+through the TUI or CLI/YAML; it is not a database or container installer.
+Search logs, input FASTA, command and resource provenance remain
 beside each completed cache alignment; failed attempts retain their diagnostics.
 Publication requires Slurm accounting to confirm `COMPLETED` with exit `0:0`;
 a zero `sbatch --wait` exit alone is insufficient. Interrupted or timed-out

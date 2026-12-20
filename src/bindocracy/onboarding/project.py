@@ -14,6 +14,7 @@ from bindocracy.assets import _check_sif
 from bindocracy.campaign.models import Site
 from bindocracy.config.load import ConfigLoadError
 from bindocracy.config.models import ClusterConfig, ConfigModel, ResourceConfig
+from bindocracy.runs.msa import MsaConfig, validate_msa_installation
 from bindocracy.tools import plugin_for
 
 CONFIG_NAME = "bindocracy.yaml"
@@ -27,6 +28,7 @@ class Project(ConfigModel):
     site: Site
     resources: ResourceConfig = ResourceConfig(gpus=1, cpus=8, memory_gb=64, walltime="01:00:00")
     tools: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    msa: MsaConfig | None = None
 
     @field_validator("project_dir", "images_dir")
     @classmethod
@@ -139,6 +141,8 @@ def _setup_paths(data: dict, base: Path) -> dict:
         for tool, settings in data["tools"].items():
             if tool in installation_tools() and isinstance(settings, dict):
                 _tool_paths(tool, settings, base)
+    if isinstance(data.get("msa"), dict):
+        _model_paths(MsaConfig, data["msa"], base)
     return data
 
 
@@ -294,9 +298,13 @@ def _prepare(data: dict, base: Path, *, interactive: bool, validate_installation
                 errors.append(f"tools.{tool}: {error}")
             errors.extend(validate_tool_settings(tool, settings, validate_installation=validate_installation))
     try:
+        if isinstance(data.get("msa"), dict):
+            _model_paths(MsaConfig, data["msa"], base)
         project = Project.model_validate(data)
-    except ValidationError as error:
-        errors.extend(_validation_errors(error))
+        if validate_installation and project.msa is not None:
+            validate_msa_installation(project.msa)
+    except ValueError as error:
+        errors.extend(_validation_errors(error) if isinstance(error, ValidationError) else [str(error)])
         project = None
     images = data.get("images_dir")
     if (validate_installation and isinstance(images, Path)

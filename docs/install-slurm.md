@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a22 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a23 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -21,14 +21,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a22-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a23-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a22-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a23-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -193,6 +193,9 @@ Saved `bindocracy.yaml` contains:
   Optional `worker_qos` applies only to workers.
 - `tools`: selected generators' and evaluators' installation paths and model defaults.
   Use `tools: {}` to initialize a project before obtaining its first model assets.
+- `msa` (optional): existing ColabFold/GPU MMseqs2 container, GPU-prepared database
+  directory, alignment cache and search resources. Configure with `msa-setup`;
+  these are target-preparation assets, not another binder generator.
 
 Cluster and resource defaults are inherited when creating a campaign. Missing
 tool installation settings can be linked afterward; explicit campaign/launch
@@ -658,6 +661,73 @@ validated against the target sequence, chain and author-numbered hotspots.
 Original structures are never converted or overwritten implicitly.
 The manifest is `targets/gfp.yaml`; original input paths must remain accessible.
 An existing target registration is never silently overwritten.
+
+### Optional: generate or reuse the target MSA
+
+Configure once per project, using existing cluster assets:
+
+```bash
+bindocracy msa-setup --container /shared/images/msa.sif \
+  --database /shared/mmseq2_db --cache /shared/msa-cache
+bindocracy target-msa gfp --dry-run
+bindocracy target-msa gfp
+```
+
+All three paths are required on first setup. The database and cache directories
+must already exist; new searches need writable cache space. Bindocracy never
+downloads or modifies the sequence databases and never calls a public MSA server.
+The container must provide GPU-capable `colabfold_search`; database components
+must include the GPU-ready UniRef and, by default, environmental databases,
+including their sequence, header and cluster-alignment components.
+`check-install` validates these linked files without claiming GPU qualification.
+
+`msa-setup --cpus 8 --memory-gb 64 --walltime 08:00:00` saves search resources.
+Searches use **one GPU**, the project's worker account/partition, and the requested
+CPU, memory and time limits. `target-msa` also accepts one-off resource,
+`--account` and `--partition` overrides. It waits for an uncached Slurm search;
+keep that terminal alive until it completes. An interrupted client is not a
+durable/resumable workflow controller: inspect its Slurm job before retrying.
+
+The validated A3M is registered in `targets/gfp.yaml`; **new** campaigns inherit
+it. Existing campaigns and frozen runs are not rewritten. No prediction,
+generation or scoring runs are started by this command. An existing campaign
+can explicitly use the resulting path as `target.msa` in its editable config;
+the scorer's `model.use_target_msa` controls whether it consumes the alignment.
+
+A matching output or completed shared-cache entry is reused without a new job.
+Cache identity includes the normalized target sequence, search settings and
+container/database paths, sizes and modification times. It is not a full
+database content hash; administrators should treat those assets as versioned
+and immutable. The cache is namespaced under `bindocracy-msa-v1/`; existing
+unrelated cache files are left alone. Query-only results are reported as such,
+not as evidence that informative homologs were found. A changed or incompatible
+existing alignment is refused; use `--output NEW_PATH` rather than overwrite it.
+
+The same settings can be supplied through `bindocracy setup --config setup.yaml`:
+
+```yaml
+msa:
+  container: /shared/images/msa.sif
+  database: /shared/mmseq2_db
+  cache: /shared/msa-cache
+  runtime: auto
+  uniref_db: uniref30_2302_db
+  environment_db: colabfold_envdb_202108_db
+  use_env: true
+  resources:
+    gpus: 1
+    cpus: 8
+    memory_gb: 64
+    walltime: "08:00:00"
+```
+
+Relative paths resolve from that YAML file. This first MSA integration links
+pre-existing assets through CLI/YAML; it is not a database installer or a TUI
+store entry. Search logs, input FASTA, command and resource provenance remain
+beside each completed cache alignment; failed attempts retain their diagnostics.
+Publication requires Slurm accounting to confirm `COMPLETED` with exit `0:0`;
+a zero `sbatch --wait` exit alone is insufficient. Interrupted or timed-out
+search intermediates are never accepted as final alignments.
 
 ## 4. Create one target-scoped campaign
 

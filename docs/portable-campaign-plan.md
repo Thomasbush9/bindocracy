@@ -130,11 +130,13 @@ siblings' scores or mark dependent stages complete.
 - [ ] **T1 — Shared target preparation.** Prepare and validate the PDB/CIF
   representations required by selected tools from one target registration,
   preserving sequence, chain and hotspot mappings. Explicit paired PDB/CIF
-  registration is supported; managed conversion remains open. Integrate ProtForge MSA as
-  a managed preparation tool with a recipe, external database requirements,
-  resources, reuse criteria and provenance. Reuse the existing preparation hook
-  where appropriate; importing its source alone does not complete integration.
-  No ProtForge implementation is requested as part of this roadmap update.
+  registration is supported; managed conversion remains open. MSA-only
+  preparation is available through `msa-setup` / `target-msa`, adapting
+  ProtForge's local GPU ColabFold search to project settings, Slurm resources,
+  query validation, provenance and sequence/settings-based cache reuse.
+  Container, GPU-prepared databases and cache must be supplied explicitly;
+  no database download or downstream model rerun is included. A TUI/catalog
+  entry and a container build recipe remain separate installation work.
 
 - [ ] **I1 — Installer resource defaults and GPU qualification.** Make build
   resource recommendations tool-specific, surface the actual failure cause

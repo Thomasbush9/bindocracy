@@ -23,7 +23,7 @@ from bindocracy.config import (
     recover_config_yaml,
 )
 from bindocracy.config.load import load_yaml
-from bindocracy.config.models import GeneralConfig, ResourceConfig
+from bindocracy.config.models import GeneralConfig
 from bindocracy.discovery import register as register_discovery
 from bindocracy.experiment.cli import register as register_experiment
 from bindocracy.filters.config import FilterConfig
@@ -34,6 +34,7 @@ from bindocracy.kits.cli import app as kit_app
 from bindocracy.launches.cli import register as register_launches
 from bindocracy.maintenance.cli import register as register_maintenance
 from bindocracy.onboarding.cli import register as register_onboarding
+from bindocracy.onboarding.msa import register as register_msa
 from bindocracy.pipelines.cli import register as register_pipelines
 from bindocracy.ranking.cli import app as rank_app
 from bindocracy.runs import ingest_bundle, ingest_collected, write_collected
@@ -41,7 +42,6 @@ from bindocracy.runs.designset import DesignSet, DesignSetError
 from bindocracy.runs.designset import summarise as summarise_set
 from bindocracy.runs.inputs import TargetDigest
 from bindocracy.runs.materialize_cli import register as register_materialize
-from bindocracy.runs.msa import prepare_target_msa
 from bindocracy.runs.selection import SelectionError, read_only, resolve_run_ids, select
 from bindocracy.runs.selection import build as build_selection
 from bindocracy.store import (
@@ -83,41 +83,7 @@ register_onboarding(app)
 register_launches(app)
 register_pipelines(app)
 register_maintenance(app)
-
-
-@target_app.command("prepare-msa")
-def prepare_msa(
-    general: Annotated[Path, typer.Option("--general", help="General campaign YAML.")],
-    script: Annotated[
-        Path,
-        typer.Option(
-            "--script",
-            help="Imported Mosaic singularity/msa-search.sbatch from ProtForge.",
-        ),
-    ],
-    image: Annotated[Path, typer.Option("--image", help="ProtForge msa.sif image.")],
-    database: Annotated[Path, typer.Option("--database", help="Local ColabFold/MMseqs2 database.")],
-    cpus: Annotated[int, typer.Option("--cpus", min=1)] = 8,
-    memory_gb: Annotated[int, typer.Option("--memory-gb", min=1)] = 64,
-    walltime: Annotated[str, typer.Option("--walltime")] = "08:00:00",
-) -> None:
-    """Generate target.msa on SLURM and wait, or reuse a matching existing A3M.
-
-    Run before config load or Snakemake; no GPU scoring job is submitted here.
-    Account and partition come from the campaign's cluster configuration.
-    """
-    try:
-        config = load_yaml(general, GeneralConfig)
-        output = prepare_target_msa(
-            config,
-            script=script,
-            image=image,
-            database=database,
-            resources=ResourceConfig(gpus=1, cpus=cpus, memory_gb=memory_gb, walltime=walltime),
-        )
-    except (ConfigLoadError, ConfigPreflightError, ValidationError, OSError) as error:
-        fail(error)
-    emit({"output": output}, text=str(output))
+register_msa(app)
 
 
 @designset_app.command("preview")

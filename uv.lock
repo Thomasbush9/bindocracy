@@ -48,7 +48,7 @@ wheels = [
 
 [[package]]
 name = "bindocracy"
-version = "0.2.0a22"
+version = "0.2.0a23"
 source = { editable = "." }
 dependencies = [
     { name = "biotite" },

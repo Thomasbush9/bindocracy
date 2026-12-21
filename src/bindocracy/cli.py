@@ -32,6 +32,7 @@ from bindocracy.filters.run import FilterRunError, run_filter
 from bindocracy.functions.run import FunctionRunConfig
 from bindocracy.kits.cli import app as kit_app
 from bindocracy.launches.cli import register as register_launches
+from bindocracy.launches.inspection_cli import register as register_inspection
 from bindocracy.maintenance.cli import register as register_maintenance
 from bindocracy.onboarding.cli import register as register_onboarding
 from bindocracy.onboarding.msa import register as register_msa
@@ -81,6 +82,7 @@ register_assets(app)
 register_experiment(app)
 register_onboarding(app)
 register_launches(app)
+register_inspection(app)
 register_pipelines(app)
 register_maintenance(app)
 register_msa(app)

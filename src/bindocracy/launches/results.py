@@ -15,6 +15,7 @@ from bindocracy.launches.models import safe_name
 from bindocracy.runs.designset import DesignSet
 from bindocracy.runs.selection import read_only
 from bindocracy.store import reporting
+from bindocracy.store.inspection import ResultsQuery, candidates, resolve_query, scope_sql
 
 
 def _requested(run: dict, root: Path, warnings: list[str]) -> list[str] | None:
@@ -62,45 +63,57 @@ def _launch_config(run: dict, root: Path) -> str | None:
 
 
 def results_report(directory: Path, *, source_run: str | None = None,
-                   design: str | None = None, limit: int = 20) -> dict:
+                   design: str | None = None, limit: int = 20,
+                   query: ResultsQuery | None = None, offset: int = 0) -> dict:
     """Bound candidate output; keep measurements separate by evaluator and replicate."""
-    if not 1 <= limit <= 1000:
-        raise ValueError("--limit must be between 1 and 1000")
+    if not 1 <= limit <= 1000 or offset < 0:
+        raise ValueError("--limit must be between 1 and 1000; --offset must be nonnegative")
+    if design and offset:
+        raise ValueError("--offset does not apply to a single --design inspection")
+    query = query or ResultsQuery()
+    if source_run:
+        if query.source_runs:
+            raise ValueError("Pass source runs in either query or source_run, not both")
+        query = query.model_copy(update={"source_runs": (source_run,)})
+    if design:
+        if query.designs:
+            raise ValueError("Pass design IDs in either query or design, not both")
+        query = query.model_copy(update={"designs": (design,)})
     campaign, root = load_campaign(directory)
     database = root / "campaign.duckdb"
     report = {
         "schema_version": 1, "campaign": campaign.name, "target": campaign.target.name,
         "directory": str(root), "database": str(database), "database_exists": database.is_file(),
-        "source_run": source_run, "design": design, "limit": limit,
+        "source_run": source_run, "design": design, "limit": limit, "offset": offset,
+        "query": query.model_dump(mode="json"),
         "candidate_count": 0, "runs": [], "coverage": [], "candidates": [], "warnings": [],
     }
     if not database.is_file():
-        if source_run or design:
+        if query != ResultsQuery():
             raise ValueError("No committed campaign database yet. Inspect bindocracy status first.")
         return report
     with read_only(database) as connection:
         runs = reporting.result_runs(connection)
-        if source_run:
-            matches = [run for run in runs if source_run in (run["run_id"], run["name"])]
-            if len(matches) != 1:
-                raise ValueError(f"Source run {source_run!r} must identify exactly one database run")
-            source_id = matches[0]["run_id"]
-        else:
-            source_id = None
-        design_id = reporting.result_design_id(connection, design, source_id) if design else None
+        query = resolve_query(connection, query)
+        report["query"] = query.model_dump(mode="json")
+        design_id = query.designs[0] if design else None
         report["design"] = design_id
-        report["candidate_count"], report["candidates"] = reporting.result_candidates(
-            connection, source_id=source_id, design_id=design_id, limit=limit,
+        report["candidate_count"], report["candidates"] = candidates(
+            connection, query, limit=limit, offset=offset, include_sequences=bool(design),
         )
-        visible_runs = {item["run_id"] for item in report["candidates"]}
+        where, parameters = scope_sql(query)
+        visible_runs = {row[0] for row in connection.execute(
+            f"SELECT DISTINCT d.run_id FROM designs d WHERE {where}", parameters,
+        ).fetchall()}
         for run in runs:
             requested = _requested(run, root, report["warnings"])
             scope, coverage = reporting.result_coverage(
                 connection, run["run_id"], requested,
-                source_id=source_id, design_id=design_id,
+                query=query,
             )
-            if ((source_id or design_id) and run["run_id"] not in visible_runs
-                    and run["run_id"] != source_id and not coverage and not scope["requested"]):
+            if (query != ResultsQuery() and run["run_id"] not in visible_runs
+                    and run["run_id"] not in query.source_runs
+                    and not coverage and not scope["requested"]):
                 continue
             workflow = run["workflow_metadata"] or {}
             target = run["general_config_json"].get("target", {})
@@ -193,10 +206,24 @@ def render_results(report: dict) -> str:
                       "Unrecorded metric names/replicates are not inferred.")
     else:
         console.print("No measurements recorded. Use pipeline-status to inspect pending/failed scoring.")
-    table(f"Candidates: showing {len(report['candidates'])} of {report['candidate_count']}",
-          ("Design ID prefix", "Source run", "Type", "Length", "Structures", "Valid measures"),
-          ((row["design_id"][:12], row["run_name"], row["candidate_type"], row["length"],
-            row["n_structures"], row["n_valid"]) for row in report["candidates"]))
+    query = report["query"]
+    if query["metric"]:
+        console.print(f"Selected metric: {query['metric']} · replicate {query['replicate']} "
+                      f"· order {query['order']}\nEvaluator ID: {query['evaluator']}", markup=False)
+        for key, label in (("min_score", "Minimum"), ("max_score", "Maximum")):
+            if query[key] is not None:
+                console.print(f"{label}: {query[key]:g} (finite OK measurements only)", markup=False)
+    title = (f"Candidates: showing {len(report['candidates'])} of {report['candidate_count']} "
+             f"· offset {report['offset']}")
+    if query["metric"]:
+        table(title, ("Design prefix", "Source", "Length", "Value", "Status", "Direction"),
+              ((row["design_id"][:12], row["run_name"], row["length"],
+                f"{row['metric_value']:.6g}" if row["metric_value"] is not None else None,
+                row["metric_status"], row["metric_direction"]) for row in report["candidates"]))
+    else:
+        table(title, ("Design prefix", "Source", "Type", "Length", "Structures", "Valid measures"),
+              ((row["design_id"][:12], row["run_name"], row["candidate_type"], row["length"],
+                row["n_structures"], row["n_valid"]) for row in report["candidates"]))
     if report["design"]:
         candidate = report["candidates"][0]
         console.print(f"Design: {candidate['design_id']}", style="bold", markup=False)
@@ -215,6 +242,8 @@ def render_results(report: dict) -> str:
                for score in candidate["scores"]))
     else:
         console.print("Inspect: bindocracy results --design ID_PREFIX; --source-run r0001 filters origins.")
+        console.print("Review all matching candidates: bindocracy results-select NAME [same filters]. "
+                      "--limit/--offset only page this display, never truncate a selection.")
     console.print("Structure counts are registered artifacts; --design checks their local files. "
                   "Only ingested data is shown; bindocracy status shows active work.")
     for warning in report["warnings"]:

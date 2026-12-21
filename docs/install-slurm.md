@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a25 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a26 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -21,14 +21,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a25-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a26-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a25-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a26-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -1099,6 +1099,52 @@ selection, coverage is reported as unknown rather than assuming every campaign
 design was requested. The metric table describes recorded metric names and
 replicates; it does not infer entirely absent protocol outputs or certify binding.
 Use `pipeline-results` for ranking one explicitly selected metric/replicate.
+
+### Review a shortlist and score only those candidates
+
+```bash
+# Choose an evaluator/metric from results; names below are examples.
+bindocracy results --source-run r0001 --evaluator r0002 --metric iptm \
+  --replicate 0 --min-score 0.7 --order score-desc
+# --limit and --offset page the display; they never limit a reviewed selection.
+bindocracy results --source-run r0001 --limit 20 --offset 20
+
+# ALL matches are reviewed; the terminal asks before freezing.
+bindocracy results-select shortlist --source-run r0001 \
+  --evaluator r0002 --metric iptm --replicate 0 --min-score 0.7 \
+  --sequences-only --order score-desc
+bindocracy selection-show shortlist
+bindocracy score-run --selection shortlist --scorer geometry --plan-only
+```
+
+Repeat `--source-run`, `--tool`, or `--design` to select several origins or an
+explicit shortlist; each repeated `--hotspot A67` must be present in the source's
+recorded hotspots. `--min-length`/`--max-length` filter sequence length. Scores are
+always scoped to one exact evaluator and replicate. Thresholds are inclusive;
+missing, failed, absent and nonfinite measurements never pass. Score ordering
+does not imply a threshold, and neither scores nor selections validate binding.
+
+`results-select --review-only` saves without prompting. Noninteractive commands
+(including `--json`) **never freeze implicitly**. Inspect with `selection-show`,
+then `selection-freeze NAME --approve REVIEW_DIGEST`; a terminal instead shows
+the review and asks for confirmation, without requiring a digest to be copied.
+This is the **review approval digest**, not a campaign-plan or DesignSet digest.
+
+Selections live under `selections/NAME/`: immutable `review.json` evidence and,
+once approved, a `frozen/` DesignSet manifest, FASTA and integrity receipt.
+Changed selected evidence before approval requires a new review name.
+New candidates cannot expand existing membership. Subsequent score updates do
+not reinterpret a frozen selection, but altered sequences, source provenance or
+damaged selection files prevent reuse. Empty/backbone-only selections cannot be
+frozen; `--sequences-only` explicitly excludes backbone-only candidates.
+
+A reviewed subset can come from ingested partial/failed runs; warnings make this
+different from approving a complete generation batch. Scorers inherit the
+producing target/hotspots, not today's edited campaign settings. Mixed target or
+hotspot contexts must be reviewed/scored separately. `score-run --selection`
+uses the normal editable scorer, resource settings and plan/approval path;
+`--plan-only` never submits jobs. Full-run and pipeline scoring remain available.
+Inspection is a CLI workflow; the setup TUI still manages installations.
 
 `status` and `pipeline-status` distinguish requested tasks from Slurm jobs, queued
 and active workers from CPU controllers, and successful task outputs from pending

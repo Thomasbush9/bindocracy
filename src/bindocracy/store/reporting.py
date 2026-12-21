@@ -197,49 +197,13 @@ def _result_scope(source_id, design_id, *, alias="d"):
     return " AND ".join(clauses) or "TRUE", parameters
 
 
-def result_design_id(connection, prefix: str, source_id: str | None) -> str:
-    where, parameters = _result_scope(source_id, None)
-    matches = connection.execute(
-        f"SELECT d.design_id FROM designs d WHERE {where} "
-        "AND starts_with(d.design_id, ?) ORDER BY d.design_id LIMIT 2",
-        [*parameters, prefix],
-    ).fetchall()
-    if len(matches) != 1:
-        raise ValueError(f"Design {prefix!r} must match one exact ID or unique prefix in this selection")
-    return matches[0][0]
+def result_coverage(connection, run_id, requested, *, source_id=None, design_id=None, query=None):
+    if query is None:
+        where, parameters = _result_scope(source_id, design_id)
+    else:
+        from bindocracy.store.inspection import scope_sql
 
-
-def result_candidates(connection, *, source_id=None, design_id=None, limit=20):
-    where, parameters = _result_scope(source_id, design_id)
-    count = connection.execute(
-        f"SELECT count(*) FROM designs d WHERE {where}", parameters,
-    ).fetchone()[0]
-    selected = rows(connection, f"""
-        WITH selected AS (
-            SELECT d.* FROM designs d WHERE {where}
-            ORDER BY d.run_id, d.native_id, d.design_id LIMIT ?
-        ), structures AS (
-            SELECT a.design_id, count(*) AS n FROM artifacts a
-            JOIN selected s USING (design_id) WHERE {_STRUCTURE} GROUP BY a.design_id
-        ), measured AS (
-            SELECT m.design_id, count(*) AS n FROM metrics m
-            JOIN selected s USING (design_id)
-            WHERE m.status = 'ok' AND m.value IS NOT NULL AND isfinite(m.value)
-            GROUP BY m.design_id
-        )
-        SELECT s.design_id, s.run_id, r.name AS run_name, r.tool, s.native_id,
-               s.parent_design_id, s.candidate_type, s.length, s.status,
-               {"s.sequence" if design_id else "NULL::VARCHAR AS sequence"},
-               coalesce(a.n, 0) AS n_structures, coalesce(m.n, 0) AS n_valid
-        FROM selected s JOIN runs r ON r.run_id = s.run_id
-        LEFT JOIN structures a USING (design_id) LEFT JOIN measured m USING (design_id)
-        ORDER BY s.run_id, s.native_id, s.design_id
-    """, [*parameters, limit])
-    return count, selected
-
-
-def result_coverage(connection, run_id, requested, *, source_id=None, design_id=None):
-    where, parameters = _result_scope(source_id, design_id)
+        where, parameters = scope_sql(query)
     expected = None
     if requested is not None:
         known = connection.execute(

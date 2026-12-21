@@ -113,13 +113,15 @@ siblings' scores or mark dependent stages complete.
   geometry and ranking in the same campaign DB. Source builds, other model
   combinations and standalone GPU machines require separate qualification.
 
-- [ ] **U1 — Readable campaign results and selection.** Show generation and scoring
+- [x] **U1 — Readable campaign results and selection.** Show generation and scoring
   coverage, missing/failed measurements, origin, hotspot, structures and lineage
   without asking users to read raw JSON or write SQL. Let users freeze a reviewed
   candidate selection for further work. Make status distinguish queued workers,
   active workers, controllers, ingestion and the phase barrier.
-  Read-only `results` browsing and explicit execution phases are implemented;
-  the joined browse → review → freeze-selection workflow remains open.
+  Read-only filtered `results`, explicit execution phases and the CLI
+  browse → review → freeze-selection workflow are implemented. Named immutable
+  selections feed `score-run --selection` through the existing scorer/launch
+  path; installation remains the setup TUI's responsibility.
 
 - [ ] **O1 — First-class optimization rounds.** Build on the existing optimizer
   contract: selected database candidates → Mosaic refinement → child designs

@@ -139,12 +139,14 @@ siblings' scores or mark dependent stages complete.
   provides an MSA page for linking, validating and saving these settings.
   A catalog installer and a container build recipe remain separate work.
 
-- [ ] **I1 — Installer resource defaults and GPU qualification.** Make build
-  resource recommendations tool-specific, surface the actual failure cause
-  rather than the allocation banner, and offer a separate approved GPU test
-  after a CPU container build. Distinguish installed, file-validated and
-  GPU-qualified states. Recheck the default TUI path, not only installs with
-  manually increased build memory.
+- [x] **I1 — Installer defaults and opt-in GPU runtime readiness.** Tool-specific
+  build recommendations are shared by CLI and TUI and remain separate from
+  acquisition identity. Failures surface the worker/log cause, not just an
+  allocation banner. `tools-test` and the TUI offer a separately approved,
+  bounded Slurm GPU arithmetic check after linking or building. The inventory
+  separates registration/file validation from current, failed and stale GPU
+  receipts. This checks runtime arithmetic only, not model inference, weights
+  compatibility, custom kernels or end-to-end scientific qualification.
 
 **Integration ownership:** settle the round state, admission and frozen-selection
 contracts before parallel implementation. G1 owns shared execution changes;

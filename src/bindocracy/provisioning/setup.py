@@ -195,9 +195,10 @@ def setup_tools(project_path: Path, *, links: list[str] | None = None,
                 settings: list[str] | None = None, interactive: bool = False,
                 accept_license: bool = False, allow_build: bool = False,
                 builder: str = "singularity", fakeroot: bool = False,
-                build_cpus: int = 8, build_memory_gb: int = 16,
-                build_walltime: str = "02:00:00") -> list[dict]:
+                build_cpus: int | None = None, build_memory_gb: int | None = None,
+                build_walltime: str | None = None) -> list[dict]:
     from .cli import _pairs, _recipe
+    from .resources import build_resources
 
     actions = [(value, True) for value in links or []] + [(value, False) for value in installs or []]
     if (assets or settings) and len(actions) != 1:
@@ -283,10 +284,14 @@ def setup_tools(project_path: Path, *, links: list[str] | None = None,
                         selected_root = Path(_prompt("Installation directory",
                                                      default=str(installation_root(project, root))))
                         continue
+                    resources = build_resources(recipe, cpus=build_cpus, memory_gb=build_memory_gb,
+                                                walltime=build_walltime)
                     if interactive:
                         _summary(recipe, project_path, link=link, root=selected_root, assets=local, settings=text,
-                                 builder=builder, fakeroot=use_fakeroot, build_cpus=build_cpus,
-                                 build_memory_gb=build_memory_gb, build_walltime=build_walltime)
+                                 builder=builder, fakeroot=use_fakeroot, build_cpus=resources.cpus,
+                                 build_memory_gb=resources.memory_gb, build_walltime=resources.walltime)
+                        if not link and any(asset.type == "build" for asset in recipe.assets):
+                            typer.echo(resources.note)
                         approval = ("Approve registration of these existing assets?" if link
                                     else "Approve installation and registration?")
                         if not typer.confirm(approval, default=False):
@@ -302,6 +307,7 @@ def setup_tools(project_path: Path, *, links: list[str] | None = None,
                     if interactive:
                         Console(markup=False).print(f"Registered {recipe.tool}: paths validated; GPU execution not tested.",
                                                     style="green")
+                        typer.echo(f"Optional: bindocracy tools-test {recipe.tool} (preview; --approve submits).")
                     break
             except typer.Abort:
                 typer.echo("Cancelled; no further tools registered.")

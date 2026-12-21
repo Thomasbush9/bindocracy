@@ -8,6 +8,7 @@ from bindocracy.onboarding.project import load_project
 
 from .discovery import discover_assets, resolve_bundled_assets
 from .install import provision
+from .resources import build_resources as resolve_build_resources
 from .schema import Recipe
 
 
@@ -17,8 +18,8 @@ def install_recipe(recipe: Recipe, *, project_path: Path | None,
                    link_only: bool = False, accept_license: bool = False,
                    allow_build: bool = False, builder: str = "singularity",
                    fakeroot: bool = False, local_build: bool = False,
-                   build_cpus: int = 8, build_memory_gb: int = 16,
-                   build_walltime: str = "02:00:00", replace: bool = False) -> dict:
+                   build_cpus: int | None = None, build_memory_gb: int | None = None,
+                   build_walltime: str | None = None, replace: bool = False) -> dict:
     """Validate/resolve inputs once; approved source builds allocate CPU resources."""
     project, config = load_project(project_path, validate_installation=False)
     inherited = {}
@@ -30,6 +31,8 @@ def install_recipe(recipe: Recipe, *, project_path: Path | None,
                                           project.tools.get(recipe.tool, {}))
     settings = {**inherited, **text_settings}
     building = not link_only and any(asset.type == "build" for asset in recipe.assets)
+    resources = resolve_build_resources(recipe, cpus=build_cpus, memory_gb=build_memory_gb,
+                                        walltime=build_walltime)
     if recipe.license.acceptance_required and not accept_license:
         raise ValueError(f"License acceptance required: {recipe.license.name} ({recipe.license.url}); "
                          "review the terms and pass --accept-license. Acceptance does not grant access.")
@@ -41,7 +44,7 @@ def install_recipe(recipe: Recipe, *, project_path: Path | None,
         result = install_on_compute(
             recipe, project_path=config, local_assets=local_assets, text_settings=settings,
             root=root, accept_license=accept_license, builder=builder, fakeroot=fakeroot,
-            build_cpus=build_cpus, build_memory_gb=build_memory_gb, build_walltime=build_walltime,
+            build_cpus=resources.cpus, build_memory_gb=resources.memory_gb, build_walltime=resources.walltime,
             replace=replace,
         )
     else:

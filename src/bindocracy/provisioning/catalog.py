@@ -20,14 +20,17 @@ from bindocracy.onboarding.project import find_project, load_project, validate_t
 from bindocracy.onboarding.templates import runtime_fields
 from bindocracy.tools import registered_tools
 
+from .readiness import SCOPE
+from .readiness import report as readiness_report
+from .resources import build_resources
 from .schema import Recipe
 
 _NOTE = (
-    "Available means a recipe or adapter is listed, not installed. Registered valid means "
-    "declared paths and SIF headers passed local checks, not GPU qualification. "
+    "Available means listed, not installed. Files valid means registered paths and SIF headers passed checks. "
+    "GPU runtime OK means an explicit arithmetic test passed for this installation and cluster, not model inference. "
     "A registered runtime is not matched to any particular recipe. "
     "Requirements are unknown unless an explicitly tested profile is recorded; "
-    "tested profiles are not minimums. No downloads, hashing, recursive scans or execution."
+    "tested profiles are not minimums. Browsing performs no downloads, asset hashing, recursive scans or execution."
 )
 
 
@@ -59,6 +62,7 @@ def _recipe_info(recipe_id: str, metadata: dict) -> dict:
         "link_only": capabilities == ["local"],
         "license": recipe.license.model_dump(mode="json"),
         "runtime_qualified": False,
+        "build_resources": build_resources(recipe).model_dump() if "build" in capabilities else None,
         "assets": [asset.model_dump(mode="json") for asset in recipe.assets],
         "bindings": recipe.model_dump(mode="json")["bindings"],
         "settings": recipe.settings,
@@ -102,6 +106,7 @@ def catalog_report(project_path: Path | None = None) -> dict:
         settings = project.tools[name] if configured else {}
         issues = validate_tool_settings(name, settings) if configured else []
         recipe_ids = [recipe["id"] for recipe in recipes if recipe["tool"] == name]
+        readiness = readiness_report(name, project, config, paths_valid=not issues if configured else None)
         tools.append({
             "id": name,
             "category": presentation["category"],
@@ -109,12 +114,14 @@ def catalog_report(project_path: Path | None = None) -> dict:
             "description": presentation["description"],
             "recipe_ids": recipe_ids,
             "installable": bool(recipe_ids),
-            "status": ("invalid" if issues else "registered valid") if configured else "available",
+            "status": readiness["label"],
+            "readiness": readiness,
             "configured": configured,
             "paths_valid": not issues if configured else None,
             "issues": issues,
             "settings": settings,
-            "runtime_qualified": False,
+            "runtime_qualified": readiness["runtime_qualified"],
+            "model_inference_qualified": False,
             "requirements": presentation.get("requirements", metadata["requirements"]),
             "repository_url": presentation.get("repository_url"),
             "documentation_url": presentation.get("documentation_url"),
@@ -158,7 +165,7 @@ def render_catalog(report: dict) -> str:
     console.print(f"Project: {report['project'] or 'none — browsing without a project'}", soft_wrap=True)
     console.print(f"Bundled adapters: Bindocracy {report['adapter_compatibility']['bindocracy_version']}")
     table = Table(box=None, padding=(0, 1), collapse_padding=True)
-    for heading in ("#", "Category", "Tool ID", "Registration", "Acquisition"):
+    for heading in ("#", "Category", "Tool ID", "Readiness", "Acquisition"):
         table.add_column(heading, no_wrap=True)
     category = None
     for number, tool in enumerate(report["tools"], 1):
@@ -168,8 +175,10 @@ def render_catalog(report: dict) -> str:
         if group and category is not None:
             table.add_section()
         category = tool["category"]
-        state = Text(tool["status"], style={"invalid": "red", "registered valid": "green"}.get(
-            tool["status"], "cyan"))
+        state = Text(tool["status"], style={"invalid": "red", "files valid": "cyan",
+                                           "GPU runtime OK": "green", "GPU failed": "red",
+                                           "GPU test stale": "yellow", "GPU pending": "yellow",
+                                           "GPU cancelled": "yellow"}.get(tool["status"], "cyan"))
         table.add_row(str(number), group, tool["id"], state,
                       ", ".join(methods) if methods else "adapter only")
     console.print(table)
@@ -189,7 +198,13 @@ def render_tool_details(report: dict, tool_id: str) -> str:
     console, stream = _console()
     console.print(f"{tool['display_name']} [{tool_id}]", style="bold cyan", soft_wrap=True)
     console.print(tool["description"], soft_wrap=True)
-    console.print(f"Registration: {tool['status']}; GPU execution not tested.", soft_wrap=True)
+    console.print(f"Readiness: {tool['status']}. {tool['readiness']['message']}", soft_wrap=True)
+    console.print(SCOPE, soft_wrap=True)
+    if tool["readiness"]["receipt"]:
+        console.print(f"GPU receipt: {tool['readiness']['receipt']}", soft_wrap=True)
+    if tool["paths_valid"]:
+        console.print(f"Optional test: bindocracy tools-test {tool_id} (preview; --approve submits).",
+                      soft_wrap=True)
     console.print("Static path/header checks do not establish image/model compatibility.", soft_wrap=True)
 
     def settings_lines(settings: dict, prefix: str = "") -> None:
@@ -226,6 +241,10 @@ def render_tool_details(report: dict, tool_id: str) -> str:
         console.print(f"License{approval}: {license_info['name']} — {license_info['url']}", soft_wrap=True)
         if "build" in recipe["install_methods"]:
             console.print("Build executes trusted code and requires explicit approval.", soft_wrap=True)
+            resources = recipe["build_resources"]
+            console.print(f"Recommended build allocation: {resources['cpus']} CPUs, "
+                          f"{resources['memory_gb']} GiB, {resources['walltime']}. {resources['note']}",
+                          soft_wrap=True)
         for asset in recipe.get("assets", []):
             locations = ", ".join(asset.get("locations", [])) or asset.get("path", "explicit path")
             console.print(f"Required asset {asset['id']}: {asset['kind']}, {asset['type']}; {locations}",

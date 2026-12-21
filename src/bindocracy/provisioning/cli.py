@@ -95,8 +95,8 @@ def _execute(recipe: str, project: Path | None, asset: list[str] | None, setting
              root: Path | None, accept_license: bool, *, link_only: bool = False,
              allow_build: bool = False, builder: str = "singularity", fakeroot: bool = False,
              local_build: bool = False, directory: Path | None = None,
-             build_cpus: int = 8, build_memory_gb: int = 16,
-             build_walltime: str = "02:00:00", replace: bool = False) -> None:
+             build_cpus: int | None = None, build_memory_gb: int | None = None,
+             build_walltime: str | None = None, replace: bool = False) -> None:
     try:
         selected = _recipe(recipe)
         supplied = {key: Path(value) for key, value in _pairs(asset).items()}
@@ -108,7 +108,9 @@ def _execute(recipe: str, project: Path | None, asset: list[str] | None, setting
                                 build_walltime=build_walltime, replace=replace)
         emit(result, text=f"Registered {result['tool']} in {result['project']} ({result['mode']}).\n"
                           f"License: {result['license']['name']} — {result['license']['url']}\n"
-                          + result["qualification"])
+                          + result["qualification"]
+                          + f"\nOptional GPU-runtime test: bindocracy tools-test {result['tool']} "
+                            "(preview only; --approve submits). Model inference remains untested.")
     except (OSError, HTTPException, ValueError, subprocess.SubprocessError) as error:
         fail(error)
 
@@ -122,9 +124,9 @@ def tools_install(
     local_build: Annotated[bool, typer.Option("--local-build", help="Explicitly authorize this non-Slurm build machine, together with --allow-build. Permission is not isolation; this does not enable local campaign execution.")] = False,
     builder: Annotated[str, typer.Option("--builder", help="singularity (default) or apptainer.")] = "singularity",
     fakeroot: Annotated[bool, typer.Option("--fakeroot", help="Pass --fakeroot to the explicitly approved container build.")] = False,
-    build_cpus: Annotated[int, typer.Option(min=1, help="CPUs for the managed build allocation.")] = 8,
-    build_memory_gb: Annotated[int, typer.Option(min=1, help="RAM in GiB for the managed build allocation.")] = 16,
-    build_walltime: Annotated[str, typer.Option(help="Time limit for the managed build allocation.")] = "02:00:00",
+    build_cpus: Annotated[int | None, typer.Option(min=1, help="Build CPUs; default: recipe recommendation.")] = None,
+    build_memory_gb: Annotated[int | None, typer.Option(min=1, help="Build RAM in GiB; default: recipe recommendation.")] = None,
+    build_walltime: Annotated[str | None, typer.Option(help="Build time limit; default: recipe recommendation.")] = None,
 ) -> None:
     """Verify assets, then register; replacing tool settings requires explicit approval.
 

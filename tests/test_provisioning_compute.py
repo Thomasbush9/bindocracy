@@ -222,6 +222,17 @@ def test_submission_failure_retains_request_without_local_provisioning(
     assert not provisioning and project.read_bytes() == before
 
 
+def test_missing_worker_result_includes_actual_build_log(project, recipe, monkeypatch):
+    def run(command, **kwargs):
+        request, _ = request_arguments(command)
+        request.with_name("build.log").write_text("slurmstepd: error: Detected oom_kill event\n")
+        return subprocess.CompletedProcess(command, 137)
+
+    monkeypatch.setattr(compute.subprocess, "run", run)
+    with pytest.raises(ValueError, match="Detected oom_kill event"):
+        invoke(recipe, project)
+
+
 @pytest.mark.parametrize("failure", [ValueError("build failed"), subprocess.CalledProcessError(9, ["apptainer", "build"]), KeyboardInterrupt()])
 def test_worker_failure_is_structured_and_never_registers(project, recipe, monkeypatch, failure):
     def build(*args, **kwargs):

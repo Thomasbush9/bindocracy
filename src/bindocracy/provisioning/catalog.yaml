@@ -13,6 +13,7 @@ requirements:
 tools:
   rfd4_proteina:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     display_name: RFD4-Proteina
     description: Generate binder structures with RFD4-Proteina.
     repository_url: https://github.com/RosettaCommons/RFD4-Proteina
@@ -30,71 +31,83 @@ tools:
   scorer:
     category: Scoring
     display_name: Structure scorer (Mosaic)
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     description: Install Boltz2 with weights. Model weights downloads also cover Boltz1, AF2, ESMFold2, Protenix and Promera; these backends still require a compatible linked Mosaic image.
     repository_url: https://github.com/Thomasbush9/mosaic
     documentation_url: https://github.com/jwohlwend/boltz#readme
   chai1:
     category: Scoring
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     display_name: Chai-1
     description: Predict and score biomolecular complexes with Chai-1.
     repository_url: https://github.com/chaidiscovery/chai-lab
     documentation_url: https://github.com/chaidiscovery/chai-lab#readme
   af3:
     category: Scoring
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     display_name: AlphaFold 3
     repository_url: https://github.com/google-deepmind/alphafold3
     documentation_url: https://github.com/google-deepmind/alphafold3#readme
     description: Predict complexes with AlphaFold 3; model weights require separate authorization.
   of3_upstream:
     category: Scoring
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     display_name: OpenFold 3
     repository_url: https://github.com/aqlaboratory/openfold-3
     documentation_url: https://github.com/aqlaboratory/openfold-3#readme
     description: Predict complexes with the pinned upstream OpenFold 3 preview2 runtime.
   bindcraft2:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     display_name: BindCraft 2
     repository_url: https://github.com/PacesaLab/BindCraft2
     documentation_url: https://github.com/PacesaLab/BindCraft2#readme
     description: Design binders with BindCraft 2 and its CUDA 13 model runtime.
   boltzgen:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 64, walltime: "08:00:00"}
     display_name: BoltzGen
     repository_url: https://github.com/HannesStark/boltzgen
     documentation_url: https://github.com/HannesStark/boltzgen#readme
     description: Generate and evaluate binders with BoltzGen.
   freebindcraft:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     display_name: FreeBindCraft
     repository_url: https://github.com/cytokineking/FreeBindCraft
     documentation_url: https://github.com/cytokineking/FreeBindCraft#readme
     description: Design binders with the open-source FreeBindCraft workflow.
   genie3:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     display_name: Genie 3
     repository_url: https://github.com/aqlaboratory/genie3
     documentation_url: https://github.com/aqlaboratory/genie3#readme
     description: Generate binders with Genie 3 and GPU-enabled AlphaFold 2 validation.
   mosaic:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 32, walltime: "04:00:00"}
     display_name: Mosaic
     repository_url: https://github.com/Thomasbush9/mosaic
     documentation_url: https://github.com/Thomasbush9/mosaic#readme
     description: Design binders with Mosaic Boltz2, ProteinMPNN and sequence optimization; scoring has its own recipe.
   protein_hunter:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 64, walltime: "08:00:00"}
     display_name: Protein Hunter
     repository_url: https://github.com/yehlincho/Protein-Hunter
     documentation_url: https://github.com/yehlincho/Protein-Hunter#readme
     description: Design binders with Protein-Hunter's Boltz and Chai workflow.
   proteina_complexa:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 64, walltime: "08:00:00"}
     display_name: Proteina Complexa
     repository_url: https://github.com/NVIDIA-BioNeMo/Proteina-Complexa
     documentation_url: https://github.com/NVIDIA-BioNeMo/Proteina-Complexa#readme
     description: Generate binder complexes with NVIDIA Proteina-Complexa.
   pxdesign:
     category: Generation
+    build_resources: {cpus: 8, memory_gb: 64, walltime: "08:00:00"}
     display_name: PXDesign
     repository_url: https://github.com/bytedance/PXDesign
     documentation_url: https://github.com/bytedance/PXDesign#readme

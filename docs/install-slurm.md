@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a24 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a25 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -21,14 +21,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a24-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a25-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a24-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a25-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -81,12 +81,45 @@ The TUI guides you through **Choose tool → Locate/install → Check → Confir
 4. Review the paths, license and build resources. Choose **Register tool** or
    **Install and register**. Required license/build approvals appear here only.
 5. The confirmation names the project where the registration was saved.
-   Choose **Add another tool** or **Done**.
+   Optionally choose **GPU test**, review its allocation, check approval and
+   choose **Run GPU test**. This is a separate opt-in step, never part of setup
+   or a CPU build. You can also select an existing tool and choose **GPU test**
+   from the tool list later. Choose **Add another tool** or **Done** to finish.
 
 For RFD4, a `.sif` alone is insufficient: linking also needs its checkpoint
 directory and actual checkpoint revision. A registered project or managed
 installation receipt can supply that provenance automatically; an arbitrary image
 filename cannot. Missing inputs appear in the requirements checklist.
+
+### Readiness and the optional GPU test
+
+`tools-catalog` and the setup TUI distinguish **available**, **files valid** and
+**GPU runtime OK**. Invalid assets, failed/cancelled tests and stale test receipts
+are shown separately. Merely linking or building a container never grants GPU
+readiness.
+
+```bash
+bindocracy tools-test freebindcraft           # review only; no submission
+bindocracy tools-test freebindcraft --approve # explicitly submit one GPU test
+bindocracy tools-catalog freebindcraft-local # inspect readiness and receipt
+```
+
+The test uses the project's GPU account, partition and optional worker QoS:
+**1 GPU, 2 CPUs, 8 GiB, 5 minutes**, with a six-minute client timeout including
+queueing. It performs synchronized Torch/JAX GPU arithmetic inside the registered
+image and checks the result; a visible GPU or successful import is not enough.
+There are no downloads, binder generation, model-weight loading or campaign DB
+writes. Run it from the login node; the command obtains its own Slurm allocation.
+Cancel with Ctrl-C (or **Cancel** in the TUI). No local execution fallback is used.
+
+This qualifies only the tested GPU runtime, not inference, model/weight compatibility,
+custom kernels, memory needed for your target or binder quality. A small campaign
+run is still needed to validate your scientific workflow. Results and logs live in
+`PROJECT/.bindocracy/gpu-tests/TOOL/`. Changing registered settings, input-file
+metadata, GPU account/partition/QoS or Bindocracy version makes the result stale;
+a failed retest replaces the old success. Browsing checks bounded metadata, not
+large-image hashes or recursive weight trees. A pending receipt is not success;
+repeat an interrupted test.
 
 ### Linking a shared image directory
 
@@ -212,6 +245,16 @@ selected installation recipes can download weights and build containers;
 Bindocracy submits approved source builds to CPU Slurm resources automatically.
 Re-running setup does not change existing campaigns or target registrations.
 A successful build is not GPU execution qualification.
+
+Build allocations now default to tool-specific planning recommendations, displayed
+before approval in both setup interfaces and in tool details. These are not measured
+minima or guaranteed build durations. Advanced TUI fields and CLI `--build-cpus`,
+`--build-memory-gb`, `--build-walltime` override individual recommendations.
+Custom recipes without a store recommendation retain 8 CPUs, 16 GiB and 2 hours.
+Build resources are separate from campaign worker resources, and changing these
+recommendations does not invalidate existing acquisition receipts. Build failures
+show the worker/log cause, including failures that produced no structured result,
+rather than just repeating the Slurm allocation banner.
 
 The same workflow is available without interactive prompts:
 

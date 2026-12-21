@@ -41,9 +41,9 @@ def setup_command(
     allow_build: Annotated[bool, typer.Option(help="Approve trusted source/container builds on CPU Slurm resources.")] = False,
     builder: Annotated[str, typer.Option(help="Container builder: singularity or apptainer.")] = "singularity",
     fakeroot: Annotated[bool, typer.Option(help="Use the builder's unprivileged --fakeroot mode.")] = False,
-    build_cpus: Annotated[int, typer.Option(min=1, help="CPUs for managed builds.")] = 8,
-    build_memory_gb: Annotated[int, typer.Option(min=1, help="RAM in GiB for managed builds.")] = 16,
-    build_walltime: Annotated[str, typer.Option(help="Time limit for managed builds.")] = "02:00:00",
+    build_cpus: Annotated[int | None, typer.Option(min=1, help="Build CPUs; default: recipe recommendation.")] = None,
+    build_memory_gb: Annotated[int | None, typer.Option(min=1, help="Build RAM in GiB; default: recipe recommendation.")] = None,
+    build_walltime: Annotated[str | None, typer.Option(help="Build time limit; default: recipe recommendation.")] = None,
 ) -> None:
     """Save project defaults, then browse, link or install tools from the store."""
     try:
@@ -64,7 +64,7 @@ def setup_command(
                 raise ValueError("--tui requires an interactive terminal; do not combine it with --json or --non-interactive")
             if (link or install or directory or root or asset or settings or accept_license
                     or allow_build or fakeroot or builder != "singularity"
-                    or build_cpus != 8 or build_memory_gb != 16 or build_walltime != "02:00:00"):
+                    or build_cpus is not None or build_memory_gb is not None or build_walltime is not None):
                 raise ValueError("--tui uses its own tool/asset/build forms; use explicit installation flags without --tui")
             from bindocracy.provisioning.tui import run_setup_tui
 

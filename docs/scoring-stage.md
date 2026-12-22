@@ -316,47 +316,47 @@ task status so the split is visible rather than inferred.
 
 ## 9. Optional target MSA preparation
 
-Run this explicitly **before** loading scoring configs or invoking Snakemake.
-Set `target.msa` in the general YAML to the absolute path to publish. The scorer's
-`model.use_target_msa` still determines whether that run consumes the alignment.
-No search is submitted during config loading, DAG evaluation, or dry-runs.
+Prepare the registered target before creating campaigns. The local search uses
+ProtForge's ColabFold/GPU MMseqs2 invocation, but Bindocracy owns configuration,
+Slurm resources, validation and reuse; no external checkout or sbatch script is
+required.
 
 ```bash
-BINDER_ROOT=/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design
-
-uv run bindocracy target prepare-msa \
-  --general "$BINDER_ROOT/configs/general_config.yaml" \
-  --script "$BINDER_ROOT/mosaic_setup/mosaic/singularity/msa-search.sbatch" \
-  --image /n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/singularity_dev/images/msa.sif \
-  --database /n/holylfs06/LABS/kempner_shared/Everyone/workflow/boltz/mmseq2_db \
-&& uv run snakemake --snakefile workflow/Snakefile \
-  --configfile "$BINDER_ROOT/workflows/scoring_smoke_22.yaml" \
-  --profile workflow/profiles/slurm
+bindocracy msa-setup --container /shared/images/msa.sif \
+  --database /shared/mmseq2_db --cache /shared/msa-cache
+bindocracy target-msa TARGET --dry-run
+bindocracy target-msa TARGET
 ```
 
-The script is Mosaic's existing import of ProtForge's local
-`colabfold_search --gpu 1` invocation. It searches local databases through
-`msa.sif`; it neither needs `mosaic.sif` nor submits sequences to a public server.
+Supply existing paths; sequence databases are never downloaded or modified.
 Only the target receives an MSA; de novo binders remain single-sequence.
+No prediction, generation or scoring job is started by target preparation.
+No search is submitted during config loading, DAG evaluation or dry-runs.
 
-- A matching existing A3M is reused, never overwritten. A wrong-target A3M is
-  rejected. To deliberately rerun a search, choose a new `target.msa` path.
-- A new search uses `sbatch --wait`, one GPU, and the campaign account and
-  partition. Defaults are 8 CPUs, 64 GB, and eight hours; override with
-  `--cpus`, `--memory-gb`, and `--walltime`.
-- The command archives a normalized target FASTA and the imported script in a
-  private `.OUTPUT.a3m-*/` directory beside the destination. Its `search.log`
-  and `preparation.json` retain command, asset paths, submission result, and
-  input/output hashes. Image and database contents are not hashed; version
-  those assets separately.
-- Publication is atomic and exclusive, after successful job completion and
-  query validation. Failed, missing, wrong-target outputs or a target changed
-  during the search are not published. Concurrent invocations share a lock.
-- Inspect the search log for the launcher's query-only alignment warning:
-  a successful search need not find homologs. Query identity is checked; MSA
-  depth and biological quality are not guaranteed.
-- Scoring subsequently records the A3M digest using its existing input
-  manifest and checks it before launch.
+The resulting path is registered for future campaigns. For an existing editable
+campaign/general config, explicitly set `target.msa` to that output before
+planning scoring; frozen runs are not changed. The scorer's
+`model.use_target_msa` determines whether it consumes the alignment, and scoring
+records and verifies its digest through the existing input manifest.
+
+The default uncached search uses one GPU, eight CPUs, 64 GiB and eight hours on
+the project's worker account/partition. `msa-setup` saves resource defaults;
+`target-msa` accepts one-off overrides. It waits for Slurm completion. Inspect
+the retained `search.log` and `preparation.json` for diagnostics, original
+commands, resource settings and asset identities.
+
+Matching outputs and sequence/settings-addressed shared-cache entries are
+reused without a new search. Cache keys use container/database paths, sizes
+and modification times rather than expensive full-database hashes; use
+immutable, versioned assets. Outputs with an incompatible query, changed
+receipt digest or different search settings are refused, not overwritten.
+Choose a new `--output` path when changing settings.
+
+Depth and unique-sequence counts are reported, with an explicit query-only
+warning when no distinct homolog is present. A successful search does not
+guarantee useful homologs or biological quality. See
+[installation: optional target MSA](install-slurm.md#optional-generate-or-reuse-the-target-msa)
+for complete project settings and cache/interrupt limitations.
 
 This does not remove the existing AF2 complex-wrapper restriction:
 `af2` still requires `use_target_msa: false`. The other five configured

@@ -47,14 +47,18 @@ class LaunchIdentity(ConfigModel):
     parent_run_id: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z0-9._-]+$")
     parent_run_ids: list[Annotated[str, Field(min_length=1, pattern=r"^[A-Za-z0-9._-]+$")]] = Field(default_factory=list)
 
+    selection_name: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
     @model_validator(mode="after")
     def exact_parents(self) -> Self:
         if self.parent_run_id is not None and self.parent_run_ids:
             raise ValueError("parent_run_id and parent_run_ids are mutually exclusive")
         if len(set(self.parent_run_ids)) != len(self.parent_run_ids):
             raise ValueError("parent_run_ids must be unique")
-        if self.stage == "design" and (self.parent_run_id is not None or self.parent_run_ids):
-            raise ValueError("Only scoring launches may declare parent runs")
+        if self.stage == "design" and (self.parent_run_id is not None or self.parent_run_ids or self.selection_name):
+            raise ValueError("Only scoring launches may declare parent runs or a selection")
+        if self.selection_name and (self.parent_run_id is not None or self.parent_run_ids):
+            raise ValueError("Use either a reviewed selection or complete parent runs, not both")
         return self
 
 

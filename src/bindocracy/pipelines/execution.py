@@ -377,4 +377,24 @@ def pipeline_status(plan_path: Path, *, scheduler=None, executions: dict | None 
                         if result["state"] not in _STOPPED:
                             result.update(state="BLOCKED", error=str(error))
         result["outstanding"] = any(stage.get("execution_state") in _OUTSTANDING for stage in result["stages"])
+    states = {stage["name"]: stage["state"] for stage in result["stages"]}
+    for stage, definition in zip(result["stages"], plan["pipeline"]["stages"], strict=True):
+        _, dependencies = _dependencies(definition)
+        stage["waiting_for"] = sorted(name for name in dependencies
+                                      if name != "source" and states[name] != "COMPLETED")
+        stage["kind"] = plan["launches"][stage["name"]]["stage"]
+        if stage.get("execution"):
+            stage["phase"] = stage["execution"].get("phase", stage["state"])
+        elif not journal["attempts"]:
+            stage["phase"] = "Prepared pipeline; not submitted"
+        elif stage["waiting_for"]:
+            generators = [name for name in stage["waiting_for"]
+                          if plan["launches"][name]["stage"] == "design"]
+            barrier = "generation and committed database ingestion" if generators else "dependencies"
+            stage["waiting_reason"] = f"Waiting for {barrier}: " + ", ".join(stage["waiting_for"])
+            stage["phase"] = "WAITING_FOR_DEPENDENCIES"
+        elif stage["state"] == "WAITING":
+            stage["phase"] = "Dependency-ready; waiting for controller admission / campaign capacity"
+        else:
+            stage["phase"] = stage["state"]
     return result

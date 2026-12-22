@@ -41,9 +41,9 @@ def setup_command(
     allow_build: Annotated[bool, typer.Option(help="Approve trusted source/container builds on CPU Slurm resources.")] = False,
     builder: Annotated[str, typer.Option(help="Container builder: singularity or apptainer.")] = "singularity",
     fakeroot: Annotated[bool, typer.Option(help="Use the builder's unprivileged --fakeroot mode.")] = False,
-    build_cpus: Annotated[int, typer.Option(min=1, help="CPUs for managed builds.")] = 8,
-    build_memory_gb: Annotated[int, typer.Option(min=1, help="RAM in GiB for managed builds.")] = 16,
-    build_walltime: Annotated[str, typer.Option(help="Time limit for managed builds.")] = "02:00:00",
+    build_cpus: Annotated[int | None, typer.Option(min=1, help="Build CPUs; default: recipe recommendation.")] = None,
+    build_memory_gb: Annotated[int | None, typer.Option(min=1, help="Build RAM in GiB; default: recipe recommendation.")] = None,
+    build_walltime: Annotated[str | None, typer.Option(help="Build time limit; default: recipe recommendation.")] = None,
 ) -> None:
     """Save project defaults, then browse, link or install tools from the store."""
     try:
@@ -64,7 +64,7 @@ def setup_command(
                 raise ValueError("--tui requires an interactive terminal; do not combine it with --json or --non-interactive")
             if (link or install or directory or root or asset or settings or accept_license
                     or allow_build or fakeroot or builder != "singularity"
-                    or build_cpus != 8 or build_memory_gb != 16 or build_walltime != "02:00:00"):
+                    or build_cpus is not None or build_memory_gb is not None or build_walltime is not None):
                 raise ValueError("--tui uses its own tool/asset/build forms; use explicit installation flags without --tui")
             from bindocracy.provisioning.tui import run_setup_tui
 
@@ -132,7 +132,7 @@ def target_add_command(
     name: Annotated[str, typer.Argument(help="Unique target name within this project.")],
     directory: Annotated[Path, typer.Option(help="Directory holding target structures, FASTA and optional MSA.")],
     project: ProjectOption = None,
-    structure: Annotated[Path | None, typer.Option(help="Explicit structure, relative to the target directory or absolute.")] = None,
+    structure: Annotated[list[Path] | None, typer.Option(help="Explicit structure; repeat for CIF and PDB. Paths are relative to the target directory or absolute.")] = None,
     fasta: Annotated[Path | None, typer.Option(help="Explicit FASTA; otherwise discover or derive it from structure.")] = None,
     chain: Annotated[str | None, typer.Option(help="Target chain; required when structure chains are ambiguous.")] = None,
     hotspots: Annotated[str | None, typer.Option(help="Comma-separated author residue IDs; empty means no hotspots.")] = None,
@@ -143,7 +143,7 @@ def target_add_command(
         settings, _ = load_project(project, validate_installation=False)
         selected = None if hotspots is None else tuple(value.strip() for value in hotspots.split(",") if value.strip())
         manifest = add_target(
-            settings, name, directory, structure=structure, fasta=fasta, chain=chain,
+            settings, name, directory, structure=tuple(structure) if structure else None, fasta=fasta, chain=chain,
             hotspots=selected, interactive=can_prompt() and not non_interactive,
         )
     except (OSError, ValueError, KeyError, yaml.YAMLError) as error:

@@ -46,7 +46,7 @@ def test_no_project_catalog_has_readable_numbered_choices(tmp_path, monkeypatch)
     assert "browsing without a project" in text
     assert "Generation" in text and "Scoring" in text
     assert "\x1b[" not in text
-    assert "Registration" in text and "Acquisition" in text
+    assert "Readiness" in text and "Acquisition" in text
     for number, row in enumerate(report["tools"], 1):
         line = next(line for line in text.splitlines()
                     if line.split() and line.split()[0] == str(number))
@@ -104,7 +104,7 @@ def test_registered_runtime_is_not_claimed_as_a_recipe_installation(project, tmp
     tool = next(row for row in report["tools"] if row["id"] == "chai1")
     text = render_catalog(report)
 
-    assert tool["status"] == "registered valid"
+    assert tool["status"] == "files valid"
     assert tool["paths_valid"] is True and tool["issues"] == []
     assert tool["settings"]["runtime"]["container"] == str(image)
     assert tool["runtime_qualified"] is False

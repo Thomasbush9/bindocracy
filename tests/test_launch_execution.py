@@ -364,8 +364,8 @@ def test_scoring_refuses_unfinished_source_without_publishing_execution(campaign
 @pytest.mark.parametrize("answer,submitted", [("\n", False), ("y\n", True)])
 def test_interactive_launch_reviews_exact_plan_before_approval(campaign, monkeypatch, answer, submitted):
     monkeypatch.setattr(launch_cli, "can_prompt", lambda: True)
-    monkeypatch.setattr(launch_cli, "_prepare_on_compute", lambda directory, name, source_run:
-                        prepare_launch(directory, name, source_run=source_run))
+    monkeypatch.setattr(launch_cli, "_prepare_on_compute", lambda directory, name, source_run, selection_name=None:
+                        prepare_launch(directory, name, source_run=source_run, selection_name=selection_name))
     calls = []
     def submit(directory, run_id, approve):
         plan = load_plan(directory / "runs" / run_id / "plan/plan.json")

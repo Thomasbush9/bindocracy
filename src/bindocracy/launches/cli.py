@@ -78,24 +78,26 @@ def launch_check(
     name: Annotated[str, typer.Argument(help="Launch configuration name.")],
     directory: Annotated[Path, typer.Option()] = Path("."),
     source_run: Annotated[str | None, typer.Option(help="Completed design run for a scoring configuration.")] = None,
+    selection_name: Annotated[str | None, typer.Option("--selection", help="Frozen reviewed selection instead of a complete source run.")] = None,
 ) -> None:
     """Validate current target, generated native inputs and worker resources locally."""
     try:
-        result = check_launch(directory, name, source_run=source_run)
+        result = check_launch(directory, name, source_run=source_run, selection_name=selection_name)
     except _ERRORS as error:
         fail(error, code="launch_validation_error")
     emit(result, text=_check_text(result))
 
 
-def _prepare_on_compute(directory: Path, name: str, source_run: str | None) -> dict:
+def _prepare_on_compute(directory: Path, name: str, source_run: str | None,
+                        selection_name: str | None = None) -> dict:
     campaign, root = load_campaign(directory)
     launch = load_launch(root, name)
     if os.environ.get("SLURM_JOB_ID"):
-        return prepare_launch(root, name, source_run=source_run)
+        return prepare_launch(root, name, source_run=source_run, selection_name=selection_name)
     # Generator preflight is read-only and needs no database. Catch invalid
     # authoring before requesting even the small planning allocation.
     if launch.stage == "design":
-        check_launch(root, name, source_run=source_run)
+        check_launch(root, name, source_run=source_run, selection_name=selection_name)
     controller = campaign.site.controller
     if controller.gpus:
         raise ValueError("Compute planning requires a CPU controller in campaign.yaml.")
@@ -111,6 +113,7 @@ def _prepare_on_compute(directory: Path, name: str, source_run: str | None) -> d
         *([f"--constraint={controller.constraint}"] if controller.constraint else []),
         str(cli), "--json", "launch-plan", name, "--directory", str(root),
         *(["--source-run", source_run] if source_run else []),
+        *(["--selection", selection_name] if selection_name else []),
     ], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
         env={key: value for key, value in os.environ.items()
              if not key.startswith(("SRUN_", "SBATCH_"))})
@@ -139,12 +142,13 @@ def launch_plan(
     name: Annotated[str, typer.Argument(help="Launch configuration name.")],
     directory: Annotated[Path, typer.Option()] = Path("."),
     source_run: Annotated[str | None, typer.Option()] = None,
+    selection_name: Annotated[str | None, typer.Option("--selection", help="Frozen reviewed selection for scoring.")] = None,
     on_compute: Annotated[bool, typer.Option(help="Use the inherited CPU controller partition for preparation.")] = False,
 ) -> None:
     """Freeze a new run without submitting target jobs. Agents use the returned digest."""
     try:
         prepare = _prepare_on_compute if on_compute else prepare_launch
-        result = prepare(directory, name, source_run=source_run)
+        result = prepare(directory, name, source_run=source_run, selection_name=selection_name)
     except _ERRORS as error:
         fail(error, code="launch_plan_error")
     emit(result, text=(
@@ -168,11 +172,12 @@ def launch_submit(
     emit(result, text=f"Run {run_id}: {result['state']}\nInspect: bindocracy status")
 
 
-def _interactive_run(directory: Path, name: str, source_run: str | None = None) -> None:
+def _interactive_run(directory: Path, name: str, source_run: str | None = None,
+                     selection_name: str | None = None) -> None:
     if not can_prompt():
         fail("Interactive launch requires a terminal. Use launch-plan, then launch-submit --approve for automation.")
     try:
-        result = _prepare_on_compute(directory, name, source_run)
+        result = _prepare_on_compute(directory, name, source_run, selection_name=selection_name)
         plan = load_plan(result["plan"])
         typer.echo(f"Prepared {result['run_id']} — {result['tool']}/{result['config']} ({result['stage']})")
         typer.echo(workload_summary(plan))
@@ -263,14 +268,19 @@ def run_command(
 
 
 def score_run(
-    source_run: Annotated[str, typer.Argument(help="Completed design run to score.")],
     scorer: Annotated[str, typer.Option(help="Existing evaluator launch or named project scorer preset.")],
+    source_run: Annotated[str | None, typer.Argument(help="Completed design run; omit when using --selection.")] = None,
+    selection_name: Annotated[str | None, typer.Option("--selection", help="Exact frozen reviewed candidates, never the whole source run.")] = None,
     directory: Annotated[Path, typer.Option()] = Path("."),
     plan_only: Annotated[bool, typer.Option(help="Freeze scoring inputs without prompting/submitting.")] = False,
     author_only: Annotated[bool, typer.Option(help="Materialize editable launch only; no assets or completed source needed.")] = False,
 ) -> None:
-    """Score one exact design run using an editable launch or named project preset."""
+    """Score a complete design run or a frozen reviewed selection."""
     try:
+        if source_run is not None and selection_name is not None:
+            raise ValueError("Choose a source run or --selection, not both.")
+        if not author_only and source_run is None and selection_name is None:
+            raise ValueError("Specify a completed source run or --selection NAME.")
         if author_only and plan_only:
             raise ValueError("Choose --author-only or --plan-only, not both.")
         authored = materialize_scorer(directory, scorer)
@@ -286,17 +296,17 @@ def score_run(
         ))
     elif plan_only:
         try:
-            result = prepare_launch(directory, scorer, source_run=source_run)
+            result = prepare_launch(directory, scorer, source_run=source_run, selection_name=selection_name)
         except _ERRORS as error:
             fail(error, code="launch_plan_error")
         emit({**result, "scorer_config": authored}, text=(
             f"Scorer configuration: {authored['config']}\n"
-            f"Prepared {result['run_id']} from {source_run}\nPlan: {result['plan']}\n"
+            f"Prepared {result['run_id']} from {source_run or 'selection ' + selection_name}\nPlan: {result['plan']}\n"
             f"Approval digest: {result['digest']}\nNothing submitted.\n"
             f"Submit: bindocracy launch-submit {result['run_id']} --approve {result['digest']}"
         ))
     else:
-        _interactive_run(directory, scorer, source_run)
+        _interactive_run(directory, scorer, source_run, selection_name=selection_name)
 
 
 def status_command(

@@ -32,12 +32,15 @@ from textual.widgets import (
 from bindocracy.onboarding import project as project_api
 from bindocracy.onboarding.project import Project
 from bindocracy.onboarding.templates import lookup, runtime_fields
+from bindocracy.runs.msa import MsaConfig
 
 from .catalog import _requirements_text, catalog_report
 from .cli import _recipe, _recipes
 from .discovery import AssetDiscoveryError, discover_assets
+from .gpu_test import describe_plan, gpu_test_plan, plan_digest
 from .install import _check_asset, _linked_directory, _merge_missing, _put
 from .layout import installation_root, managed_content
+from .resources import build_resources
 from .schema import DirectoryBinding, Recipe
 from .setup import _prepare_inputs
 from .weights import weight_bundles, weight_status
@@ -55,6 +58,18 @@ _PROJECT_FIELDS = (
     ("site.controller.walltime", "controller-walltime", "Controller walltime", str),
     ("site.max_workers", "max-workers", "Maximum workers", int),
     ("site.max_total_gpus", "max-gpus", "Maximum total GPUs", int),
+)
+
+
+_MSA_FIELDS = (
+    ("container", "msa-container", "Container image (.sif) with GPU ColabFold search"),
+    ("database", "msa-database", "Existing GPU-prepared MMseqs database directory"),
+    ("cache", "msa-cache", "Existing alignment cache directory (not model weights)"),
+    ("resources.cpus", "msa-cpus", "Search CPUs"),
+    ("resources.memory_gb", "msa-memory", "Search RAM (GiB)"),
+    ("resources.walltime", "msa-walltime", "Search walltime (HH:MM:SS)"),
+    ("uniref_db", "msa-uniref", "UniRef database prefix"),
+    ("environment_db", "msa-environment", "Environmental database prefix"),
 )
 
 
@@ -152,8 +167,13 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     }
     #step-title { color: $primary; text-style: bold; height: auto; margin: 0 1; }
     #status { height: auto; max-height: 3; padding: 0 1; }
-    #status.error, #weight-status.error, .field-error { color: $error; }
-    #status.success, #weight-status.success { color: $success; }
+    #status.error, #weight-status.error, #msa-feedback.error, .field-error { color: $error; }
+    #status.success, #weight-status.success, #msa-feedback.success { color: $success; }
+    #msa-form, #gpu-form { height: 1fr; border: round #5c588d; padding: 0 1; }
+    #gpu-preview, #gpu-feedback, #operation-error { height: auto; margin: 1 0; }
+    #operation-error, #gpu-feedback.error { color: $error; }
+    #gpu-feedback.success { color: $success; }
+    #msa-feedback { height: auto; margin: 1 0; }
     #status.warning, #weight-status.warning { color: $warning; }
     #logs { height: 6; }
     #technical { height: auto; max-height: 9; }
@@ -212,6 +232,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self._stop_lock = asyncio.Lock()
         self._closing = False
         self.step = "project"
+        self.gpu_plan: dict | None = None
         self.checked = False
         self._updating_inputs = False
         self._mounting_recipe = False
@@ -281,6 +302,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                             yield Input("16", id="build-memory")
                             yield Label("Build walltime")
                             yield Input("02:00:00", id="build-walltime")
+                            yield Static("", id="build-note", classes="hint", markup=False)
                 with Vertical(id="review", classes="section"):
                     yield Static("", id="preview", markup=False)
                     yield Static("", id="license-terms", markup=False)
@@ -290,6 +312,32 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                     yield Static("", id="tool-info", markup=False)
                     yield Static("", id="definition", markup=False)
                 yield Static("", id="outcome", markup=False)
+                yield Static("", id="operation-error", markup=False)
+            with VerticalScroll(id="gpu-form"):
+                yield Static("", id="gpu-preview", markup=False)
+                yield Checkbox("I approve this one-GPU runtime test", id="gpu-approve")
+                yield Static("", id="gpu-feedback", markup=False)
+            with VerticalScroll(id="msa-form"):
+                yield Static(
+                    "Link existing assets only. Nothing downloaded, built or submitted.",
+                    classes="hint", markup=False)
+                for _, identifier, label in _MSA_FIELDS[:3]:
+                    yield Label(label)
+                    yield Input(id=identifier)
+                yield Static(
+                    "Ask your cluster administrator for the GPU-ready database. "
+                    "New searches need writable cache space; completed alignments can be reused.",
+                    classes="hint", markup=False)
+                with Collapsible(title="Search resources and database options", id="msa-advanced", collapsed=True):
+                    yield Static("", id="msa-cluster", markup=False)
+                    for _, identifier, label in _MSA_FIELDS[3:]:
+                        yield Label(label)
+                        yield Input(id=identifier)
+                    yield Label("Container runtime")
+                    yield Select([(name, name) for name in ("auto", "singularity", "apptainer")],
+                                 value="auto", allow_blank=False, id="msa-runtime")
+                    yield Checkbox("Search environmental sequences too", value=True, id="msa-use-env")
+                yield Static("", id="msa-feedback", markup=False)
             with VerticalScroll(id="weights-form"):
                 yield Label("Model data · no container build or GPU submission")
                 yield Select([(name, name) for name in weight_bundles()],
@@ -316,6 +364,10 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             yield Button("Save project", id="save-project", variant="primary")
             yield Button("Continue", id="choose-tool", variant="primary")
             yield Button("Model weights", id="weights")
+            yield Button("MSA setup", id="msa")
+            yield Button("GPU test", id="gpu-test")
+            yield Button("Run GPU test", id="gpu-run", variant="primary")
+            yield Button("Check and save", id="msa-save", variant="primary")
             yield Button("Download weights", id="weights-download", variant="primary")
             yield Button("Check installation", id="preview-inputs", variant="primary")
             yield Button("Register tool", id="use-existing", variant="primary")
@@ -331,28 +383,37 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                  "configure": "2 · Locate files or choose an installation",
                  "review": "3 · Review and confirm", "running": "Adding tool…",
                  "success": "Tool registered", "weights": "Model weights",
-                 "weights-running": "Downloading model weights…"}[step]
-        if self.recipe and step not in {"project", "browse", "weights", "weights-running"}:
+                 "weights-running": "Downloading model weights…",
+                 "msa": "Target MSA · existing cluster assets",
+                 "msa-running": "Checking MSA assets…",
+                 "gpu": "GPU runtime · review before submission",
+                 "gpu-running": "GPU runtime test · waiting for Slurm"}[step]
+        if self.recipe and step in {"configure", "review", "running", "success"}:
             title += f" — {self.recipe.tool}"
         self.query_one("#step-title", Static).update(title)
         self.query_one("#project-form").display = step == "project"
         self.query_one("#manager").display = step != "project"
         self.query_one("#inventory").display = step == "browse"
-        self.query_one("#tool-form").display = step not in {"project", "browse", "weights", "weights-running"}
+        self.query_one("#tool-form").display = step in {"configure", "review", "running", "success"}
         self.query_one("#weights-form").display = step in {"weights", "weights-running"}
+        self.query_one("#msa-form").display = step in {"msa", "msa-running"}
+        self.query_one("#gpu-form").display = step in {"gpu", "gpu-running"}
         self.query_one("#configure").display = step == "configure"
         self.query_one("#review").display = step in {"review", "running"}
         self.query_one("#outcome").display = step == "success"
         self.query_one("#tool-details").display = step in {"configure", "review"}
         link = self.query_one("#mode", Select).value == "link"
         visible = {
-            "back": step in {"configure", "review", "weights"},
+            "back": step in {"configure", "review", "weights", "msa", "gpu"},
+            "gpu-test": step in {"browse", "success"},
+            "gpu-run": step == "gpu",
             "weights": step == "browse", "weights-download": step == "weights",
+            "msa": step == "browse", "msa-save": step == "msa",
             "save-project": step == "project", "choose-tool": step == "browse",
             "preview-inputs": step == "configure" and self.recipe is not None,
             "use-existing": step == "review" and link,
             "install": step == "review" and not link,
-            "cancel": step in {"running", "weights-running"}, "another": step == "success",
+            "cancel": step in {"running", "weights-running", "msa-running", "gpu-running"}, "another": step == "success",
             "done": step in {"browse", "success"},
         }
         for identifier, show in visible.items():
@@ -395,7 +456,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.query_one("#tool-form").border_title = "┐installation┌"
         self._show_step("project")
         table = self.query_one("#tool-table", DataTable)
-        table.add_columns("Tool", "Static registration")
+        table.add_columns("Tool", "Readiness")
         self._set_busy(True)
         try:
             source, project, values = await asyncio.to_thread(_initial_state, self.config, self.project_dir, self.overrides)
@@ -427,7 +488,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             return
         for identifier in ("project-form", "manager", "save-project", "choose-tool",
                            "back", "preview-inputs", "use-existing", "install", "another",
-                           "weights", "weights-download"):
+                           "weights", "weights-download", "msa", "msa-save", "gpu-test", "gpu-run"):
             self.query_one(f"#{identifier}").disabled = value
         if not value:
             self.query_one("#choose-tool").disabled = self.selected_tool is None
@@ -512,7 +573,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 table.move_cursor(row=index)
                 break
         details = [f"{row['display_name']} ({tool}) — {row['category']}", row["description"],
-                   f"Static registration: {row['status']}", "GPU/runtime qualification: not established by setup."]
+                   f"Readiness: {row['status']}", row["readiness"]["message"]]
         details.extend(row.get("issues", []))
         related = [entry for entry in self.report["recipes"] if entry["tool"] == tool]
         if related:
@@ -527,6 +588,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                    if related else "No supported installation option shipped.")
         self.query_one("#details", Static).update(
             f"{row['display_name']} · {row['status']}\n{row['description']}\n\n{methods}\n"
+            f"{row['readiness']['message']}\n"
             + ("\n".join(details[4:]) if related else ""))
         self.query_one("#tool-info", Static).update("\n".join(details))
         if changed:
@@ -627,6 +689,12 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         discovered_assets = self._discovered_assets
         inherited_text = self._inherited_text
         registered_text = self._registered_text
+        if key != self.recipe_key:
+            resources = build_resources(recipe)
+            for identifier, value in (("build-cpus", resources.cpus), ("build-memory", resources.memory_gb),
+                                      ("build-walltime", resources.walltime)):
+                self.query_one(f"#{identifier}", Input).value = str(value)
+            self.query_one("#build-note", Static).update(resources.note)
         self.recipe, self.recipe_key = recipe, key
         self.checked = False
         self._field_issues.clear()
@@ -989,6 +1057,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             return
         self.cancel_requested = False
         self._set_busy(True)
+        self.query_one("#operation-error", Static).update("")
         self._show_step("running")
         self.operation = asyncio.create_task(self._operate(link=link))
 
@@ -1038,10 +1107,13 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self.completed.append(result)
             self.query_one("#outcome", Static).update(
                 f"Registered {self.recipe.tool}\n\nRequired files validated and saved to:\n{self.project_path}\n\n"
-                "GPU/runtime qualification remains unverified.\nNext: create a campaign and submit a small test run.")
+                "GPU execution is not tested by registration.\nOptional: select GPU test to review and approve "
+                "a small runtime check. Model inference needs a separate campaign test.")
             self._show_step("success")
             self._status(f"Registered {self.recipe.tool}: files validated. GPU execution not tested.", state="success")
         except (OSError, ValueError) as error:
+            self.query_one("#operation-error", Static).update(f"Operation failed\n{error}")
+            self.query_one("#operation-error").scroll_visible()
             self._status(f"Operation failed: {str(error).splitlines()[0]}\n{error}", state="error")
         finally:
             if self.process is not None and self.process.returncode is None:
@@ -1052,6 +1124,163 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             if self.step == "running":
                 self._show_step("configure")
             self._set_busy(False)
+
+    @on(Button.Pressed, "#gpu-test")
+    async def show_gpu_test(self) -> None:
+        if self.busy or self.selected_tool is None or self.project_path is None:
+            return
+        self.gpu_plan = None
+        self.query_one("#gpu-approve", Checkbox).value = False
+        self.query_one("#gpu-feedback", Static).update("")
+        self.query_one("#gpu-feedback").remove_class("error", "success")
+        self._show_step("gpu")
+        self.query_one("#gpu-run").disabled = True
+        try:
+            self.gpu_plan = await asyncio.to_thread(gpu_test_plan, self.selected_tool, self.project_path)
+            self.query_one("#gpu-preview", Static).update(describe_plan(self.gpu_plan))
+            self.query_one("#gpu-run").disabled = False
+            self._status("Nothing submitted. Review resources, approve, then Run GPU test.")
+        except (OSError, ValueError) as error:
+            self.query_one("#gpu-preview", Static).update(str(error))
+            self._status("GPU test unavailable. Fix the selected tool's registration first.", state="warning")
+
+    @on(Button.Pressed, "#gpu-run")
+    def start_gpu_test(self) -> None:
+        if self.busy or self.gpu_plan is None or self.step != "gpu":
+            return
+        if not self.query_one("#gpu-approve", Checkbox).value:
+            self._status("Approval required: check the one-GPU test box first.", state="warning")
+            return
+        self.cancel_requested = False
+        self.query_one("#gpu-feedback", Static).update("")
+        self.query_one("#gpu-feedback").remove_class("error", "success")
+        self._set_busy(True)
+        self._show_step("gpu-running")
+        self.operation = asyncio.create_task(self._operate_gpu_test())
+
+    async def _operate_gpu_test(self) -> None:
+        plan = self.gpu_plan
+        try:
+            # Recheck before invoking the public command; changed resources must
+            # never be silently approved by a stale TUI review.
+            current = await asyncio.to_thread(gpu_test_plan, plan["tool"], self.project_path)
+            if current != plan:
+                raise ValueError("Installation or resources changed; reopen GPU test and review again.")
+            command = [sys.executable, "-m", "bindocracy.cli", "--json", "tools-test", plan["tool"],
+                       "--project", str(self.project_path), "--approve", "--expected-plan", plan_digest(plan)]
+            self._status("GPU test submitted; waiting for Slurm. Cancel stops this owned test.")
+            result = await self._run_command(command)
+            if result is None:
+                self.query_one("#gpu-feedback", Static).update("Cancelled. No successful test reported.")
+            else:
+                self.query_one("#gpu-feedback", Static).update(
+                    f"GPU runtime OK · job {result['slurm_job_id']}\n{result['scope']}\n"
+                    f"Log: {result['log']}\nReceipt: {result['receipt']}")
+                self.query_one("#gpu-feedback").set_class(True, "success")
+                self._status("GPU runtime arithmetic passed. Model inference remains untested.", state="success")
+        except (OSError, ValueError) as error:
+            self.query_one("#gpu-feedback", Static).update(str(error))
+            self.query_one("#gpu-feedback").set_class(True, "error")
+            self._status(f"GPU test failed: {str(error).splitlines()[0]}", state="error")
+        finally:
+            if self.process is not None and self.process.returncode is None:
+                await self._terminate_process()
+            self.process = None
+            self._io_task = None
+            self.query_one("#gpu-approve", Checkbox).value = False
+            self._show_step("gpu")
+            self._set_busy(False)
+            if not self._closing:
+                self.report = await asyncio.to_thread(catalog_report, self.project_path)
+                self._filter_tools()
+                await self.select_tool(plan["tool"])
+                self.call_after_refresh(self.query_one("#gpu-feedback").scroll_visible, animate=False)
+
+    @on(Button.Pressed, "#msa")
+    def show_msa(self) -> None:
+        if self.busy or self.project is None:
+            return
+        data = self.project.msa.model_dump(mode="json") if self.project.msa else {
+            name: field.default for name, field in MsaConfig.model_fields.items()
+            if not field.is_required()
+        }
+        if self.project.msa is None:
+            data["resources"] = data["resources"].model_dump(mode="json")
+        for key, identifier, _ in _MSA_FIELDS:
+            self.query_one(f"#{identifier}", Input).value = str(lookup(data, key) or "")
+        self.query_one("#msa-runtime", Select).value = data["runtime"]
+        self.query_one("#msa-use-env", Checkbox).value = data["use_env"]
+        self.query_one("#msa-cluster", Static).update(
+            f"One GPU per search · {self.project.cluster.account}/"
+            f"{self.project.cluster.default_partition}\n"
+            "Account and partition come from project settings, not the CPU controller.")
+        feedback = self.query_one("#msa-feedback", Static)
+        feedback.set_classes("")
+        feedback.update(
+            "Saved settings loaded. Check and save revalidates the files."
+            if self.project.msa else "Not configured. Supply all three existing paths, then Check and save.")
+        self._show_step("msa")
+        self._status("MSA setup checks files only; GPU/runtime qualification requires a target search.")
+        self.query_one("#msa-container").focus()
+
+    @on(Button.Pressed, "#msa-save")
+    def save_msa(self) -> None:
+        if self.busy or self.step != "msa" or self.project_path is None:
+            return
+        command = [sys.executable, "-m", "bindocracy.cli", "--json", "msa-setup",
+                   "--project", str(self.project_path)]
+        options = ("container", "database", "cache", "cpus", "memory-gb", "walltime",
+                   "uniref-db", "environment-db")
+        feedback = self.query_one("#msa-feedback", Static)
+        for (_, identifier, label), option in zip(_MSA_FIELDS, options, strict=True):
+            value = self.query_one(f"#{identifier}", Input).value.strip()
+            if not value:
+                feedback.set_classes("error")
+                feedback.update(f"Required: {label}. No settings saved.")
+                self._status(f"Required: {label}. No settings saved.", state="error")
+                self.query_one(f"#{identifier}").focus()
+                return
+            command.extend([f"--{option}", value])
+        command.extend(["--runtime", str(self.query_one("#msa-runtime", Select).value)])
+        command.append("--use-env" if self.query_one("#msa-use-env", Checkbox).value else "--no-use-env")
+        self.cancel_requested = False
+        feedback.set_classes("")
+        feedback.update("Checking image and database components…")
+        self._set_busy(True)
+        self._show_step("msa-running")
+        self.operation = asyncio.create_task(self._operate_msa(command))
+
+    async def _operate_msa(self, command: list[str]) -> None:
+        feedback = self.query_one("#msa-feedback", Static)
+        try:
+            result = await self._run_command(command)
+            if result is None:
+                feedback.update("Cancelled. Reopen MSA setup to inspect saved settings before retrying.")
+                return
+            self.project, self.project_path = await asyncio.to_thread(
+                project_api.load_project, self.project_path, validate_installation=False)
+            if self.project.msa is None or self.project.msa.model_dump(mode="json") != result.get("msa"):
+                raise ValueError("CLI result does not match saved MSA settings")
+            feedback.set_classes("success")
+            feedback.update(
+                f"MSA settings saved to {self.project_path}\n"
+                "Files validated; GPU execution not tested. Nothing downloaded or submitted.\n\n"
+                "Next, for a registered target:\n"
+                "bindocracy target-msa TARGET --dry-run\nbindocracy target-msa TARGET")
+            self._status("MSA settings saved. Target searches are a separate command.", state="success")
+        except (OSError, ValueError) as error:
+            feedback.set_classes("error")
+            feedback.update(f"MSA setup needs attention:\n{error}")
+            self._status("MSA setup failed. Correct the fields; details are shown in the form.", state="error")
+        finally:
+            if self.process is not None and self.process.returncode is None:
+                await self._terminate_process()
+            self.process = None
+            self._io_task = None
+            self._show_step("msa")
+            self._set_busy(False)
+            if not self._closing:
+                self.call_after_refresh(feedback.scroll_visible, animate=False)
 
     @on(Button.Pressed, "#weights")
     def show_weights(self) -> None:
@@ -1207,7 +1436,22 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self._status("Cancelled; owned process group stopped. Completed assets may remain; retry verifies them. No success reported.")
             return None
         if code:
-            raise ValueError(f"CLI exited {code}: {''.join(self.stderr) or stdout.decode(errors='replace')}")
+            message = ''.join(self.stderr) or stdout.decode(errors="replace")
+            # A Slurm allocation banner may precede the CLI's final JSON error.
+            # Decode only a final complete envelope, not an arbitrary log line.
+            decoder = json.JSONDecoder()
+            for index, character in enumerate(message):
+                if character != "{":
+                    continue
+                try:
+                    error, end = decoder.raw_decode(message, index)
+                except json.JSONDecodeError:
+                    continue
+                if (not message[end:].strip() and isinstance(error, dict) and error.get("ok") is False
+                        and isinstance(error.get("error"), dict)):
+                    message = str(error["error"].get("message", message))
+                    break
+            raise ValueError(f"CLI exited {code}: {message}")
         payload = json.loads(stdout)
         if not isinstance(payload, dict) or payload.get("ok") is not True or not isinstance(payload.get("result"), dict):
             raise ValueError("CLI did not return a successful result")

@@ -22,6 +22,7 @@ from bindocracy.config.models import GeneralConfig, TargetConfig
 from bindocracy.config.preflight import read_single_fasta
 from bindocracy.launches.authoring import effective_target, load_campaign, load_launch
 from bindocracy.launches.models import LaunchConfig
+from bindocracy.launches.selections import load_frozen_selection, selection_target
 from bindocracy.onboarding.project import validate_tool_settings
 from bindocracy.onboarding.templates import render_template
 from bindocracy.runs.designset import DesignSet, build_design_set, write_design_set
@@ -34,7 +35,7 @@ from bindocracy.store.records import RunKind, canonical_json, sha256_text
 from bindocracy.tools import load_configs, plugin_for
 
 _RUN_ID = re.compile(r"r[0-9]{4,}")
-_IDENTITY = ("campaign", "target", "tool", "config", "run_id", "stage", "parent_run_id")
+_IDENTITY = ("campaign", "target", "tool", "config", "run_id", "stage", "parent_run_id", "selection_name")
 
 
 class AdmissionUnavailable(ValueError):
@@ -267,12 +268,12 @@ def _materialize(
     validate: bool = True, source: RunManifest | None = None, selection: DesignSet | None = None,
 ):
     inputs.mkdir(parents=True, exist_ok=True)
-    if launch.stage == "score" and source is None:
+    if launch.stage == "score" and source is None and selection is None:
         source, selection = _selection(root, _source_ids(source_run, None))
-    target = effective_target(
-        campaign, launch,
-        source_target=TargetConfig.model_validate(source.config.general_config_json["target"]) if source else None,
-    )
+    source_target = TargetConfig.model_validate(source.config.general_config_json["target"]) if source else None
+    if selection is not None and selection.query.get("reviewed_selection"):
+        source_target = selection_target(selection)
+    target = effective_target(campaign, launch, source_target=source_target)
     general = GeneralConfig(
         schema_version=1, campaign={"name": campaign.name},
         target=target, cluster=launch.cluster,
@@ -319,7 +320,28 @@ def _materialize(
     return tool_plan, notes, target
 
 
-def _execution_target_digest(campaign, root: Path, launch, source_run: str | None) -> str:
+def _execution_target_digest(campaign, root: Path, launch, source_run: str | None,
+                             selection: DesignSet | None = None) -> str:
+    if selection is not None:
+        selection_target(selection)
+        recorded = []
+        for source in selection.query["sources"]:
+            output = source["output_uri"]
+            if output and "://" not in output and (Path(output) / "run.json").is_file():
+                manifest = RunManifest.read(Path(output) / "run.json")
+                if (manifest.run_id != source["run_id"]
+                        or manifest.model_config_id != source["model_config_id"]):
+                    raise ValueError("Selected source manifest disagrees with database provenance")
+                _verify_source(manifest)
+            name = source["name"]
+            if _RUN_ID.fullmatch(name) and (root / "runs" / name / "manifest.json").is_file():
+                record = read_record(root, name)
+                if record["result_directory"] != output:
+                    raise ValueError("Selected source differs from the campaign execution record")
+                recorded.append(record["target_digest"])
+        if len(set(recorded)) > 1:
+            raise ValueError("Selected sources have different campaign target identities")
+        return recorded[0] if recorded else _target_digest(campaign)
     if launch.stage == "score":
         # The base campaign stays immutable for new designs. Scoring an old run
         # does not reinterpret it through today's editable target or epitope.
@@ -329,14 +351,19 @@ def _execution_target_digest(campaign, root: Path, launch, source_run: str | Non
     return _target_digest(campaign)
 
 
-def check_launch(directory: Path, name: str, *, source_run: str | None = None) -> dict:
+def check_launch(directory: Path, name: str, *, source_run: str | None = None,
+                 selection_name: str | None = None) -> dict:
     """Validate on the submit host without creating a run or contacting Slurm."""
     campaign, root = load_campaign(directory)
     launch = load_launch(root, name)
-    digest = _execution_target_digest(campaign, root, launch, source_run)
+    if selection_name is not None and (source_run is not None or launch.stage != "score"):
+        raise ValueError("--selection is only for scoring, and cannot be combined with --source-run")
+    selection = load_frozen_selection(root, selection_name) if selection_name is not None else None
+    digest = _execution_target_digest(campaign, root, launch, source_run, selection)
     _unchanged_target(campaign, root, digest)
     with tempfile.TemporaryDirectory(prefix="bindocracy-check-") as temporary:
-        tool_plan, notes, target = _materialize(campaign, root, launch, Path(temporary), source_run)
+        tool_plan, notes, target = _materialize(campaign, root, launch, Path(temporary), source_run,
+                                               selection=selection)
     return {
         "campaign": campaign.name, "target": target.name, "hotspots": list(target.hotspots), "config": name,
         "tool": launch.tool, "stage": launch.stage, "status": "ready",
@@ -352,6 +379,7 @@ def prepare_launch(
     launch_override: LaunchConfig | None = None, preparation_key: str | None = None,
     controller_override: Controller | None = None,
     source_runs: Sequence[str] | None = None, worker_limit: int | None = None,
+    selection_name: str | None = None,
 ) -> dict:
     """Freeze an execution; an optional durable key never allocates a second run.
 
@@ -376,7 +404,11 @@ def prepare_launch(
         launch = launch_override or load_launch(root, name)
         if launch.stage == "design" and source_ids:
             raise ValueError("A design launch cannot be used as a scorer.")
-        digest = _execution_target_digest(campaign, root, launch, source_ids[0] if source_ids else None)
+        if selection_name is not None and (source_ids or launch.stage != "score"):
+            raise ValueError("--selection is only for scoring, and cannot be combined with source runs")
+        selection = load_frozen_selection(root, selection_name) if selection_name is not None else None
+        digest = _execution_target_digest(campaign, root, launch, source_ids[0] if source_ids else None,
+                                         selection)
         _unchanged_target(campaign, root, digest)
         request = {
             "name": name, "source_run": source_run,
@@ -384,6 +416,8 @@ def prepare_launch(
             "controller": campaign.site.controller.model_dump(mode="json"),
             **({"source_runs": list(source_ids)} if len(source_ids) > 1 else {}),
             **({"worker_limit": worker_limit} if worker_limit is not None else {}),
+            **({"selection_name": selection_name, "selection_digest": selection.digest,
+                "review_digest": selection.query["review_digest"]} if selection is not None else {}),
         }
         reservation = None
         if preparation_key is not None:
@@ -409,8 +443,8 @@ def prepare_launch(
                     )
                 plan = load_plan(record["plan"])
                 return {**record, "digest": plan["digest"], "warnings": [], "state": "WAITING"}
-        source = selection = None
-        if launch.stage == "score":
+        source = None
+        if launch.stage == "score" and selection is None:
             source, selection = _selection(root, source_ids, freeze=True)
         with tempfile.TemporaryDirectory(prefix="bindocracy-check-") as temporary:
             tool_plan, _, _ = _materialize(
@@ -453,6 +487,7 @@ def prepare_launch(
                 "config": name, "run_id": run_id, "stage": launch.stage,
                 "parent_run_id": source_run,
                 **({"parent_run_ids": list(source_ids)} if len(source_ids) > 1 else {}),
+                **({"selection_name": selection_name} if selection_name is not None else {}),
             }
             _write(inputs / "campaign.yaml", campaign.model_dump(mode="json"))
             _write(inputs / "launch.yaml", launch.model_dump(mode="json"))

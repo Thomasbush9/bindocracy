@@ -95,6 +95,54 @@ def _state(view: dict) -> tuple[str, str | None]:
     return "INCOMPLETE", "Scheduler jobs finished, but completed and ingested results are not confirmed."
 
 
+def _progress(row: dict) -> dict:
+    tasks = [task for artifact in row.get("artifacts", []) for task in artifact["tasks"]]
+    jobs = row["jobs"]
+    workers = [job for job in jobs if job["role"] == "worker"]
+    controllers = [job for job in jobs if job["role"] == "controller"]
+    succeeded = sum(task["status"] == "succeeded" and task["output_exists"] for task in tasks)
+    return {
+        "requested": len(tasks), "succeeded": succeeded, "not_successful": len(tasks) - succeeded,
+        "workers_queued": sum(job["state"] == "PENDING" for job in workers),
+        "workers_active": sum(job["state"] in {
+            "RUNNING", "COMPLETING", "CONFIGURING", "SUSPENDED", "RESIZING", "REQUEUED",
+        } for job in workers),
+        "controllers_active": sum(job["state"] not in control._TERMINAL | {"UNKNOWN"}
+                                  for job in controllers),
+    }
+
+
+def _phase(row: dict) -> str:
+    if row["state"] == "WAITING":
+        return "Prepared, not submitted to Slurm"
+    if row["state"] in {"UNKNOWN", "FAILED", "PARTIAL", "CANCELLED", "INCOMPLETE", "PREPARATION_FAILED"}:
+        return row.get("error") or row["state"]
+    if row["state"] == "COMPLETED":
+        return "Completed; outputs collected and ingestion recorded"
+    progress = row["progress"]
+    if progress["requested"] and progress["succeeded"] == progress["requested"]:
+        if not all(item["ingested"] for item in row.get("artifacts", [])):
+            return "Workers succeeded; collection / database ingestion pending"
+        return "Ingestion recorded; waiting for controller completion"
+    if progress["workers_active"]:
+        return "Workers executing"
+    if progress["workers_queued"]:
+        return "Workers queued in Slurm"
+    return "Controller preparing or submitting workers; not a generation job"
+
+
+def progress_text(row: dict) -> str:
+    progress = row.get("progress")
+    if progress is None:
+        return ""
+    return (
+        f"Tasks: {progress['succeeded']}/{progress['requested']} succeeded; "
+        f"{progress['not_successful']} not successful yet. "
+        f"Workers: {progress['workers_active']} active, {progress['workers_queued']} queued. "
+        f"Controllers: {progress['controllers_active']} active (not design jobs)."
+    )
+
+
 def _run(manifest_path: Path, root: Path, scheduler) -> dict:
     row = {
         **dict.fromkeys(_IDENTITY), "created_at": None, "state": "UNKNOWN", "jobs": [],
@@ -146,6 +194,8 @@ def _run(manifest_path: Path, root: Path, scheduler) -> dict:
                 })
     except (OSError, ValueError, KeyError, TypeError, control.CampaignError) as error:
         row.update(state="UNKNOWN", error=str(error))
+    row["progress"] = _progress(row)
+    row["phase"] = _phase(row)
     return row
 
 
@@ -266,6 +316,10 @@ def render_status(report: dict) -> str:
             if job is None or job is row["jobs"][-1]:
                 if row["jobs"]:
                     lines.append(style(f"  {row['run_id']}: {row['state']}", fg=colors.get(row["state"], "white")))
+                if row.get("phase"):
+                    lines.append(f"  Phase: {row['phase']}")
+                if row.get("progress"):
+                    lines.append(f"  {progress_text(row)}")
                 counts = row.get("task_counts", {})
                 if counts:
                     summary = ", ".join(f"{counts[state]} {state}" for state in
@@ -275,6 +329,8 @@ def render_status(report: dict) -> str:
                     lines.append(f"  {row['run_id']} hotspots: " + (", ".join(row["hotspots"]) or "none"))
                 if row.get("error"):
                     lines.append(f"  {row['error']}")
+                    if row.get("result_directory"):
+                        lines.append(f"  Logs: {row['result_directory']}/logs")
     for pipeline in report.get("pipelines", []):
         if lines:
             lines.append("")
@@ -288,11 +344,13 @@ def render_status(report: dict) -> str:
             state = (stage.get("execution") or {}).get("state", stage["state"])
             lines.append(f"  {stage['name']}: {stage['tool']}/{stage['config']} "
                          f"{state} — {stage.get('run_id') or 'not prepared'}")
+            if stage.get("waiting_reason"):
+                lines.append(f"    {stage['waiting_reason']}")
             if stage.get("error"):
                 lines.append(f"    {stage['error']}")
         for attempt in pipeline["attempts"]:
             for job in attempt["jobs"]:
-                lines.append(f"  Controller {job['id'] or 'unconfirmed'}: {job['state']}")
+                lines.append(f"  Controller {job['id'] or 'unconfirmed'}: {job['state']} (CPU orchestration)")
         if pipeline.get("error"):
             lines.append(f"  {pipeline['error']}")
     if not groups and not report.get("pipelines"):

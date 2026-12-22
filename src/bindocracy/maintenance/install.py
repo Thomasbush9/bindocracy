@@ -16,6 +16,7 @@ from bindocracy.launches.authoring import find_campaign, load_campaign, load_lau
 from bindocracy.onboarding.project import find_project, load_project, validate_tool_settings
 from bindocracy.onboarding.templates import runtime_fields
 from bindocracy.paths import IO_HELPER, SNAKEFILE
+from bindocracy.runs.msa import validate_msa_installation
 
 
 def check_install(directory: Path | None = None, *, probe_site: bool = False, scheduler=None) -> dict:
@@ -125,6 +126,16 @@ def _configuration(directory: Path | None) -> dict:
             config = find_project(project_path)
             project, config = load_project(config, validate_installation=False)
             report["project"] = str(config)
+            if project.msa is not None:
+                try:
+                    validate_msa_installation(project.msa)
+                    report["msa"] = {"status": "ready", "runtime_tested": False}
+                except (OSError, ValueError) as error:
+                    report["msa"] = {"status": "attention", "runtime_tested": False}
+                    report["errors"].append(str(error))
+                for field in ("container", "database", "cache"):
+                    report["assets"].append({"setting": f"msa.{field}", "value": str(getattr(project.msa, field)),
+                                             "kind": "file" if field == "container" else "directory", "required": True})
             if not project.images_dir.is_dir():
                 report["errors"].append(f"images_dir: create/configure a readable directory at {project.images_dir}")
             for tool, settings in project.tools.items():

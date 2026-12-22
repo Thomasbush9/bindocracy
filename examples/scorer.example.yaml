@@ -54,7 +54,7 @@ model:
   # The campaign's target alignment (3,032 sequences for dio3-cut). Explicit
   # rather than inferred: "the model ignored the MSA I gave it" is invisible in
   # the output and changes every cross-family number.
-  # To generate it first, run `bindocracy target prepare-msa`; see
+  # To generate it first, run `bindocracy target-msa TARGET`; see
   # docs/scoring-stage.md section 9. No search happens during scoring.
   use_target_msa: true
 

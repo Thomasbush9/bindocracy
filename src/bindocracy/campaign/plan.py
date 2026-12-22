@@ -363,6 +363,24 @@ def build_plan(index_path: str | Path, site_path: str | Path, output_dir: str | 
         artifacts[str(snapshot)] = _hash(snapshot)
         loaded = load_configs(general_snapshot, snapshot)
         tool_plan = plugin.tool_plan(loaded)
+        if index.launch is not None and index.launch.selection_name is not None:
+            from bindocracy.launches.selections import load_frozen_selection, selection_target
+
+            selection = load_frozen_selection(database.parent, index.launch.selection_name)
+            if tool_plan.kind != RunKind.EVALUATE or loaded.general.target != selection_target(selection):
+                raise PlanError("A reviewed selection requires a scorer with its original target/hotspot context")
+            if DesignSet.read(tool_plan.workflow["design_set_manifest"]) != selection:
+                raise PlanError("Scorer membership/provenance differs from the frozen reviewed selection")
+            parents = selection.query["source_run_ids"]
+            workflow = {"parent_run_id": parents[0]} if len(parents) == 1 else {"parent_run_ids": parents}
+            tool_plan = replace(
+                tool_plan,
+                workflow={**tool_plan.workflow, **workflow,
+                          "reviewed_selection": index.launch.selection_name,
+                          "review_digest": selection.query["review_digest"]},
+                inputs={**tool_plan.inputs,
+                        "selection_review": database.parent / "selections" / index.launch.selection_name / "review.json"},
+            )
         if index.launch is not None and (index.launch.parent_run_id is not None or index.launch.parent_run_ids):
             # Human launch IDs resolve to exact committed source UUIDs. Keep
             # the scalar field for old single-source consumers, never invent

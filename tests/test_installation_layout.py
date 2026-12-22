@@ -11,12 +11,46 @@ from test_provisioning import project as project  # noqa: PLC0414
 from test_provisioning import recipe_data as recipe_data  # noqa: PLC0414
 
 from bindocracy.onboarding.project import load_project
+from bindocracy.paths import bundled_asset
 from bindocracy.provisioning import install
 from bindocracy.provisioning.cli import _recipe
 from bindocracy.provisioning.discovery import discover_assets
 from bindocracy.provisioning.layout import installation_root, managed_content
 from bindocracy.provisioning.schema import Recipe
 from bindocracy.provisioning.service import install_recipe
+
+
+def test_linking_old_wheel_rebinds_bundles_but_preserves_custom_and_explicit_paths(tmp_path):
+    recipe = _recipe("freebindcraft-local")
+    library = tmp_path / "library"
+    library.mkdir()
+    image = library / "freebindcraft.sif"
+    image.write_bytes(SIF)
+    old = tmp_path / "deleted-env/lib/python3.12/site-packages/bindocracy"
+    settings = {"runtime": {"container": str(image)}}
+    for field, binding in recipe.bindings.items():
+        asset = next(item for item in recipe.assets if item.id == binding)
+        if asset.bundled:
+            section, key = field.split(".")
+            settings.setdefault(section, {})[key] = str(old / asset.bundled)
+    receipt = library / "installation.json"
+    receipt.write_text(json.dumps({"recipe": recipe.model_dump(mode="json"), "settings": settings}))
+    assets, _ = discover_assets(recipe, image, {})
+    for asset in recipe.assets:
+        if asset.bundled:
+            assert assets[asset.id] == bundled_asset(asset.bundled)
+    custom = tmp_path / "custom-driver.py"
+    custom.write_text("# User-maintained driver\\n")
+    settings["driver"]["script"] = str(custom)
+    receipt.write_text(json.dumps({"recipe": recipe.model_dump(mode="json"), "settings": settings}))
+    assets, _ = discover_assets(recipe, image, {})
+    driver = next(binding for field, binding in recipe.bindings.items() if field == "driver.script")
+    assert assets[driver] == custom
+    explicit = tmp_path / "pinned/site-packages/bindocracy/drivers/freebindcraft/run_freebindcraft.py"
+    explicit.parent.mkdir(parents=True)
+    explicit.write_text("# Explicitly pinned implementation\\n")
+    assets, _ = discover_assets(recipe, image, {driver: explicit})
+    assert assets[driver] == explicit
 
 
 @pytest.mark.parametrize("linked", [False, True])

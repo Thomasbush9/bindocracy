@@ -122,14 +122,17 @@ def _publish(path: Path, data: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _private_bytes(path: Path) -> bytes:
+def _private_bytes(path: Path, *, max_bytes: int | None = None) -> bytes:
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & 0o077):
             raise ValueError("Snapshot files must be private regular files owned by the current user")
-        return stream.read()
+        data = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise ValueError("Snapshot file exceeds the supported size")
+        return data
 
 
 def _snapshot_directory(request_path: Path) -> Path:
@@ -144,6 +147,16 @@ def _snapshot_directory(request_path: Path) -> Path:
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Installation snapshot directory must be private and owned by the current user")
     return directory
+
+
+def _build_log_tail(directory: Path) -> str:
+    path = directory / "build.log"
+    try:
+        with path.open("rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
+            return "\nBuild log tail:\n" + stream.read().decode(errors="replace")
+    except OSError:
+        return ""
 
 
 def _paths(directory: Path) -> str:
@@ -289,16 +302,11 @@ def install_on_compute(recipe: Recipe, *, project_path: Path, local_assets: dict
             raise ValueError("Compute result identity or Bindocracy version mismatch")
     except (OSError, ValueError) as error:
         raise ValueError(f"Compute installation exited {completed.returncode} without a valid result: "
-                         f"{_error_text(error)}. {_paths(directory)}") from error
+                         f"{_error_text(error)}. {_paths(directory)}{_build_log_tail(directory)}") from error
     if completed.returncode != 0 or result.status != "succeeded":
-        log_tail = ""
-        log_path = directory / "build.log"
-        if log_path.is_file():
-            with log_path.open("rb") as stream:
-                stream.seek(max(0, log_path.stat().st_size - 4096))
-                log_tail = "\nBuild log tail:\n" + stream.read().decode(errors="replace")
         raise ValueError(f"Compute installation failed (exit {completed.returncode}): "
-                         f"{result.error or 'worker did not complete successfully'}. {_paths(directory)}{log_tail}")
+                         f"{result.error or 'worker did not complete successfully'}. "
+                         f"{_paths(directory)}{_build_log_tail(directory)}")
     value = result.value
     assert value is not None
     if (value.get("project") != str(config) or value.get("recipe") != recipe.id

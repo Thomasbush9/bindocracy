@@ -1,6 +1,6 @@
 # Install Bindocracy on Slurm
 
-Bindocracy 0.2.0a21 requires Python 3.12+, Slurm and Singularity. The wheel includes
+Bindocracy 0.2.0a26 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
 overlays are separate assets; users do not need a source checkout to find our scripts.
@@ -21,14 +21,14 @@ Choose one installer:
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a21-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a26-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install -c "$RELEASE/constraints.txt" \
-  "$RELEASE/bindocracy-0.2.0a21-py3-none-any.whl"
+  "$RELEASE/bindocracy-0.2.0a26-py3-none-any.whl"
 source .venv/bin/activate
 ```
 
@@ -81,12 +81,45 @@ The TUI guides you through **Choose tool → Locate/install → Check → Confir
 4. Review the paths, license and build resources. Choose **Register tool** or
    **Install and register**. Required license/build approvals appear here only.
 5. The confirmation names the project where the registration was saved.
-   Choose **Add another tool** or **Done**.
+   Optionally choose **GPU test**, review its allocation, check approval and
+   choose **Run GPU test**. This is a separate opt-in step, never part of setup
+   or a CPU build. You can also select an existing tool and choose **GPU test**
+   from the tool list later. Choose **Add another tool** or **Done** to finish.
 
 For RFD4, a `.sif` alone is insufficient: linking also needs its checkpoint
 directory and actual checkpoint revision. A registered project or managed
 installation receipt can supply that provenance automatically; an arbitrary image
 filename cannot. Missing inputs appear in the requirements checklist.
+
+### Readiness and the optional GPU test
+
+`tools-catalog` and the setup TUI distinguish **available**, **files valid** and
+**GPU runtime OK**. Invalid assets, failed/cancelled tests and stale test receipts
+are shown separately. Merely linking or building a container never grants GPU
+readiness.
+
+```bash
+bindocracy tools-test freebindcraft           # review only; no submission
+bindocracy tools-test freebindcraft --approve # explicitly submit one GPU test
+bindocracy tools-catalog freebindcraft-local # inspect readiness and receipt
+```
+
+The test uses the project's GPU account, partition and optional worker QoS:
+**1 GPU, 2 CPUs, 8 GiB, 5 minutes**, with a six-minute client timeout including
+queueing. It performs synchronized Torch/JAX GPU arithmetic inside the registered
+image and checks the result; a visible GPU or successful import is not enough.
+There are no downloads, binder generation, model-weight loading or campaign DB
+writes. Run it from the login node; the command obtains its own Slurm allocation.
+Cancel with Ctrl-C (or **Cancel** in the TUI). No local execution fallback is used.
+
+This qualifies only the tested GPU runtime, not inference, model/weight compatibility,
+custom kernels, memory needed for your target or binder quality. A small campaign
+run is still needed to validate your scientific workflow. Results and logs live in
+`PROJECT/.bindocracy/gpu-tests/TOOL/`. Changing registered settings, input-file
+metadata, GPU account/partition/QoS or Bindocracy version makes the result stale;
+a failed retest replaces the old success. Browsing checks bounded metadata, not
+large-image hashes or recursive weight trees. A pending receipt is not success;
+repeat an interrupted test.
 
 ### Linking a shared image directory
 
@@ -107,6 +140,9 @@ FreeBindCraft's filter and advanced profiles are copied into each new launch for
 editing; changing them does not modify the installed package. Protein Hunter's
 MSA mode is also a launch choice (default `single`), not an installation question.
 Explicit custom companion paths and existing registered settings remain supported.
+When linking a previous wheel installation, references to its bundled companions
+are resolved from the current Bindocracy package; the old virtual environment is
+not required. Explicit `--asset` overrides and custom files are preserved.
 
 For the legacy shared layout, selecting `images/` or a SIF inside it also checks
 declared sibling locations such as `overlays/` and `mosaic_setup/weights`.
@@ -190,6 +226,9 @@ Saved `bindocracy.yaml` contains:
   Optional `worker_qos` applies only to workers.
 - `tools`: selected generators' and evaluators' installation paths and model defaults.
   Use `tools: {}` to initialize a project before obtaining its first model assets.
+- `msa` (optional): existing ColabFold/GPU MMseqs2 container, GPU-prepared database
+  directory, alignment cache and search resources. Configure with `msa-setup`;
+  these are target-preparation assets, not another binder generator.
 
 Cluster and resource defaults are inherited when creating a campaign. Missing
 tool installation settings can be linked afterward; explicit campaign/launch
@@ -206,6 +245,16 @@ selected installation recipes can download weights and build containers;
 Bindocracy submits approved source builds to CPU Slurm resources automatically.
 Re-running setup does not change existing campaigns or target registrations.
 A successful build is not GPU execution qualification.
+
+Build allocations now default to tool-specific planning recommendations, displayed
+before approval in both setup interfaces and in tool details. These are not measured
+minima or guaranteed build durations. Advanced TUI fields and CLI `--build-cpus`,
+`--build-memory-gb`, `--build-walltime` override individual recommendations.
+Custom recipes without a store recommendation retain 8 CPUs, 16 GiB and 2 hours.
+Build resources are separate from campaign worker resources, and changing these
+recommendations does not invalidate existing acquisition receipts. Build failures
+show the worker/log cause, including failures that produced no structured result,
+rather than just repeating the Slurm allocation banner.
 
 The same workflow is available without interactive prompts:
 
@@ -648,8 +697,92 @@ Paths and residue 67 above are examples; use your actual files and justified
 **author-numbered** hotspots. Files may remain in a shared target directory.
 Registration discovers files when unambiguous, asks otherwise, and can derive
 FASTA from the selected structure. `--hotspots ''` explicitly selects none.
+`--structure` selects only the representations you name. For a campaign mixing
+CIF-based tools (such as RFD4) and PDB-based tools (such as FreeBindCraft), repeat
+it: `--structure gfp.cif --structure gfp.pdb`. Both selected structures are
+validated against the target sequence, chain and author-numbered hotspots.
+Original structures are never converted or overwritten implicitly.
 The manifest is `targets/gfp.yaml`; original input paths must remain accessible.
 An existing target registration is never silently overwritten.
+
+### Optional: generate or reuse the target MSA
+
+Configure once per project, using existing cluster assets. Run
+`bindocracy setup --tui` (or `bindocracy tools --tui` in an existing project),
+choose **MSA setup**, and enter the container image, GPU-prepared database
+directory and existing alignment cache directory. **Search resources and database
+options** contains CPU/RAM/time, database prefixes, runtime and environmental-search
+settings. Account and GPU partition are inherited from your project.
+
+Choose **Check and save** to validate and persist the settings. Missing or
+incomplete assets are explained in the form; nothing is downloaded or submitted.
+Reopening the page loads your saved settings. **Back** leaves unsaved edits behind.
+Then run `target-msa` for a registered target as shown below.
+
+The equivalent non-TUI setup is:
+
+```bash
+bindocracy msa-setup --container /shared/images/msa.sif \
+  --database /shared/mmseq2_db --cache /shared/msa-cache
+bindocracy target-msa gfp --dry-run
+bindocracy target-msa gfp
+```
+
+All three paths are required on first setup. The database and cache directories
+must already exist; new searches need writable cache space. Bindocracy never
+downloads or modifies the sequence databases and never calls a public MSA server.
+The container must provide GPU-capable `colabfold_search`; database components
+must include the GPU-ready UniRef and, by default, environmental databases,
+including their sequence, header and cluster-alignment components.
+`check-install` validates these linked files without claiming GPU qualification.
+
+`msa-setup --cpus 8 --memory-gb 64 --walltime 08:00:00` saves search resources.
+Searches use **one GPU**, the project's worker account/partition, and the requested
+CPU, memory and time limits. `target-msa` also accepts one-off resource,
+`--account` and `--partition` overrides. It waits for an uncached Slurm search;
+keep that terminal alive until it completes. An interrupted client is not a
+durable/resumable workflow controller: inspect its Slurm job before retrying.
+
+The validated A3M is registered in `targets/gfp.yaml`; **new** campaigns inherit
+it. Existing campaigns and frozen runs are not rewritten. No prediction,
+generation or scoring runs are started by this command. An existing campaign
+can explicitly use the resulting path as `target.msa` in its editable config;
+the scorer's `model.use_target_msa` controls whether it consumes the alignment.
+
+A matching output or completed shared-cache entry is reused without a new job.
+Cache identity includes the normalized target sequence, search settings and
+container/database paths, sizes and modification times. It is not a full
+database content hash; administrators should treat those assets as versioned
+and immutable. The cache is namespaced under `bindocracy-msa-v1/`; existing
+unrelated cache files are left alone. Query-only results are reported as such,
+not as evidence that informative homologs were found. A changed or incompatible
+existing alignment is refused; use `--output NEW_PATH` rather than overwrite it.
+
+The same settings can be supplied through `bindocracy setup --config setup.yaml`:
+
+```yaml
+msa:
+  container: /shared/images/msa.sif
+  database: /shared/mmseq2_db
+  cache: /shared/msa-cache
+  runtime: auto
+  uniref_db: uniref30_2302_db
+  environment_db: colabfold_envdb_202108_db
+  use_env: true
+  resources:
+    gpus: 1
+    cpus: 8
+    memory_gb: 64
+    walltime: "08:00:00"
+```
+
+Relative paths resolve from that YAML file. MSA setup links pre-existing assets
+through the TUI or CLI/YAML; it is not a database or container installer.
+Search logs, input FASTA, command and resource provenance remain
+beside each completed cache alignment; failed attempts retain their diagnostics.
+Publication requires Slurm accounting to confirm `COMPLETED` with exit `0:0`;
+a zero `sbatch --wait` exit alone is insufficient. Interrupted or timed-out
+search intermediates are never accepted as final alignments.
 
 ## 4. Create one target-scoped campaign
 
@@ -945,6 +1078,79 @@ in the campaign database/run archives. The CSV is an export, not a replacement
 database. DIO3-style evaluation is now expressible as editable stages; reproducing
 a historical result still requires its exact target, model protocol, custom
 terms, weights and runtime.
+
+### Browse committed results without SQL
+
+```bash
+bindocracy results
+bindocracy results --source-run r0001
+bindocracy results --design ID_PREFIX
+bindocracy --json results --limit 100
+```
+
+The overview lists producing/evaluating runs, tools/configurations, frozen hotspots,
+registered structural files and measurement coverage. Candidate rows are bounded
+(default 20); a unique design ID prefix opens its sequence, parent lineage, local
+file availability and individual measurements. The database remains read-only.
+
+Coverage never combines evaluator runs, models or replicates. Missing rows are
+counted only against that evaluator's frozen candidate selection. Without the
+selection, coverage is reported as unknown rather than assuming every campaign
+design was requested. The metric table describes recorded metric names and
+replicates; it does not infer entirely absent protocol outputs or certify binding.
+Use `pipeline-results` for ranking one explicitly selected metric/replicate.
+
+### Review a shortlist and score only those candidates
+
+```bash
+# Choose an evaluator/metric from results; names below are examples.
+bindocracy results --source-run r0001 --evaluator r0002 --metric iptm \
+  --replicate 0 --min-score 0.7 --order score-desc
+# --limit and --offset page the display; they never limit a reviewed selection.
+bindocracy results --source-run r0001 --limit 20 --offset 20
+
+# ALL matches are reviewed; the terminal asks before freezing.
+bindocracy results-select shortlist --source-run r0001 \
+  --evaluator r0002 --metric iptm --replicate 0 --min-score 0.7 \
+  --sequences-only --order score-desc
+bindocracy selection-show shortlist
+bindocracy score-run --selection shortlist --scorer geometry --plan-only
+```
+
+Repeat `--source-run`, `--tool`, or `--design` to select several origins or an
+explicit shortlist; each repeated `--hotspot A67` must be present in the source's
+recorded hotspots. `--min-length`/`--max-length` filter sequence length. Scores are
+always scoped to one exact evaluator and replicate. Thresholds are inclusive;
+missing, failed, absent and nonfinite measurements never pass. Score ordering
+does not imply a threshold, and neither scores nor selections validate binding.
+
+`results-select --review-only` saves without prompting. Noninteractive commands
+(including `--json`) **never freeze implicitly**. Inspect with `selection-show`,
+then `selection-freeze NAME --approve REVIEW_DIGEST`; a terminal instead shows
+the review and asks for confirmation, without requiring a digest to be copied.
+This is the **review approval digest**, not a campaign-plan or DesignSet digest.
+
+Selections live under `selections/NAME/`: immutable `review.json` evidence and,
+once approved, a `frozen/` DesignSet manifest, FASTA and integrity receipt.
+Changed selected evidence before approval requires a new review name.
+New candidates cannot expand existing membership. Subsequent score updates do
+not reinterpret a frozen selection, but altered sequences, source provenance or
+damaged selection files prevent reuse. Empty/backbone-only selections cannot be
+frozen; `--sequences-only` explicitly excludes backbone-only candidates.
+
+A reviewed subset can come from ingested partial/failed runs; warnings make this
+different from approving a complete generation batch. Scorers inherit the
+producing target/hotspots, not today's edited campaign settings. Mixed target or
+hotspot contexts must be reviewed/scored separately. `score-run --selection`
+uses the normal editable scorer, resource settings and plan/approval path;
+`--plan-only` never submits jobs. Full-run and pipeline scoring remain available.
+Inspection is a CLI workflow; the setup TUI still manages installations.
+
+`status` and `pipeline-status` distinguish requested tasks from Slurm jobs, queued
+and active workers from CPU controllers, and successful task outputs from pending
+collection/ingestion. Scorers waiting on generation name their uncommitted
+dependencies. `results` shows only committed database data; it never advances
+execution or silently ingests outputs.
 
 ## 8. Update the database and safely remove execution caches
 

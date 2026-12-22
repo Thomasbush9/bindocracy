@@ -165,6 +165,104 @@ def summarize_run(connection, run: dict[str, Any]) -> dict:
     }
 
 
+# Campaign browsing uses aggregates and bounded candidate queries, never loads every
+# metric/sequence into Python just to count them.
+_STRUCTURE = r"regexp_matches(lower(a.uri), '\.(pdb|cif|mmcif)(\.gz)?$')"
+
+
+def result_runs(connection) -> list[dict]:
+    return rows(connection, f"""
+        WITH candidates AS (
+            SELECT run_id, count(*) AS n FROM designs GROUP BY run_id
+        ), structures AS (
+            SELECT run_id, count(*) AS n FROM artifacts a
+            WHERE {_STRUCTURE} GROUP BY run_id
+        )
+        SELECT r.run_id, r.parent_run_id, r.name, r.tool, r.kind, r.status,
+               r.model_config_id, r.workflow_metadata, r.output_uri, r.error,
+               c.model_name, c.model_source_uri, c.general_config_json,
+               coalesce(d.n, 0) AS n_candidates, coalesce(a.n, 0) AS n_structures
+        FROM runs r JOIN configs c USING (model_config_id)
+        LEFT JOIN candidates d USING (run_id) LEFT JOIN structures a USING (run_id)
+        ORDER BY r.created_at, r.run_id
+    """)
+
+
+def _result_scope(source_id, design_id, *, alias="d"):
+    clauses, parameters = [], []
+    for field, value in (("run_id", source_id), ("design_id", design_id)):
+        if value is not None:
+            clauses.append(f"{alias}.{field} = ?")
+            parameters.append(value)
+    return " AND ".join(clauses) or "TRUE", parameters
+
+
+def result_coverage(connection, run_id, requested, *, source_id=None, design_id=None, query=None):
+    if query is None:
+        where, parameters = _result_scope(source_id, design_id)
+    else:
+        from bindocracy.store.inspection import scope_sql
+
+        where, parameters = scope_sql(query)
+    expected = None
+    if requested is not None:
+        known = connection.execute(
+            "SELECT count(*) FROM designs WHERE design_id IN (SELECT unnest(?))",
+            [requested],
+        ).fetchone()[0]
+        if known != len(requested):
+            raise ValueError(f"Evaluator {run_id}: frozen candidates are missing from the database")
+        expected = connection.execute(
+            f"SELECT count(*) FROM designs d WHERE {where} "
+            "AND d.design_id IN (SELECT unnest(?))", [*parameters, requested],
+        ).fetchone()[0]
+        outside = connection.execute(
+            "SELECT count(*) FROM metrics WHERE run_id = ? "
+            "AND design_id NOT IN (SELECT unnest(?))", [run_id, requested],
+        ).fetchone()[0]
+        if outside:
+            raise ValueError(f"Evaluator {run_id}: measurements lie outside its frozen selection")
+    measured = connection.execute(
+        f"SELECT count(DISTINCT m.design_id) FROM metrics m JOIN designs d USING (design_id) "
+        f"WHERE m.run_id = ? AND {where}", [run_id, *parameters],
+    ).fetchone()[0]
+    coverage = rows(connection, f"""
+        SELECT m.run_id, m.name, m.direction, m.replicate, count(*) AS recorded,
+               count(*) FILTER (WHERE m.status = 'ok' AND m.value IS NOT NULL
+                                AND isfinite(m.value)) AS ok,
+               count(*) FILTER (WHERE m.status = 'failed') AS failed,
+               count(*) FILTER (WHERE m.status = 'missing') AS missing,
+               count(*) FILTER (WHERE m.status = 'ok' AND
+                                (m.value IS NULL OR NOT isfinite(m.value))) AS invalid
+        FROM metrics m JOIN designs d USING (design_id)
+        WHERE m.run_id = ? AND {where}
+        GROUP BY m.run_id, m.name, m.direction, m.replicate
+        ORDER BY m.name, m.replicate, m.direction
+    """, [run_id, *parameters])
+    for item in coverage:
+        item["requested"] = expected
+        item["unreported"] = expected - item["recorded"] if expected is not None else None
+        # Unknown membership must not appear as zero missing measurements.
+        item["explicit_missing"] = item["missing"]
+        item["missing"] = item["missing"] + item["unreported"] if expected is not None else None
+    return {"requested": expected, "measured": measured,
+            "unreported": expected - measured if expected is not None else None}, coverage
+
+
+def result_artifacts(connection, design_id):
+    return rows(connection, "SELECT a.artifact_id, a.run_id, r.name AS run_name, a.kind, "
+                "r.output_uri, a.uri, a.sha256, a.size_bytes, a.metadata FROM artifacts a "
+                "JOIN runs r USING (run_id) WHERE a.design_id = ? ORDER BY r.name, a.uri",
+                [design_id])
+
+
+def result_measurements(connection, design_id):
+    return rows(connection, "SELECT m.run_id, r.name AS run_name, r.tool, r.model_config_id, "
+                "m.name, m.value, m.unit, m.direction, m.replicate, m.status, m.details "
+                "FROM metrics m JOIN runs r USING (run_id) WHERE m.design_id = ? "
+                "ORDER BY r.name, m.run_id, m.name, m.replicate", [design_id])
+
+
 def export_query(table: str, run_ids: tuple[str, ...]) -> tuple[str, list[str]]:
     if table not in TABLE_KEYS:
         raise ValueError(f"unknown export table {table!r}; choose {', '.join(TABLE_KEYS)}")

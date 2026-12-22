@@ -6,6 +6,13 @@ A genuinely new model interface needs the typed config, launcher and output
 adapter described below. Evaluation plugins use the same execution and ingestion
 contracts; optimization has its own guide.
 
+Target MSA preparation is not a binder-output plugin. Use `msa-setup` to link an
+existing GPU ColabFold container, prepared database and cache, then
+`target-msa TARGET` to generate/reuse and register an A3M. Agents use the same
+commands (`--json` for structured results); no external sbatch script, model
+rerun or sequence-database download is required. See the
+[MSA setup instructions](install-slurm.md#optional-generate-or-reuse-the-target-msa).
+
 A generation plugin implementation is **one package and one registration**.
 Keep model-specific behavior inside that package. If the common contract cannot
 represent the tool, extend the contract deliberately rather than introducing a

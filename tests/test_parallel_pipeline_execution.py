@@ -66,6 +66,11 @@ def test_generators_then_union_scorers_overlap_only_after_committed_ingestion(ca
     assert set(generated) == {"design", "other"}
     assert all(stage["state"] == "SUBMITTED" for stage in first["stages"][:2])
     assert len(scheduler.args) == 3
+    observed = pipeline_status(path, scheduler=scheduler.transport)
+    for stage in observed["stages"][2:]:
+        assert stage["waiting_for"] == ["design", "other"]
+        assert "committed database ingestion" in stage["waiting_reason"]
+        assert stage["phase"] == "WAITING_FOR_DEPENDENCIES"
 
     first_identity = fixtures.finish_generation(generated["design"])
     fixtures.complete_scheduler(scheduler, generated["design"])

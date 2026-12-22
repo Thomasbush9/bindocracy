@@ -85,6 +85,9 @@ def test_waiting_means_ready_and_unsubmitted_not_slurm_pending(execution):
     assert row["state"] == "WAITING"
     assert row["jobs"] == []
     assert row["run_id"] == record["run_id"]
+    assert row["progress"]["requested"] == 2
+    assert row["progress"]["workers_active"] == 0
+    assert row["phase"] == "Prepared, not submitted to Slurm"
     assert scheduler.calls == 0
     execution(run_id="r0002", ready=False)
     rows = status_report(root, scheduler=scheduler)["runs"]
@@ -108,8 +111,27 @@ def test_pending_reason_elapsed_and_exact_ids_are_journaled(execution):
     scheduler.rows[0].update(state="RUNNING", elapsed="00:12", reason=None)
     row = status_report(root, scheduler=scheduler)["runs"][0]
     assert row["state"] == "RUNNING"
+    assert row["progress"]["requested"] == 2
+    assert row["progress"]["controllers_active"] == 1
+    assert row["progress"]["workers_active"] == 0
+    assert "not a generation job" in row["phase"]
     assert row["jobs"][0]["reason"] is None
     assert row["jobs"][0]["elapsed"] == "00:12"
+
+
+def test_outputs_are_not_reported_as_ingested_while_controller_collects(execution):
+    root, _, _, manifest = execution(submitted=True)
+    for task in manifest.tasks:
+        manifest.path(task.status).write_text(json.dumps({"task_id": task.task_id, "status": "succeeded"}))
+        manifest.path(task.designs).write_text("")
+    scheduler = Scheduler([{"id": "100", "tag": "exact:study:r0001", "state": "RUNNING"}])
+    row = status_report(root, scheduler=scheduler)["runs"][0]
+    assert row["state"] == "RUNNING"
+    assert row["progress"]["succeeded"] == 2
+    assert row["phase"] == "Workers succeeded; collection / database ingestion pending"
+    (manifest.directory / "ingested.json").write_text("{}")
+    row = status_report(root, scheduler=scheduler)["runs"][0]
+    assert row["phase"] == "Ingestion recorded; waiting for controller completion"
 
 
 def test_missing_scheduler_never_fabricates_pending_or_completion(execution, monkeypatch):
@@ -181,6 +203,8 @@ def test_completed_slurm_jobs_do_not_hide_scientific_failures(execution, outcome
     row = report["runs"][0]
     assert row["state"] == expected
     assert sum(row["task_counts"].values()) == len(outcomes)
+    assert row["progress"]["succeeded"] == outcomes.count("succeeded")
+    assert row["progress"]["not_successful"] == len(outcomes) - outcomes.count("succeeded")
     text = render_status(report)
     assert f"r0001: {expected}" in text
     assert "Tasks:" in text and "JOB STATE" in text

@@ -79,7 +79,8 @@ def fake_model(monkeypatch, decisions, *, tokens=20, missing_usage=False, after=
         if not missing_usage:
             message['usage'] = {'input': tokens // 2, 'output': tokens - tokens // 2,
                                 'cacheRead': 0, 'cacheWrite': 0, 'totalTokens': tokens}
-        entries = [{'type': 'session', 'id': turn['session_id']},
+        entries = [{'type': 'title', 'v': 1, 'title': '', 'pad': ' '},
+                   {'type': 'session', 'id': turn['session_id']},
                    {'type': 'message', 'id': 'message-' + turn['id'], 'message': message}]
         (work / 'history' / 'sessions' / (turn['session_id'] + '.jsonl')).write_text(
             '\n'.join(json.dumps(e) for e in entries) + '\n')
@@ -271,6 +272,56 @@ def test_recover_completed_call_receipt_without_reactivation(bundle, monkeypatch
     assert result['budgets']['totals']['agent_calls'] == 1
 
 
+def test_resume_reconciles_usage_without_repeating_completed_call(bundle, monkeypatch):
+    calls = fake_model(monkeypatch, [response()], tokens=20)
+    native_usage = harness.usage
+    monkeypatch.setattr(harness, 'usage', lambda *args: {
+        'known': False, 'tokens': 0, 'reason': 'Usage could not be decoded'})
+    blocked = runtime.run(bundle[0], execute=True)
+    assert blocked['status'] == 'blocked'
+    assert blocked['budgets']['totals']['unknown_calls'] == 1
+
+    monkeypatch.setattr(harness, 'usage', native_usage)
+    recovered = runtime.resume(Path(blocked['work']), execute=True)
+    assert recovered['status'] == 'completed'
+    assert len(calls) == recovered['budgets']['totals']['agent_calls'] == 1
+    assert recovered['budgets']['totals']['tokens'] == 20
+    assert recovered['budgets']['totals']['unknown_calls'] == 0
+    assert recovered['deadline_epoch'] == blocked['deadline_epoch']
+    assert 'error' not in recovered['turns'][0]
+
+
+def test_usage_reconciliation_preserves_lower_bounds_and_settled_charges(bundle):
+    ledger = budget.create(config.load(bundle[0])['limits'], 0)
+    budget.reserve_call(ledger, 'one', 'principal', 1)
+    budget.settle_call(ledger, 'one', {'known': False, 'tokens': 150}, 'completed')
+    budget.settle_call(ledger, 'one', {'known': False, 'tokens': 20}, 'completed')
+    assert ledger['totals']['tokens'] == 150
+    assert ledger['totals']['unknown_calls'] == 1
+
+    budget.settle_call(ledger, 'one', {'known': True, 'tokens': 180}, 'completed')
+    assert ledger['totals']['tokens'] == 180
+    assert ledger['totals']['unknown_calls'] == 0
+    budget.settle_call(ledger, 'one', {'known': True, 'tokens': 10}, 'completed')
+    assert ledger['totals']['tokens'] == 180
+    assert ledger['totals']['agent_calls'] == 1
+
+
+def test_usage_refresh_does_not_replay_failed_model_receipt(bundle, monkeypatch):
+    def failed_receipt(work, state, turn):
+        store.atomic_json(work / 'history/turns' / turn['id'] / 'invocation.json', {
+            'session_id': turn['session_id'], 'status': 'failed', 'exit_code': 1})
+
+    calls = fake_model(monkeypatch, [response()], after=failed_receipt)
+    blocked = runtime.run(bundle[0], execute=True)
+    assert blocked['status'] == 'blocked'
+    resumed = runtime.resume(Path(blocked['work']), execute=True)
+    assert resumed['status'] == 'blocked'
+    assert resumed['budgets']['totals']['unknown_calls'] == 1
+    assert resumed['actions'] == []
+    assert len(calls) == 1
+
+
 def test_uncertain_call_intent_is_never_replayed(bundle, monkeypatch):
     path, _ = bundle
     work = path.parent / 'uncertain'
@@ -328,16 +379,21 @@ def test_zero_usage_is_unknown_not_a_free_call(bundle, monkeypatch):
     assert result['budgets']['totals']['unknown_calls'] == 1
 
 
-def test_usage_counts_cache_and_all_provider_requests(tmp_path):
+@pytest.mark.parametrize('with_title', [False, True])
+def test_usage_counts_cache_and_all_provider_requests(tmp_path, with_title):
     directory = tmp_path / 'history/sessions'
     directory.mkdir(parents=True)
-    entries = [{'type': 'session', 'id': 's'}]
+    entries = [{'type': 'title', 'v': 1, 'title': '', 'pad': ' '}] if with_title else []
+    entries.append({'type': 'session', 'id': 's'})
     for index in range(2):
         entries.append({'type': 'message', 'id': str(index), 'message': {
             'role': 'assistant', 'usage': {'input': 10, 'output': 5, 'cacheRead': 20,
                                          'cacheWrite': 30, 'totalTokens': 65}}})
     path = directory / 's.jsonl'
     path.write_text('\n'.join(json.dumps(v) for v in entries))
+    sidecar = directory / 's' / 'changes.jsonl'
+    sidecar.parent.mkdir()
+    sidecar.write_text(json.dumps({'type': 'change', 'path': 'decision.json'}) + '\n')
     observed = harness.usage(tmp_path, 's')
     assert observed['known'] and observed['tokens'] == 130
     path.write_text(path.read_text() + '\n{partial')

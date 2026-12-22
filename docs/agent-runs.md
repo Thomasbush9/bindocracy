@@ -93,7 +93,7 @@ bindocracy agent resume --run "$RUN"             # preview
 bindocracy agent resume --run "$RUN" --execute   # original snapshots and budgets
 ```
 
-`status` reads saved state only: no live scheduler probe and no model. `report` rebuilds HTML/Markdown and public history offline under the run lock. `resume` preserves the frozen instructions, role registry, original deadline and spent/reserved resources. Changed snapshots or ambiguous submissions are not silently repaired by new scientific jobs.
+`status` reads saved state only: no live scheduler probe and no model. `report` rebuilds HTML/Markdown and public history offline under the run lock. `resume` preserves the frozen instructions, role registry, original deadline and spent/reserved resources. If token accounting was blocked, it rereads the same native session and successful invocation receipt; recovered usage can unblock the saved decision without repeating the model call. Missing usage and failed receipts still block. Changed snapshots or ambiguous submissions are not silently repaired by new scientific jobs.
 
 Inspect:
 

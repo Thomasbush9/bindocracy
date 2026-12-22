@@ -69,7 +69,7 @@ def reserve_call(ledger: dict, identifier: str, role: str, now: float) -> dict:
 
 def settle_call(ledger: dict, identifier: str, usage: dict, status: str):
     call = next(c for c in ledger['calls'] if c['id'] == identifier)
-    if call['status'] != 'reserved':
+    if call['status'] != 'reserved' and call['usage_known']:
         return
     known = usage.get('known') is True
     tokens = usage.get('tokens')
@@ -77,7 +77,8 @@ def settle_call(ledger: dict, identifier: str, usage: dict, status: str):
         number(tokens, 'observed token usage', integer=True, zero=True)
     else:
         # A partially observed total is a lower bound, not an excuse to release a reservation.
-        tokens = max(call['reserved_tokens'], tokens if type(tokens) is int and tokens >= 0 else 0)
+        tokens = max(call['reserved_tokens'], call['charged_tokens'],
+                     tokens if type(tokens) is int and tokens >= 0 else 0)
     call.update(status=status, usage_known=known, charged_tokens=tokens, usage=deepcopy(usage))
     refresh(ledger)
 

@@ -175,11 +175,16 @@ def usage(work: Path, session_id: str) -> dict:
     known = True
     count = 0
     seen = set()
-    for path in sorted((work / 'history' / 'sessions').rglob('*.jsonl')):
+    # OMP puts native journals directly in --session-dir; nested changes.jsonl
+    # files are file-edit sidecars, not additional provider-usage journals.
+    for path in sorted((work / 'history' / 'sessions').glob('*.jsonl')):
         store.contained(work, str(path))
         try:
             with path.open(encoding='utf-8') as stream:
                 header = json.loads(next(line for line in stream if line.strip()))
+                # Native OMP journals may start with a mutable title record.
+                if isinstance(header, dict) and header.get('type') == 'title':
+                    header = json.loads(next(line for line in stream if line.strip()))
                 if not isinstance(header, dict) or header.get('type') != 'session':
                     known = False
                     continue

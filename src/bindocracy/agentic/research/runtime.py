@@ -269,6 +269,7 @@ def _record_turn(work, config, state, turn):
         _save(work, state)
         raise store.RunnerError(str(exc)) from exc
     turn['status'] = 'recorded'
+    turn.pop('error', None)
     _save(work, state)
     _event(work, 'role-decision', turn=turn['id'], role=turn['role'], decision=turn['decision'], usage=usage)
 
@@ -396,7 +397,10 @@ def _drive(work, config, state, lock_fd):
     try:
         # A durable call intent is never replayed, even if the process died before launch.
         for turn in state['turns']:
-            if turn['status'] == 'reserved':
+            # Refresh missing usage from the same receipt, never by calling the model again.
+            if (turn['status'] == 'reserved'
+                    or (turn['status'] == 'failed'
+                        and turn.get('usage', {}).get('known') is False)):
                 _record_turn(work, config, state, turn)
             if turn['status'] in {'failed', 'unknown'}:
                 raise store.RunnerError(turn.get('error', 'Previous activation failed; automatic retries disabled'))
@@ -424,7 +428,7 @@ def _drive(work, config, state, lock_fd):
                 raise store.RunnerError('No actionable role or native terminal event; refusing a model polling call')
             _verify(work)
             _sync_project(work, config, state)
-            state['status'] = 'running'
+            state.update(status='running', reason=None)
             _activate(work, config, state, lock_fd)
     except budget.Exhausted as exc:
         return _stop(work, config, state, 'stopped', str(exc))

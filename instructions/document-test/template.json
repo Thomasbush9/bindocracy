@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "kind": "rfd4-configuration-only",
+  "fixture": "LUMINA-7",
+  "protocol": {
+    "generator": "rfd4_proteina",
+    "binder_length": 80,
+    "sampling": {"jobs": 1, "designs_per_job": 20, "batch_size": 1, "seed_base": 42},
+    "recycle_strategy": "thinking_medium"
+  },
+  "project_template": {
+    "tools": {
+      "rfd4_proteina": {
+        "sampling": {"jobs": 1, "designs_per_job": 20, "batch_size": 1, "seed_base": 42}
+      }
+    }
+  }
+}

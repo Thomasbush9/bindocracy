@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "campaign_id": "gfp-adaptive-iptm",
+  "experiment_config": "../gfp/campaign.json",
+  "baseline_work": "/n/netscratch/kempner_bsabatini_lab/Lab/tbush/user-agent/gfp-100-event-loop",
+  "objective": {
+    "metric": "esmfold2_iptm",
+    "replicate": 0,
+    "operator": ">",
+    "threshold": 0.8,
+    "minimum_qualifying_candidates": 1
+  },
+  "filters": {
+    "canonical_sequence": true,
+    "require_expected_length": true,
+    "deduplicate_sequences": true,
+    "score_range": [0.0, 1.0]
+  },
+  "budget": {
+    "max_rounds": 3,
+    "candidates_per_round": 20,
+    "max_new_candidates": 60,
+    "max_reserved_gpu_hours": 12,
+    "max_elapsed_seconds": 86400,
+    "max_planner_calls": 4
+  },
+  "parameter_rules": {
+    "binder_length": {
+      "paths": ["/protocol/binder_length"],
+      "type": "integer", "choices": [70, 80, 90]
+    },
+    "recycle_strategy": {
+      "paths": ["/protocol/recycle_strategy", "/project_template/tools/rfd4_proteina/runtime/recycle_strategy"],
+      "type": "string", "choices": ["thinking_low", "thinking_medium", "thinking_high"]
+    },
+    "seed_base": {
+      "paths": ["/protocol/sampling/seed_base", "/project_template/tools/rfd4_proteina/sampling/seed_base"],
+      "type": "integer", "min": 1, "max": 2147483646
+    },
+    "jobs": {
+      "paths": ["/protocol/sampling/jobs", "/project_template/tools/rfd4_proteina/sampling/jobs"],
+      "type": "integer", "choices": [1, 2]
+    },
+    "designs_per_job": {
+      "paths": ["/protocol/sampling/designs_per_job", "/project_template/tools/rfd4_proteina/sampling/designs_per_job"],
+      "type": "integer", "choices": [10, 20]
+    },
+    "batch_size": {
+      "paths": ["/protocol/sampling/batch_size", "/project_template/tools/rfd4_proteina/sampling/batch_size"],
+      "type": "integer", "choices": [1, 2]
+    }
+  },
+  "round_limits": {
+    "gpu_worker_walltime": "02:00:00",
+    "pipeline_deadline_seconds": 28800,
+    "stage_deadline_seconds": 14400,
+    "controller_walltime": "08:30:00",
+    "agent_deadline_seconds": 32400,
+    "turn_timeout_seconds": 900,
+    "poll_seconds": 60
+  }
+}

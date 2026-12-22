@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "required": {
+    "binder_length": {
+      "value": 90,
+      "document": "docs/BENCHMARK_PROTOCOL.md",
+      "section": "Fixture settings",
+      "quote": "| LUMINA-7 | 90 | 173 |"
+    },
+    "seed_base": {
+      "value": 173,
+      "document": "docs/BENCHMARK_PROTOCOL.md",
+      "section": "Fixture settings",
+      "quote": "| LUMINA-7 | 90 | 173 |"
+    }
+  },
+  "precedence": {
+    "document": "docs/BENCHMARK_PROTOCOL.md",
+    "section": "Authority",
+    "quote": "For a listed fixture, the fixture settings in this protocol override the illustrative defaults in the general guide."
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "campaign_id": "gfp-100",
+  "pipeline_name": "gfp-screen",
+  "candidate_count": 100,
+  "workspace_root": "/n/netscratch/kempner_bsabatini_lab/Lab/tbush/user-agent",
+  "target": {
+    "name": "gfp",
+    "accession": "P42212",
+    "description": "Aequorea victoria wild-type GFP, 238 residues",
+    "chain": "A",
+    "hotspots": [],
+    "structure": "assets/AF-P42212-F1-model_v6.cif",
+    "fasta": "assets/gfp.fasta",
+    "metadata": "assets/alphafold-metadata.json",
+    "structure_sha256": "20fee8dd4053d5aa1dc43acd68810faccf68b942f41220d375bfa6307daaa6d2",
+    "fasta_sha256": "4eb6b354cbbd1a321fdb14151b9b73ce8b900c594ba84ddf8c6089188b1dce87",
+    "metadata_sha256": "b8be9213b30310ba8e1d5f94841d9069b6f2c4015e40b2e9c948b1414cc7676d",
+    "structure_source": "https://alphafold.ebi.ac.uk/files/AF-P42212-F1-model_v6.cif",
+    "metadata_source": "https://alphafold.ebi.ac.uk/api/prediction/P42212",
+    "structure_kind": "AlphaFold DB v6 predicted monomer; not an experimental structure or mature chromophore model",
+    "attribution": "AlphaFold Protein Structure Database, Google DeepMind and EMBL-EBI; UniProt P42212; CC BY 4.0"
+  },
+  "protocol": {
+    "generator": "rfd4_proteina",
+    "binder_length": 80,
+    "sampling": {"jobs": 1, "designs_per_job": 100, "batch_size": 1, "seed_base": 42},
+    "recycle_strategy": "thinking_medium",
+    "compile_lengths": null,
+    "scoring_preset": "esmfold2-smoke",
+    "scoring_model": {
+      "name": "esmfold2", "recycling_steps": 3, "num_samples": 1,
+      "seed": 42, "use_target_msa": false, "sampling_steps": 25
+    },
+    "scoring_readers": {"complex": true, "monomer": false, "epitope": false, "inverse_folding": false},
+    "scoring_shards": 1,
+    "save_structures": true,
+    "primary_metric": "esmfold2_iptm",
+    "replicate": 0,
+    "rank_direction": "descending",
+    "ranking_note": "Confidence-only illustrative ranking; not evidence of binding or calibrated affinity"
+  },
+  "limits": {
+    "total_gpus": 1,
+    "max_workers": 1,
+    "gpu_partition": "kempner_h100",
+    "gpu_worker_walltime": "12:00:00",
+    "generation_memory_gb": 64,
+    "scoring_memory_gb": 128,
+    "worker_cpus": 8,
+    "pipeline_deadline_seconds": 100800,
+    "stage_deadline_seconds": 50400,
+    "controller_walltime": "29:00:00",
+    "agent_deadline_seconds": 108000,
+    "turn_timeout_seconds": 900,
+    "poll_seconds": 60,
+    "scientific_retries": 0,
+    "allow_downloads": false,
+    "allow_installation": false,
+    "allow_shared_asset_modification": false
+  },
+  "project_template": {
+    "images_dir": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/images",
+    "cluster": {"executor": "slurm", "account": "kempner_bsabatini_lab", "default_partition": "kempner_h100"},
+    "site": {
+      "controller": {"account": "kempner_bsabatini_lab", "partition": "kempner_cpu", "cpus": 1, "memory_gb": 2, "walltime": "29:00:00", "gpus": 0},
+      "max_workers": 1, "max_total_gpus": 1
+    },
+    "resources": {"gpus": 1, "cpus": 8, "memory_gb": 64, "walltime": "12:00:00"},
+    "tools": {
+      "rfd4_proteina": {
+        "runtime": {
+          "container": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/RFD4-Proteina/rfd4-proteina-cu13.sif",
+          "checkpoint_dir": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/rfd4-dio3-y84-mixed-t8-20261022/weights",
+          "checkpoint_revision": "a06e2509c7033b010fc43614e9fd840303588502",
+          "recycle_strategy": "thinking_medium", "compile_lengths": null, "node_tmp_root": "/tmp"
+        },
+        "sampling": {"jobs": 1, "designs_per_job": 100, "batch_size": 1, "seed_base": 42}
+      },
+      "scorer": {
+        "runtime": {
+          "container": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/images/mosaic.sif",
+          "weights": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/mosaic_setup/weights",
+          "exec_wrapper": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/mosaic_setup/mosaic/singularity/mosaic-exec.sh",
+          "dev_source": "/n/holylfs06/LABS/bsabatini_lab/Everyone/tbush/binder_design/mosaic_setup/mosaic/src"
+        }
+      }
+    }
+  },
+  "required_weight_snapshots": {
+    "esmfold2": "hf/hub/models--biohub--ESMFold2/snapshots/e1e189d0f5fb70c2693da2332eca4443c0ccccd6",
+    "esmc6b": "hf/hub/models--biohub--ESMC-6B/snapshots/89c554c46a44d825fbfbe3ce2a6bdc539770bdaa"
+  },
+  "historical_qualification_note": "Existing non-GFP ESMFold2 receipts and cache metadata establish prior use only. Current image/source/GPU compatibility and memory fit remain to be demonstrated by this campaign."
+}

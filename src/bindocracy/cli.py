@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from bindocracy import __version__
 from bindocracy.assets import register_assets
+from bindocracy.agentic.cli import app as agent_app
 from bindocracy.benchmark.cli import app as benchmark_app
 from bindocracy.benchmark.submission_cli import app as submission_app
 from bindocracy.benchmark.workspace_cli import app as workspace_app
@@ -71,6 +72,7 @@ app.add_typer(filter_app, name="filter")
 function_app = typer.Typer(help="Score a frozen database selection with a custom function.")
 app.add_typer(function_app, name="function")
 app.add_typer(campaign_app, name="campaign")
+app.add_typer(agent_app, name="agent")
 app.add_typer(rank_app, name="rank")
 app.add_typer(kit_app, name="kit")
 app.add_typer(workspace_app, name="workspace")

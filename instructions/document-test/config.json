@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "test_id": "document-relay-v1",
+  "fixture": "LUMINA-7",
+  "goal": "Prepare an RFD4 configuration fragment for the synthetic LUMINA-7 benchmark. Ask the literature role to establish the required binder length and generation seed from the supplied documents, resolve any difference from illustrative defaults, and use the cited findings in the final configuration. Do not generate or score proteins.",
+  "documents": ["docs/GENERAL_GUIDE.md", "docs/BENCHMARK_PROTOCOL.md"],
+  "template": "template.json",
+  "expectations": "expectations.json",
+  "allowed_parameters": {
+    "binder_length": [70, 80, 90],
+    "seed_base": {"min": 1, "max": 10000}
+  },
+  "roles": {
+    "main": {"model": null},
+    "literature": {"model": null}
+  },
+  "limits": {
+    "max_agent_calls": 3,
+    "turn_timeout_seconds": 180,
+    "max_elapsed_seconds": 600
+  }
+}

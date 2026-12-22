@@ -1,0 +1,28 @@
+schema_version: 1
+name: document-relay
+workflow:
+  kind: document-relay
+  bindings:
+    main: coordinator
+    literature: researcher
+goal: GOAL.md
+campaign: config.json
+documents:
+  general: docs/GENERAL_GUIDE.md
+  protocol: docs/BENCHMARK_PROTOCOL.md
+roles:
+  coordinator:
+    prompt: roles/main.md
+    model: null
+    tools: [read]
+    documents: []
+    turn_timeout_seconds: 180
+  researcher:
+    prompt: roles/literature.md
+    model: null
+    tools: [read]
+    documents: [general, protocol]
+    turn_timeout_seconds: 180
+limits:
+  max_agent_calls: 3
+  max_elapsed_seconds: 600

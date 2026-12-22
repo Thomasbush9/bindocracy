@@ -1,0 +1,26 @@
+schema_version: 1
+name: gfp-adaptive
+workflow:
+  kind: adaptive-campaign
+  bindings:
+    planner: scientist
+    executor: operator
+goal: GOAL.md
+campaign: campaign.json
+documents: {}
+roles:
+  scientist:
+    prompt: ROLE.md
+    model: null
+    tools: [read, write, grep, glob]
+    documents: []
+    turn_timeout_seconds: 900
+  operator:
+    prompt: ../gfp/ROLE.md
+    model: null
+    tools: [read, write, edit, bash, grep, glob]
+    documents: []
+    turn_timeout_seconds: 900
+limits:
+  max_agent_calls: 16
+  max_elapsed_seconds: 86400

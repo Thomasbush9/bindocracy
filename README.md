@@ -11,6 +11,9 @@ Contributors can also run the
 - **[Manual job contract](docs/manual-job-contract.md)** — installation, site and
   experiment boundaries; what counts as a successful, failed or cancelled job
 
+- **[Reviewed agent runs](docs/agent-runs.md)** — add goals, roles and bounded
+  iteration to an existing campaign with `agent init`; preview, execute, inspect,
+  resume and report through the installed CLI
 - **[Autonomous-agent benchmark](docs/agent-benchmark.md)** — canonical organizer
   and agent workflow, from environment capture and workspace initialization to
   budgeted attempts, immutable submissions and held-out evaluation
@@ -60,6 +63,15 @@ scores and provenance enter the same `campaign.duckdb`. This smoke preset tests
 the pipeline, not biological binding. `score-run` remains available for individual
 scoring configurations. `db-update` reconciles completed results; `clean` previews
 safe cache cleanup without removing scientific outputs.
+
+For a reviewed RFD4 + ESMFold2 agent run, enter an existing campaign and use
+`bindocracy agent init`, edit `agent/GOAL.md`, `agent/run.yaml` and
+`agent/policy.json`, then preview with
+`bindocracy agent run --config agent/run.yaml`. No agents or jobs start unless
+you add `--execute`. Scientific configuration stays in the existing native
+launch/scorer files; each run snapshots them and publishes completed results
+into the original campaign database. See the [agent guide](docs/agent-runs.md)
+for role permissions, evidence, budgets and offline inspection.
 
 Setup saves paths and Slurm defaults once, without runtime environment-variable
 setup or manual native template copying. The [installation guide](docs/install-slurm.md)

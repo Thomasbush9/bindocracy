@@ -60,11 +60,12 @@ def status(
 
 @app.command("resume")
 def resume(
-    run: Annotated[Path, typer.Option(help="Existing research or adaptive run; preserve its frozen goal and original budgets.")],
+    run: Annotated[Path, typer.Option(help="Existing research or adaptive run; preserve its frozen goal and recorded spending.")],
     execute: Annotated[bool, typer.Option(help="Continue within the original deadline and remaining budgets.")] = False,
+    max_tokens: Annotated[int | None, typer.Option(min=1, help="Explicitly increase the research run's total token allowance, including tokens already spent; other limits stay unchanged.")] = None,
 ) -> None:
-    """Preview a continuation by default; never reset budgets or reread editable configuration."""
-    _dispatch(service.resume, run, execute=execute)
+    """Preview a continuation or token amendment; --execute records and applies it."""
+    _dispatch(service.resume, run, execute=execute, max_tokens=max_tokens)
 
 
 @app.command("report")

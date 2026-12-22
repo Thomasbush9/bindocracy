@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+from typer.testing import CliRunner
 
 from bindocracy.agentic.execution import state as store
 from bindocracy.agentic.research import actions, budget, config, harness, runtime
+from bindocracy.cli import app
 
 
 @pytest.fixture
@@ -213,6 +215,106 @@ def test_unknown_usage_and_provider_overshoot_are_not_free(bundle, monkeypatch, 
     assert result['budgets']['totals']['tokens'] == (100 if unknown else 130)
     assert result['budgets']['totals']['unknown_calls'] == int(unknown)
     runtime.resume(Path(result['work']), execute=True)
+    assert len(calls) == 1
+
+
+def test_cli_token_amendment_preserves_spending_inputs_and_completed_decision(bundle, monkeypatch):
+    path, data = bundle
+    update(bundle, limits=data['limits'] | {'max_tokens': 100})
+    calls = fake_model(monkeypatch, [response()], tokens=130)
+    stopped = runtime.run(path, execute=True)
+    work = Path(stopped['work'])
+    originals = {name: (work / name).read_bytes()
+                 for name in ('config.json', 'research-metadata.json', 'state.json')}
+    source = path.read_bytes()
+    cli = CliRunner()
+    argv = ['--json', 'agent', 'resume', '--run', str(work), '--max-tokens', '500']
+    preview = cli.invoke(app, argv)
+    assert preview.exit_code == 0, preview.output
+    proposal = json.loads(preview.stdout)['result']
+    assert proposal['proposed_max_tokens'] == 500
+    assert proposal['budgets']['limits']['max_tokens'] == 100
+    assert all((work / name).read_bytes() == value for name, value in originals.items())
+
+    executed = cli.invoke(app, argv + ['--execute'])
+    assert executed.exit_code == 0, executed.output
+    resumed = json.loads(executed.stdout)['result']
+    assert resumed['status'] == 'completed'
+    assert len(calls) == 1
+    assert resumed['budgets']['calls'] == stopped['budgets']['calls']
+    assert resumed['budgets']['compute'] == stopped['budgets']['compute']
+    assert resumed['budgets']['limits'] == stopped['budgets']['limits'] | {'max_tokens': 500}
+    assert resumed['deadline_epoch'] == stopped['deadline_epoch']
+    assert resumed['budget_amendments'][0]['previous_max_tokens'] == 100
+    assert resumed['budget_amendments'][0]['max_tokens'] == 500
+    assert resumed['turns'][0]['status'] == 'applied'
+    assert path.read_bytes() == source
+    for name in ('config.json', 'research-metadata.json'):
+        assert (work / name).read_bytes() == originals[name]
+    repeated = runtime.resume(work, execute=True, max_tokens=500)
+    assert repeated['budget_amendments'] == resumed['budget_amendments']
+    assert repeated['budgets'] == resumed['budgets']
+    assert len(calls) == 1
+    with pytest.raises(ValueError, match='Completed'):
+        runtime.resume(work, execute=True, max_tokens=1000)
+
+
+def test_token_amendment_continues_saved_handoff_without_repeating_lead(bundle, monkeypatch):
+    path, data = bundle
+    update(bundle, limits=data['limits'] | {'max_tokens': 100})
+    calls = fake_model(monkeypatch, [
+        response('delegate', role='statistician', task='Assess saved evidence.'),
+        response(summary='Use the saved evidence to choose a controlled comparison.'),
+        response(),
+    ])
+    stopped = runtime.run(path, execute=True)
+    assert stopped['status'] == 'stopped' and len(calls) == 1
+    resumed = runtime.resume(Path(stopped['work']), execute=True, max_tokens=500)
+    assert resumed['status'] == 'completed'
+    assert [call['role'] for call in calls] == ['principal', 'statistician', 'principal']
+    assert calls[-1]['event']['summary'] == 'Use the saved evidence to choose a controlled comparison.'
+    assert resumed['budgets']['totals']['tokens'] == 60
+    assert resumed['budgets']['totals']['agent_calls'] == 3
+    assert resumed['budgets']['totals']['gpu_hours'] == 0
+
+
+@pytest.mark.parametrize('allowance', [99, 0, -1, True, 101.5])
+def test_invalid_token_amendment_is_nonmutating(bundle, monkeypatch, allowance):
+    path, data = bundle
+    update(bundle, limits=data['limits'] | {'max_tokens': 100})
+    calls = fake_model(monkeypatch, [response()], tokens=130)
+    stopped = runtime.run(path, execute=True)
+    work = Path(stopped['work'])
+    before = (work / 'state.json').read_bytes()
+    with pytest.raises(ValueError):
+        runtime.resume(work, execute=True, max_tokens=allowance)
+    assert (work / 'state.json').read_bytes() == before
+    assert len(calls) == 1
+
+
+def test_token_amendment_cannot_extend_expired_deadline(bundle, monkeypatch):
+    path, data = bundle
+    update(bundle, limits=data['limits'] | {'max_tokens': 100})
+    calls = fake_model(monkeypatch, [response()], tokens=130)
+    stopped = runtime.run(path, execute=True)
+    work = Path(stopped['work'])
+    before = (work / 'state.json').read_bytes()
+    monkeypatch.setattr(runtime.time, 'time', lambda: stopped['deadline_epoch'])
+    with pytest.raises(budget.Exhausted, match='deadline'):
+        runtime.resume(work, execute=True, max_tokens=500)
+    assert (work / 'state.json').read_bytes() == before
+    assert len(calls) == 1
+
+
+def test_token_limit_changes_require_consistent_amendment_history(bundle, monkeypatch):
+    calls = fake_model(monkeypatch, [response()])
+    finished = runtime.run(bundle[0], execute=True)
+    work = Path(finished['work'])
+    _, state = runtime._verify(work)
+    state['budgets']['limits']['max_tokens'] += 100
+    runtime._save(work, state)
+    with pytest.raises(store.RunnerError, match='shared limits'):
+        runtime.status(work)
     assert len(calls) == 1
 
 

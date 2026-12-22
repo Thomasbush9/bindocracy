@@ -124,12 +124,13 @@ def run(config: Path, *, execute: bool = False, work: Path | None = None,
     return _outcome(work, kind, 'run', code)
 
 
-def resume(run: Path, *, execute: bool = False) -> dict:
-    """Continue a saved campaign without consulting editable source files."""
+def resume(run: Path, *, execute: bool = False, max_tokens: int | None = None) -> dict:
+    """Continue saved work; token increases require explicit operator authorization."""
     if _research_run(run):
         from bindocracy.agentic.research import runtime
         with _execution_context() if execute else nullcontext():
-            return runtime.resume(run, execute=execute)
+            return runtime.resume(run, execute=execute, max_tokens=max_tokens)
+    bundle.require(max_tokens is None, 'Token allowance amendments require a research campaign')
     work, kind, runtime = _saved(run)
     bundle.require(kind == 'adaptive-campaign', 'Document relay cannot resume; use a fresh workspace')
     storage, workflow, _ = launcher.engine(kind)

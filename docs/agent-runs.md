@@ -95,6 +95,15 @@ bindocracy agent resume --run "$RUN" --execute   # original snapshots and budget
 
 `status` reads saved state only: no live scheduler probe and no model. `report` rebuilds HTML/Markdown and public history offline under the run lock. `resume` preserves the frozen instructions, role registry, original deadline and spent/reserved resources. If token accounting was blocked, it rereads the same native session and successful invocation receipt; recovered usage can unblock the saved decision without repeating the model call. Missing usage and failed receipts still block. Changed snapshots or ambiguous submissions are not silently repaired by new scientific jobs.
 
+An operator can explicitly increase a research run's **total** token allowance, including spending already recorded:
+
+```sh
+bindocracy agent resume --run "$RUN" --max-tokens 5000000            # preview only
+bindocracy agent resume --run "$RUN" --max-tokens 5000000 --execute  # authorize and continue
+```
+
+The increase is recorded atomically with the ledger in `state.json` under `budget_amendments`. Original input snapshots, elapsed deadline, compute limits, reservations, role decisions and token charges are retained. The effective allowance appears in status and reports. Repeating the same allowance is idempotent; decreases, expired deadlines and increases for completed campaigns are rejected. This is an operator command, not an agent-native action.
+
 Inspect:
 
 - `REPORT.html` / `REPORT.md`: public rationales/citations, role handoffs, native actions, failures, budgets, outstanding work and links to evidence. Metric plots appear only for explicit measured rows and keep evaluator/run/replicate/protocol identities separate.

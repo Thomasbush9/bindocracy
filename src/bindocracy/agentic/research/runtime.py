@@ -55,12 +55,28 @@ def _verify(work: Path) -> tuple[dict, dict]:
     content = {k: v for k, v in state.items() if k != 'integrity'}
     if state.get('integrity') != _digest(content):
         raise store.RunnerError('Research state integrity mismatch; no work admitted')
+    limits = deepcopy(config['limits'])
+    amendments = state.get('budget_amendments', [])
+    if not isinstance(amendments, list):
+        raise store.RunnerError('Invalid operator budget amendment history')
+    for amendment in amendments:
+        fields = ('timestamp', 'previous_max_tokens', 'max_tokens')
+        settings.keys(amendment, fields, 'budget amendment', required=fields)
+        settings.text(amendment['timestamp'], 'budget amendment timestamp')
+        for field in fields[1:]:
+            settings.number(amendment[field], field, integer=True)
+        if (amendment['previous_max_tokens'] != limits['max_tokens']
+                or amendment['max_tokens'] <= limits['max_tokens']):
+            raise store.RunnerError('Operator budget amendment chain is inconsistent')
+        limits['max_tokens'] = amendment['max_tokens']
     if (state.get('schema_version') != STATE_VERSION
             or state['deadline_epoch'] != metadata['deadline_epoch']
             or state['budgets']['deadline_epoch'] != metadata['deadline_epoch']
             or state['budgets']['started_epoch'] != metadata['started_epoch']
-            or state['budgets']['limits'] != config['limits']):
+            or state['budgets']['limits'] != limits):
         raise store.RunnerError('Research original deadline or shared limits changed')
+    # Only the effective in-memory view changes; original inputs stay immutable.
+    config['limits'] = limits
     for source, expected in config['input_hashes'].items():
         if source == config['project']:
             continue
@@ -452,12 +468,31 @@ def run(config_path: Path, *, execute=False, work=None, on_started=None) -> dict
         return _drive(work, config, state, lock_fd)
 
 
-def resume(work: Path, *, execute=False) -> dict:
+def resume(work: Path, *, execute=False, max_tokens: int | None = None) -> dict:
     work = store.workspace_path(Path(work))
     with lock(work) as lock_fd:
         config, state = _verify(work)
+        previous = config['limits']['max_tokens']
+        if max_tokens is not None:
+            settings.number(max_tokens, 'max_tokens', integer=True)
+            if max_tokens < previous:
+                raise ValueError('Resume can only increase the total token allowance')
         if not execute:
-            return dict(_result(work, state), execute=False, preview=True)
+            result = dict(_result(work, state), execute=False, preview=True)
+            if max_tokens is not None:
+                result['proposed_max_tokens'] = max_tokens
+            return result
+        if max_tokens is not None and max_tokens > previous:
+            budget.check_time(state['budgets'], time.time())
+            if state['status'] == 'completed':
+                raise ValueError('Completed campaigns cannot receive additional token allowance')
+            amendment = {'timestamp': store.stamp(), 'previous_max_tokens': previous,
+                         'max_tokens': max_tokens}
+            state.setdefault('budget_amendments', []).append(amendment)
+            state['budgets']['limits']['max_tokens'] = max_tokens
+            config['limits']['max_tokens'] = max_tokens
+            _save(work, state)
+            _event(work, 'operator-budget-amendment', **amendment)
         return _drive(work, config, state, lock_fd)
 
 

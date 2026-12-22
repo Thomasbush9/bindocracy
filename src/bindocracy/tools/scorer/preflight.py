@@ -23,6 +23,7 @@ from bindocracy.tools.scorer.config import (
     DEPRECATED_MODELS,
     MOVED_TO_FUNCTIONS,
     ScorerConfig,
+    ScorerRuntime,
 )
 
 # Amino acids mosaic's TOKENS covers. A design containing anything else cannot
@@ -69,6 +70,24 @@ def source_tree_digest(root: Path) -> str:
     if not parts:
         raise ConfigPreflightError(f"dev_source has no Python files: {root}")
     return sha256_text("\n".join(parts))
+
+
+def validate_runtime_paths(runtime: ScorerRuntime) -> None:
+    """Check shared assets and scratch without candidates, imports or allocation."""
+    for label, path in (
+        ("container", runtime.container),
+        ("weights", runtime.weights),
+        ("exec_wrapper", runtime.exec_wrapper),
+    ):
+        if not path.exists():
+            raise ConfigPreflightError(f"scorer {label} not found: {path}")
+    if runtime.dev_source is not None and not (runtime.dev_source / "mosaic").is_dir():
+        raise ConfigPreflightError(
+            f"dev_source has no mosaic/ subdirectory: {runtime.dev_source}; "
+            "mosaic-exec.sh binds this over /opt/mosaic/src and refuses otherwise"
+        )
+    if not runtime.scratch.parent.is_dir():
+        raise ConfigPreflightError(f"scratch parent does not exist: {runtime.scratch.parent}")
 
 
 def preflight_scorer(general: GeneralConfig, model: ScorerConfig) -> ScorerPreflight:
@@ -168,27 +187,10 @@ def preflight_scorer(general: GeneralConfig, model: ScorerConfig) -> ScorerPrefl
     # Runtime paths. A missing weights tree turns into a download attempt under
     # offline mode, which surfaces as an unrelated network error deep in a
     # model constructor.
-    for label, path in (
-        ("container", model.runtime.container),
-        ("weights", model.runtime.weights),
-        ("exec_wrapper", model.runtime.exec_wrapper),
-    ):
-        if not Path(path).exists():
-            raise ConfigPreflightError(f"scorer {label} not found: {path}")
+    validate_runtime_paths(model.runtime)
     dev_source_sha256 = None
     if model.runtime.dev_source is not None:
-        dev_root = Path(model.runtime.dev_source)
-        if not (dev_root / "mosaic").is_dir():
-            raise ConfigPreflightError(
-                f"dev_source has no mosaic/ subdirectory: {dev_root}; "
-                "mosaic-exec.sh binds this over /opt/mosaic/src and refuses otherwise"
-            )
-        dev_source_sha256 = source_tree_digest(dev_root)
-
-    if not Path(model.runtime.scratch).parent.is_dir():
-        raise ConfigPreflightError(
-            f"scratch parent does not exist: {Path(model.runtime.scratch).parent}"
-        )
+        dev_source_sha256 = source_tree_digest(model.runtime.dev_source)
 
     # Sharding wider than the set would plan empty tasks, and an empty task's
     # status is indistinguishable from a task that died before writing one.

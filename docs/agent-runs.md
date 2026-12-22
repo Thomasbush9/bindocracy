@@ -1,196 +1,136 @@
-# Reviewed agent runs
+# Reviewed autonomous research runs
 
-The installed `bindocracy agent` commands add a reviewed agent bundle to an
-**existing campaign**. A checkout is not required. Install Bindocracy normally
-with pip/uv, or activate its existing environment. Nothing starts on installation
-or initialization; `run` and `resume` are previews unless you add `--execute`.
+`bindocracy agent` adds an editable agent bundle to an **existing native campaign**. Install/activate Bindocracy, create a project and campaign with the native CLI/TUI, then configure the agent before choosing scientific tools. Initialization does not require an installed RFD4 runtime, a selected scorer, a numeric score cutoff or existing launch templates.
 
-## Initialize and review
-
-Your native project must already contain a target, an RFD4 design launch and an
-ESMFold2 scorer configuration. Use the existing setup/TUI and launch/scorer
-commands to prepare those. Enter the campaign directory:
+## Initialize, review, preview
 
 ```sh
+cd /shared/project/campaign
 bindocracy agent init
+# Edit agent/GOAL.md, agent/run.yaml, roles and documents.
 bindocracy agent run --config agent/run.yaml
 ```
 
-Both commands are offline: no OMP process, executable probe, scheduler request or
-GPU job. `init` validates existing configuration and creates `agent/` atomically;
-it refuses to overwrite any existing destination. Preview does not create a run.
-
-To select explicitly, or create another reviewed variant:
+Both commands are offline: no model process, scheduler submission or tool installation. Preview does not create a run directory. Initialization publishes a new bundle atomically and refuses to overwrite an existing destination. An explicit campaign can locate its project; otherwise discovery uses the current campaign or the project's sole registered campaign. Ambiguity requires `--campaign`.
 
 ```sh
 bindocracy agent init --campaign /shared/project/campaign \
-  --design rfd4_proteina --scorer esmfold2 --output agents/alternative
+  --goal /shared/prompts/reviewed-goal.md --output /shared/project/campaign/research-agent
 ```
 
-The `--output` parent must already exist. `--project` can identify a project
-outside the current directory; an explicit campaign can locate its own project.
-Without `--campaign`, the command uses the current campaign or the project's sole
-registered campaign. Ambiguous supported launches/scorers require `--design` or
-`--scorer`; it never silently chooses between them.
+The output parent must exist. `--goal` copies the supplied UTF-8 text; it does not modify the original. The checkout includes an adapted GFP example at `instructions/research/GFP.md`. It removes the source prompt's other targets, Modal-specific lifecycle, assumed external corpus, mandatory scorers, fixed sample/order quotas and unavailable external integrations. Review its site-path hints and permissions before use.
 
-| Editable input | Purpose |
+| Input | Purpose |
 |---|---|
-| `agent/run.yaml` | Workflow, named role bindings, models/tools, document assignments, global call/time caps |
-| `agent/GOAL.md` | Scientific task and required public decision summaries |
-| `agent/roles/scientist.md` | Planner responsibilities and evidence requirements |
-| `agent/roles/operator.md` | Execution responsibilities and Bindocracy handoff requirements |
-| `agent/policy.json` | Numeric objective/filters, permitted parameter rules, round/candidate/resource limits |
-| `agent/project.json` | References to the existing project, campaign, selected launch/scorer and campaign database |
-| Existing launch/scorer YAML | Scientific configuration and installed runtime settings—the source of truth |
-| `agent/documents/` | User-supplied reference documents; explicitly assign them in `run.yaml` |
+| `run.yaml` | Project/campaign references, coordinator, arbitrary roles, model/tool selection, document assignments, global budgets and permissions |
+| `GOAL.md` | Scientific question, constraints, controls, evidence expectations and stopping judgment |
+| `roles/*.md` | Role responsibilities; names and count are editable |
+| `documents/*.md` | Explicitly assigned local reference documents |
+| Native project/campaign/launch/scorer YAML | Full scientific tool settings; native schemas and preflight remain authoritative |
 
-References resolve relative to the file containing them. Scientific settings are
-not copied into another editable agent configuration. Edits to the referenced
-native YAML are picked up by the next preview/new run; each executed run freezes
-its effective inputs and their source provenance.
+The default roles are lead, literature and reviewer, not required workflow slots. Change the names, add/remove roles and choose `workflow.coordinator`. References resolve beside `run.yaml`; registered documents are UTF-8 text/Markdown. Agents receive the shared goal, their role prompt and assigned documents, plus the document/role assignment catalog for deliberate delegation. Initial goal/prompts/documents are snapshotted on execution. Native scientific authoring remains editable until native plans freeze each admitted experiment.
 
-The initial policy permits three additional rounds, uses the selected launch's
-candidate count, targets strict `esmfold2_iptm > 0.8`, and starts without a previous
-baseline. It conservatively allows length/seed variation; recycling strategy,
-job count and batch allocation initially remain at their reviewed values.
-Review these bounds, scoring setup, partitions, worker times and total budgets
-before execution. `GOAL.md` prose does not override the numeric policy.
+Native preflight rejection returns an explicit error to the requesting role so it can correct its scientific configuration without human intervention. It submits no jobs and consumes no compute reservation. Integrity failures and ambiguous submissions remain blocked rather than retried blindly. Prior decisions/results are indexed by artifact path; large new events are stored intact instead of repeatedly filling model context.
 
-A fresh campaign records `initial-context.json` as **unmeasured configuration**,
-not a fabricated baseline score. To use previous results, set `baseline_work` in
-the policy to a compatible completed execution workspace (for example a prior
-run's `rounds/001`), then preview again. The target/scoring identity and evidence
-must pass validation.
+## Decision space and managed actions
 
-## Execute only after approval
+The coordinator decides what experiments answer the goal, which supported tools/configurations to use, how many jobs/candidates to allocate and when further experimentation is unjustified. There is no built-in success metric or mandatory RFD4/ESMFold2 pair. Confidence predictions are not proof of binding.
+
+Each activation returns one structured decision with a concise **public rationale** and evidence references:
+
+- `delegate`: give a named role a focused task; its `finish` returns findings to the requester.
+- `create_role`: create a scoped collaborator if permitted, within `max_roles`; no new budget is created.
+- `native`: request a managed Bindocracy command. Discovery/schema/authoring/inspection, pipelines, source-run/selection-based scoring, tool install/link and target MSA use native services and provenance.
+- `finish`: conclude a delegated task or, for the coordinator, the campaign.
+
+Full valid native tool settings are available; there is no agent-specific whitelist of binder length/seed fields. Native plugin validation, input identities, dependencies, licensing and site policies still apply. A native action is not an unrestricted shell: the adapter validates command families and derives reservations from actual frozen native resources. Harness tools exclude shell/eval/subagent launching, so scientific execution goes through the adapter. Local document/file access is **not an operating-system sandbox**; use trusted inputs and a suitably restricted account.
+
+Tool installation uses registered recipes. `install_tools` permits requests, `allow_build` separately permits source builds, and `accepted_licenses` contains explicitly reviewed recipe/license identifiers. Agents cannot grant themselves legal access. Reuse registered assets before downloading or rebuilding; GPU qualification is scientific work, not an implicit initialization side effect. Native submissions disable automatic Slurm requeue so repeated allocations cannot silently evade a reservation.
+
+## Shared budgets
+
+The default editable limits are a starting example, not a recommendation for every target:
+
+```yaml
+limits:
+  max_elapsed_seconds: 43200
+  max_agent_calls: 30
+  max_tokens: 500000
+  tokens_per_call: 16000
+  max_gpu_hours: 12.0
+  max_cpu_hours: 48.0
+  max_roles: 8
+permissions:
+  create_roles: true
+  install_tools: true
+  allow_build: false
+  accepted_licenses: []
+```
+
+All roles and delegated work share durable ledgers. Calls and compute are reserved before side effects; failed/uncertain work remains charged conservatively. CPU/GPU-hours are worst-case allocation reservations, not measured utilization or billing. Native walltimes/controller deadlines also bound owned work. Queuing, inspection and models consume the original elapsed deadline; resume does not restart it.
+
+**Token limits are admission limits, not hard provider caps.** The supported OMP harness exposes time limits but no token cap. The runner reserves `tokens_per_call`, accounts actual native session usage when available, charges overshoot, and retains the reservation when usage cannot be established. Missing usage blocks further model admission rather than being counted as zero. A running call can exceed its token reservation; review this limitation before a long unattended run.
+
+## Execute after review
 
 ```sh
 bindocracy agent run --config agent/run.yaml --execute
 ```
 
-Execution requires authenticated `omp` and the installed `bindocracy` CLI on PATH.
-The foreground controller prints its run directory and creates a unique private
-`agent/runs/<timestamp>-<id>/`. The path displayed by a preview is tentative;
-execution chooses a fresh ID. Use shared storage accessible to the cluster.
-No tmux session or persistent server is created automatically.
+Requires authenticated OMP and Bindocracy in the selected environment. The foreground controller prints a unique private `agent/runs/<timestamp>-<id>/` directory. No tmux/server is created automatically. Use shared storage accessible to the cluster and keep this environment stable for the run.
 
-The scientist proposes a complete allowed parameter map, cites evidence, and
-provides an observation, hypothesis, expected outcome and concise public
-justification. Code validates the proposal and reserves its candidate/GPU-hour
-budget before execution. The operator receives the accepted frozen configuration
-and uses native Bindocracy planning/submission. Python monitors jobs; models are
-activated at decision, completion or failure boundaries, not for status polling.
+Python submits/reconciles native operations and polls their persisted scheduler state. **No model activation occurs for each poll.** A terminal scientific success/failure returns evidence to the requesting role. Uncertain submissions block rather than trigger speculative replacement. MSA preparation and CPU installation expose durable nonblocking state, so restart does not intentionally resubmit the same owned operation.
 
-The execution profile is deliberately bounded: RFD4 generation, full-complex
-ESMFold2 scoring with one sample, one scoring shard and one GPU worker at a time.
-Unsupported custom specs, drivers, candidate selection, extra readers and other
-scientific configurations fail explicitly instead of being silently discarded.
-Before activating the executor, execution and resume create or restore the
-round-local scorer scratch parent and check the configured scorer container,
-weights directory, wrapper and optional source overlay. Missing paths stop the
-round before generation can start; this does not verify model loading or weight
-completeness. Existing plans, generated designs and scratch contents are preserved.
-`init` and preview remain read-only and do not qualify GPU readiness.
+Stopping the controller does not cancel submitted jobs. An exhausted elapsed budget can leave outstanding jobs; reports distinguish them from completed work. Keep ownership receipts and inspect/reconcile them before starting replacements. Concurrent autonomous writers to the same campaign/project are not supported; use a fresh campaign for an independent run.
 
-Each round materializes isolated native authoring files from the frozen inputs.
-It does not rewrite the original project/campaign/launch/scorer files. Independently
-validated, completed generation/scoring/ranking bundles are then published into
-the **original `campaign.duckdb`**. Published run display names are namespaced as
-`agent-<UUID>` to avoid collisions with native `r0001` names; UUIDs, candidate IDs,
-configs and metrics retain their identity. `project-publication.json` records the
-source bundles and publication mapping. Publication is idempotent: an interrupted
-publication retries ingestion, not generation or scoring.
-
-## Inspect, resume and report
+## Inspect, resume, report
 
 ```sh
-RUN=agent/runs/<timestamp>-<id>
-
+RUN=/shared/project/campaign/agent/runs/<timestamp>-<id>
 bindocracy agent status --run "$RUN"
 bindocracy agent report --run "$RUN"
-
-# Adaptive campaigns only; first inspect the continuation preview.
-bindocracy agent resume --run "$RUN"
-bindocracy agent resume --run "$RUN" --execute
+bindocracy agent resume --run "$RUN"             # preview
+bindocracy agent resume --run "$RUN" --execute   # original snapshots and budgets
 ```
 
-`status` reads saved state, call reservations, candidate/GPU-hour reservations and
-report locations without taking an execution lock, invoking a model or probing
-the scheduler. Its timestamp describes saved evidence, **not a live scheduler
-observation**. It works while an activation is running.
+`status` reads saved state only: no live scheduler probe and no model. `report` rebuilds HTML/Markdown and public history offline under the run lock. `resume` preserves the frozen instructions, role registry, original deadline and spent/reserved resources. Changed snapshots or ambiguous submissions are not silently repaired by new scientific jobs.
 
-`report` regenerates HTML and public conversation exports from saved evidence.
-It takes the run lock and refuses to race an active controller. No model or job is
-launched. Reports distinguish measured results from initial configuration and
-retain per-round proposals, outcomes, score plots and evidence links.
+Inspect:
 
-`resume` uses only immutable run snapshots, even if the editable bundle/native
-configuration has changed or disappeared. It preserves the original deadline,
-accepted proposals, candidate reservations and global call budget. Failed or
-interrupted activations remain charged. Changed snapshots or inconsistent
-reservations stop continuation rather than refunding resources or silently
-starting another run. A completed run is not reactivated. Stopping the controller
-does not cancel already submitted jobs; reconcile saved job evidence before
-resuming.
+- `REPORT.html` / `REPORT.md`: public rationales/citations, role handoffs, native actions, failures, budgets, outstanding work and links to evidence. Metric plots appear only for explicit measured rows and keep evaluator/run/replicate/protocol identities separate.
+- `conversation.md` / `conversation.jsonl`: ordered public messages and tool events, excluding private reasoning.
+- `state.json`, `events.jsonl`, `history/turns/`, `actions/`: decisions, activation records, native identities and recovery evidence.
+- The original campaign database and native plan/result directories: authoritative scientific outputs, not a parallel agent-only result store.
 
-Inspect `REPORT.html`, `REPORT.md`, `conversation.md` / `conversation.jsonl`,
-accepted proposals, round configurations/results and publication receipts.
-Public exports contain public messages/tool history and decision summaries, not
-private chain-of-thought. Raw native sessions remain private run artifacts.
+Native `history/sessions/` files can contain provider-private metadata. Share filtered public exports, not raw sessions, when that distinction matters. Quantitative reports distinguish reservations from utilization and missing checks from negative results. No Slack or Google Drive integration is enabled.
 
-Add root `--json` for machine-readable command results, for example:
+Add root `--json` for machine-readable envelopes; progress is stderr:
 
 ```sh
 bindocracy --json agent status --run "$RUN"
 ```
 
-Execution progress is written to stderr; stdout contains one JSON result envelope.
+## Existing bounded workflows
 
-## Roles and documents
+Existing schema-v1 `adaptive-campaign` and `document-relay` bundles retain their original engines; they are not silently migrated. For an explicit RFD4 + ESMFold2 regression scaffold:
 
-`workflow.bindings` maps fixed workflow slots to your role names. Adaptive runs
-have `planner` and `executor`; the CPU document relay has `main` and `literature`.
-All declared roles must be bound exactly once. Arbitrary role graphs, automatic
-spawning and additional roles are not part of this version.
+```sh
+bindocracy agent init --workflow adaptive-campaign \
+  --design rfd4_proteina --scorer esmfold2 --output bounded-agent
+```
 
-For each role, edit `prompt`, `model`, `tools`, `documents` and
-`turn_timeout_seconds`. `model: null` uses the authenticated OMP default. Tools
-cannot exceed the workflow slot's supported profile. A role timeout must fit the
-campaign turn cap. Global YAML elapsed/call caps apply in addition to per-round
-and planner limits; resume never resets them.
+That profile still requires its existing native launches/assets, numeric policy and bounded parameter rules. It retains three-stage RFD4/ESMFold2/confidence orchestration, immutable round snapshots and idempotent publication into the original DB. The CPU document-relay example remains `instructions/document-test/run.yaml`: three activations, no scientific jobs, deterministic information-transfer grading and no resume. Keep an old run's original checkout/environment for continuation; do not edit its frozen metadata to force an upgrade.
 
-For a reference file, add a name/path under `documents` and include that name in
-the appropriate role's `documents` list. Every declared document must be assigned.
-Only assigned documents are included in each role's context. This is **not an
-operating-system sandbox**: the executor has shell access. Use trusted inputs,
-review permissions, and run under an appropriately restricted account.
+## Code organization
 
-Scientific permissions currently cover binder length, RFD4 recycling strategy,
-seed, generation jobs, designs per job and batch size. Rules require consistent
-mirrored configuration fields, fixed `jobs × designs_per_job` candidate count,
-and a batch size dividing designs per job. They do not grant arbitrary changes
-to targets, scoring protocols, paths, commands or budgets.
+- `cli.py`, `service.py`: public lifecycle and workflow dispatch.
+- `scaffold.py`, `templates/research/`: agent-first configuration/prompts.
+- `research/config.py`: strict reviewed configuration.
+- `research/runtime.py`: durable role delegation and event-driven action loop.
+- `research/budget.py`, `research/harness.py`: shared admission/accounting and bounded OMP activation.
+- `research/actions.py`: native Bindocracy planning, cost extraction, execution and reconciliation.
+- `research/report.py`: offline generic evidence reports.
+- Native `runs/msa.py`, `onboarding/msa.py`, `provisioning/compute.py`: reusable durable scientific/setup operations.
+- `bundle/`, `campaign/`, `execution/`, `document/`: existing bounded workflows and shared persistence/history helpers.
 
-## Runtime layout and examples
-
-The installed runtime lives under `bindocracy.agentic`:
-
-- `cli.py` / `service.py`: commands, explicit admission, status, resume and reporting.
-- `scaffold.py` / `project.py`: project discovery, editable references, frozen native
-  configuration materialization and result publication.
-- `bundle/`: input validation, role contexts and durable global call reservations.
-- `campaign/`: proposals, evidence, iteration budgets, round admission and campaign reports.
-- `execution/`: OMP invocation, native Bindocracy job monitoring and public histories.
-- `document/`: CPU-only document-transfer acceptance workflow.
-- `templates/`: installed prompt resources, independent of checkout locations.
-
-The repository's explicit-input example scripts remain available, using the
-installed runtime rather than their own implementation. The reviewed CPU relay
-is `instructions/document-test/run.yaml`; the older GFP example is
-`instructions/adaptive/run.yaml`. Preview either with `bindocracy agent run
---config PATH`. The document relay has exactly three read-only model activations,
-no scientific jobs, deterministic information-transfer grading, and no resume.
-
-Older pre-packaging execution workspaces are not upgraded in place. Keep their
-existing reports/history; use their original runner version for continuation or
-start a newly reviewed run. Do not edit frozen metadata to force compatibility.
+New scientific tools belong in native Bindocracy plugins and provisioning recipes, not another hardcoded agent scorer list. Role prompts and run configuration are user data, not Python workflow branches.

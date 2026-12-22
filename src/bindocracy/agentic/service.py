@@ -1,7 +1,6 @@
 """Public run lifecycle: admission, saved-state inspection and offline reporting."""
 from __future__ import annotations
 
-from contextlib import contextmanager
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -9,6 +8,8 @@ import shutil
 import signal
 from typing import Callable
 import uuid
+
+import yaml
 
 from bindocracy.agentic.bundle import bundle, launcher, roles
 from bindocracy.agentic.execution import state as store
@@ -18,6 +19,20 @@ _FILES = {
     'adaptive-campaign': ('campaign.json', 'campaign-metadata.json', 'campaign-state.json', 'campaign-result.json'),
     'document-relay': ('config.json', 'run-metadata.json', 'run-state.json', 'run-result.json'),
 }
+
+
+def _research_config(path: Path) -> bool:
+    """Only select the engine here; its strict loader validates the complete document."""
+    try:
+        value = yaml.load(path.read_text(encoding='utf-8'), Loader=bundle._Loader)
+    except yaml.YAMLError as error:
+        raise store.RunnerError(f'Invalid run YAML: {error}') from error
+    return (isinstance(value, dict) and isinstance(value.get('workflow'), dict)
+            and value['workflow'].get('kind') == 'research-campaign')
+
+
+def _research_run(path: Path) -> bool:
+    return os.path.lexists(path.expanduser().absolute() / 'research-metadata.json')
 
 
 def _workspace(path: Path) -> Path:
@@ -75,6 +90,10 @@ def _execution_context():
 def run(config: Path, *, execute: bool = False, work: Path | None = None,
         on_started: Callable[[Path], None] | None = None) -> dict:
     """Prepare editable inputs once. Only explicit execution creates a fresh run."""
+    if _research_config(config.expanduser().absolute()):
+        from bindocracy.agentic.research import runtime
+        with _execution_context() if execute else nullcontext():
+            return runtime.run(config, execute=execute, work=work, on_started=on_started)
     selected = bundle.load(config.expanduser().absolute())
     kind, runtime = selected.spec['workflow']['kind'], selected.runtime
     prepared = launcher.prepare(selected)
@@ -106,7 +125,11 @@ def run(config: Path, *, execute: bool = False, work: Path | None = None,
 
 
 def resume(run: Path, *, execute: bool = False) -> dict:
-    """Continue a saved adaptive campaign without consulting editable source files."""
+    """Continue a saved campaign without consulting editable source files."""
+    if _research_run(run):
+        from bindocracy.agentic.research import runtime
+        with _execution_context() if execute else nullcontext():
+            return runtime.resume(run, execute=execute)
     work, kind, runtime = _saved(run)
     bundle.require(kind == 'adaptive-campaign', 'Document relay cannot resume; use a fresh workspace')
     storage, workflow, _ = launcher.engine(kind)
@@ -132,6 +155,9 @@ def resume(run: Path, *, execute: bool = False) -> dict:
 
 def status(run: Path) -> dict:
     """Inspect last saved evidence, even while an activation holds the execution locks."""
+    if _research_run(run):
+        from bindocracy.agentic.research import runtime
+        return runtime.status(run)
     work, kind, runtime = _saved(run)
     _, metadata_name, state_name, result_name = _FILES[kind]
     metadata = _read(work, metadata_name, optional=True)
@@ -159,6 +185,9 @@ def status(run: Path) -> dict:
 
 def report(run: Path) -> dict:
     """Rebuild public histories and HTML solely from the frozen run evidence."""
+    if _research_run(run):
+        from bindocracy.agentic.research import runtime
+        return runtime.report(run)
     work, kind, _ = _saved(run)
     storage, _, renderer = launcher.engine(kind)
     with storage.lock(work):

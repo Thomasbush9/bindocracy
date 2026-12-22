@@ -10,7 +10,13 @@ from threading import Event
 import pytest
 
 from bindocracy.config.models import ClusterConfig, TargetConfig
-from bindocracy.runs.msa import MsaConfig, prepare_target_msa, validate_msa_installation
+from bindocracy.runs.msa import (
+    MsaConfig,
+    advance_target_msa,
+    plan_target_msa,
+    prepare_target_msa,
+    validate_msa_installation,
+)
 
 
 def msa_environment(tmp_path, monkeypatch):
@@ -37,6 +43,8 @@ def msa_environment(tmp_path, monkeypatch):
     def search(argv, **kwargs):
         if argv[0] == "sacct":
             return subprocess.CompletedProcess(argv, 0, "1234|COMPLETED|0:0\n", "")
+        if argv[0] == "squeue":
+            return subprocess.CompletedProcess(argv, 0, "", "")
         calls.append(argv)
         script = Path(argv[-1]).read_text().splitlines()[-1]
         command = shlex.split(script.removeprefix("exec "))
@@ -135,7 +143,8 @@ def test_failed_or_changed_search_never_publishes(preparation, tmp_path, monkeyp
         run(preparation, output)
     assert not output.exists()
     records = list(config.cache.glob("bindocracy-msa-v1/.*-*/preparation.json"))
-    assert len(records) == 1 and json.loads(records[0].read_text())["status"] == "failed"
+    assert len(records) == 1
+    assert json.loads(records[0].read_text())["status"] == ("unknown" if outcome == "failed" else "failed")
 
 
 def test_wrong_existing_alignment_and_external_publication_preserved(preparation, tmp_path, monkeypatch):
@@ -234,9 +243,11 @@ def test_cache_hit_does_not_require_cache_write_permission(preparation, tmp_path
     assert repeated["cache_key"] == result["cache_key"] and len(preparation[3]) == 1
 
 
-@pytest.mark.parametrize("accounting", ["1234|TIMEOUT|0:0\n", "1234|FAILED|1:0\n",
-                                        "1234|COMPLETED|1:0\n", "1234|RUNNING|0:0\n", ""])
-def test_zero_sbatch_exit_does_not_override_scheduler_failure(preparation, tmp_path, monkeypatch, accounting):
+@pytest.mark.parametrize(("accounting", "state"), [
+    ("1234|TIMEOUT|0:0\n", "failed"), ("1234|FAILED|1:0\n", "failed"),
+    ("1234|COMPLETED|1:0\n", "failed"), ("1234|RUNNING|0:0\n", "running"), ("", "unknown"),
+])
+def test_zero_sbatch_exit_does_not_override_scheduler_failure(preparation, tmp_path, monkeypatch, accounting, state):
     normal = preparation[4]
 
     def search(argv, **kwargs):
@@ -246,8 +257,10 @@ def test_zero_sbatch_exit_does_not_override_scheduler_failure(preparation, tmp_p
 
     monkeypatch.setattr("bindocracy.runs.msa.subprocess.run", search)
     output = tmp_path / "target.a3m"
-    with pytest.raises(ValueError, match="Slurm"):
-        run(preparation, output)
+    target, config, cluster, _, _ = preparation
+    plan = plan_target_msa(target, config=config, cluster=cluster, output=output)
+    outcome = advance_target_msa(plan)
+    assert outcome["state"] == state
     assert not output.exists()
 
 

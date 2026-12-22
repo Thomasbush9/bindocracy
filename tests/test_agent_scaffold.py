@@ -1,6 +1,7 @@
 """Offline project references, immutable science snapshots and native DB publication."""
 import hashlib
 import json
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -13,6 +14,8 @@ from bindocracy.agentic import project, scaffold
 from bindocracy.agentic.execution import state as store
 from bindocracy.agentic.execution import supervisor
 from bindocracy.agentic.execution.state import RunnerError
+
+adaptive_scaffold = partial(scaffold.initialize, workflow='adaptive-campaign')
 
 
 def save(path, value):
@@ -80,7 +83,7 @@ def native_runtime(native_project):
 @pytest.fixture
 def round_workspace(native_runtime, tmp_path):
     root, campaign = native_runtime
-    bundle = scaffold.initialize(project=root, campaign=campaign)
+    bundle = adaptive_scaffold(project=root, campaign=campaign)
     sources = project.read_sources(bundle['directory'] / 'project.json')
     work = tmp_path / 'round'
     work.mkdir()
@@ -113,7 +116,7 @@ def test_init_discovers_campaign_and_never_mutates_science(native_project, monke
     root, campaign = native_project
     monkeypatch.chdir(campaign)
     before = tree_bytes(root)
-    result = scaffold.initialize()
+    result = adaptive_scaffold()
     destination = campaign / 'agent'
     assert result['config'] == destination / 'run.yaml'
     assert all((root / path).read_bytes() == content for path, content in before.items())
@@ -135,7 +138,7 @@ def test_init_discovers_campaign_and_never_mutates_science(native_project, monke
 def test_reference_snapshot_preserves_edited_native_science(native_project, monkeypatch):
     root, campaign = native_project
     monkeypatch.chdir(root)
-    result = scaffold.initialize()
+    result = adaptive_scaffold()
     scorer = root / 'scorers/selected/config.yaml'
     edited = yaml.safe_load(scorer.read_text())
     edited['settings']['model']['recycling_steps'] = 9
@@ -160,7 +163,7 @@ def test_reference_snapshot_preserves_edited_native_science(native_project, monk
 
 def test_generation_edits_do_not_change_target_identity(native_project):
     root, campaign = native_project
-    result = scaffold.initialize(project=root, campaign=campaign)
+    result = adaptive_scaffold(project=root, campaign=campaign)
     before = json.loads(project.read_sources(result['directory'] / 'project.json')['campaign.json'])
     path = campaign / 'launches/design/config.yaml'
     document = yaml.safe_load(path.read_text())
@@ -188,7 +191,7 @@ def test_init_never_overwrites_existing_destination(native_project, tmp_path, ki
         destination.symlink_to(tmp_path / 'missing')
     before = tree_bytes(root)
     with pytest.raises(RunnerError, match='already exists'):
-        scaffold.initialize(project=root, campaign=campaign, output=destination)
+        adaptive_scaffold(project=root, campaign=campaign, output=destination)
     assert tree_bytes(root) == before
     assert destination.is_symlink() if kind == 'symlink' else destination.exists()
 
@@ -198,7 +201,7 @@ def test_ambiguous_registry_requires_explicit_campaign(native_project, monkeypat
     monkeypatch.chdir(root)
     (root / '.bindocracy/campaigns.json').write_text(json.dumps([str(campaign), str(root / 'other')]))
     with pytest.raises(RunnerError, match='--campaign'):
-        scaffold.initialize()
+        adaptive_scaffold()
     assert not (campaign / 'agent').exists()
 
 
@@ -213,7 +216,7 @@ def test_custom_science_is_rejected_not_discarded(native_project, tmp_path, fiel
     save(path, document)
     destination = tmp_path / 'agent'
     with pytest.raises(RunnerError, match='unsupported custom science'):
-        scaffold.initialize(project=root, campaign=campaign, output=destination)
+        adaptive_scaffold(project=root, campaign=campaign, output=destination)
     assert not destination.exists()
     assert not list(tmp_path.glob('.agent-init-*'))
 
@@ -228,7 +231,7 @@ def test_unique_supported_launches_ignore_other_models(native_project):
     save(campaign / 'launches/boltz/config.yaml', other_scorer)
     save(root / 'scorers/boltz/config.yaml', other_scorer)
     before = tree_bytes(root)
-    result = scaffold.initialize(project=root, campaign=campaign)
+    result = adaptive_scaffold(project=root, campaign=campaign)
     descriptor = json.loads((result['directory'] / 'project.json').read_text())
     assert Path(descriptor['design']).parts[-2] == 'design'
     assert Path(descriptor['scorer']).parts[-2] == 'selected'
@@ -245,30 +248,30 @@ def test_explicit_supported_names_resolve_ambiguity(native_project, tmp_path):
     save(root / 'scorers/second/config.yaml', second)
     before = tree_bytes(root)
     with pytest.raises(RunnerError, match='--design'):
-        scaffold.initialize(project=root, campaign=campaign)
+        adaptive_scaffold(project=root, campaign=campaign)
     with pytest.raises(RunnerError, match='--scorer'):
-        scaffold.initialize(project=root, campaign=campaign, design='alternative')
-    result = scaffold.initialize(project=root, campaign=campaign, design='alternative', scorer='second',
+        adaptive_scaffold(project=root, campaign=campaign, design='alternative')
+    result = adaptive_scaffold(project=root, campaign=campaign, design='alternative', scorer='second',
                                  output=tmp_path / 'selected-agent')
     config = json.loads(project.read_sources(result['directory'] / 'project.json')['campaign.json'])
     assert config['protocol']['sampling']['seed_base'] == 61
     assert config['protocol']['scoring_model']['seed'] == 71
     assert tree_bytes(root) == before
     with pytest.raises(ValueError, match='Names'):
-        scaffold.initialize(project=root, campaign=campaign, design='../escape')
+        adaptive_scaffold(project=root, campaign=campaign, design='../escape')
 
 
 def test_source_failure_leaves_no_partial_bundle(native_project, tmp_path):
     root, campaign = native_project
     (root / 'target.fasta').unlink()
     with pytest.raises(RunnerError, match='regular source'):
-        scaffold.initialize(project=root, campaign=campaign, output=tmp_path / 'agent')
+        adaptive_scaffold(project=root, campaign=campaign, output=tmp_path / 'agent')
     assert not (tmp_path / 'agent').exists()
 
 
 def test_round_materialization_preserves_protocol_and_proposal(native_runtime, tmp_path, write_design_set):
     root, campaign = native_runtime
-    result = scaffold.initialize(project=root, campaign=campaign)
+    result = adaptive_scaffold(project=root, campaign=campaign)
     sources = project.read_sources(result['directory'] / 'project.json')
     config = json.loads(sources['campaign.json'])
     config['protocol']['binder_length'] = 84

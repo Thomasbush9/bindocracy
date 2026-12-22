@@ -39,6 +39,12 @@ def test_public_selection_scores_only_shortlist_and_ingests_exact_ids(round_camp
     record = result_of(invoke("score-run", "--directory", root, "--selection", "shortlist",
                               "--scorer", "sequence", "--plan-only"))
     assert record["selection_name"] == "shortlist" and record["state"] == "WAITING"
+    from test_campaign_control import Scheduler
+    from bindocracy.launches.status import status_report
+    scheduler = Scheduler()
+    row = next(row for row in status_report(root, scheduler=scheduler.transport)["runs"]
+               if row["run_id"] == record["run_id"])
+    assert row["selection_name"] == "shortlist" and row["state"] == "WAITING"
     selection = fixtures.selection(record)
     assert [entry.design_id for entry in selection.entries] == identifiers
     assert selection.query["review_digest"] == review["digest"]
@@ -54,6 +60,14 @@ def test_public_selection_scores_only_shortlist_and_ingests_exact_ids(round_camp
                                       [planned.run_id]).fetchall()
     assert [row[0] for row in measured] == sorted(identifiers)
     assert result_of(invoke("results", "--directory", root, "--source-run", source["run_id"]))["candidate_count"] == 4
+    # Dropping the check would hide real cross-selection identity corruption.
+    execution_manifest = root / "runs" / record["run_id"] / "manifest.json"
+    changed = json.loads(execution_manifest.read_text())
+    changed["selection_name"] = "different-shortlist"
+    execution_manifest.write_text(json.dumps(changed))
+    row = next(row for row in status_report(root, scheduler=scheduler.transport)["runs"]
+               if row["run_id"] == record["run_id"])
+    assert row["state"] == "UNKNOWN" and "different launch identities" in row["error"]
 
 
 def test_partial_sources_require_explicit_review_and_keep_original_context(round_campaign):

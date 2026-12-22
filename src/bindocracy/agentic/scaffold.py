@@ -116,9 +116,8 @@ def _policy(config: dict) -> dict:
                              'turn_timeout_seconds', 'poll_seconds')}}
 
 
-def initialize(project: Path | None = None, campaign: Path | None = None, output: Path | None = None,
-               *, design: str | None = None, scorer: str | None = None) -> dict:
-    """Validate offline, then publish once; never touch native science inputs."""
+def _context(project: Path | None, campaign: Path | None):
+    """Resolve ownership without requiring installed tools or selected launches."""
     # An explicit campaign can locate its own project even when invoked outside
     # both trees. Explicit --project is still checked against campaign ownership.
     if project is None and campaign is not None:
@@ -137,13 +136,78 @@ def initialize(project: Path | None = None, campaign: Path | None = None, output
     document, _ = load_campaign(root)
     if document.project_config.resolve() != project_path.resolve():
         raise state.RunnerError('Selected campaign belongs to another project; use its referenced --project')
-    design_path, scorer_path = _select(root, settings, design, scorer)
+    return settings, project_path, root, document
+
+
+def _destination(root: Path, output: Path | None) -> Path:
     raw_destination = Path(output).expanduser().absolute() if output is not None else root / 'agent'
     if os.path.lexists(raw_destination):
         raise state.RunnerError(f'Agent destination already exists; choose another --output: {raw_destination}')
     destination = raw_destination.parent.resolve() / raw_destination.name
     if not destination.parent.is_dir():
         raise state.RunnerError('The --output parent must be an existing directory')
+    return destination
+
+
+def initialize(project: Path | None = None, campaign: Path | None = None, output: Path | None = None,
+               *, workflow: str = 'research-campaign', goal: Path | None = None,
+               design: str | None = None, scorer: str | None = None) -> dict:
+    """Publish agent-first instructions; initialization never qualifies tools or submits jobs."""
+    if workflow == 'adaptive-campaign':
+        if goal is not None:
+            raise state.RunnerError('--goal is for research campaigns; edit the adaptive GOAL.md after init')
+        return _initialize_adaptive(project, campaign, output, design=design, scorer=scorer)
+    if workflow != 'research-campaign':
+        raise state.RunnerError('Workflow must be research-campaign or adaptive-campaign')
+    if design is not None or scorer is not None:
+        raise state.RunnerError('--design/--scorer require --workflow adaptive-campaign; '
+                                'research agents choose their own tools and launches')
+    _, project_path, root, document = _context(project, campaign)
+    destination = _destination(root, output)
+    templates = Path(__file__).parent / 'templates' / 'research'
+    goal_text = (goal.expanduser() if goal is not None else templates / 'GOAL.md').read_text(encoding='utf-8')
+    if not goal_text.strip():
+        raise state.RunnerError('The goal must be nonempty UTF-8 text')
+    roles = {}
+    for name in ('lead', 'literature', 'reviewer'):
+        roles[name] = {'prompt': f'roles/{name}.md', 'model': None,
+                       'documents': ['protocol'],
+                       'tools': ['read', 'write', 'edit', 'grep', 'glob', 'web_search'],
+                       'turn_timeout_seconds': 900}
+    run = {
+        'schema_version': 2, 'name': 'agent-' + document.name,
+        'workflow': {'kind': workflow, 'coordinator': 'lead'},
+        'project': os.path.relpath(project_path, destination),
+        'campaign': os.path.relpath(root, destination),
+        'goal': 'GOAL.md', 'documents': {'protocol': 'documents/protocol.md'},
+        'roles': roles,
+        'limits': {'max_elapsed_seconds': 43200, 'max_agent_calls': 30,
+                   'max_tokens': 500000, 'tokens_per_call': 16000,
+                   'max_gpu_hours': 12.0, 'max_cpu_hours': 48.0, 'max_roles': 8},
+        'permissions': {'create_roles': True, 'install_tools': True,
+                        'allow_build': False, 'accepted_licenses': []},
+        'poll_seconds': 30,
+    }
+    with tempfile.TemporaryDirectory(prefix='.agent-init-', dir=destination.parent) as temporary:
+        staging = Path(temporary)
+        for directory in ('roles', 'documents', 'runs'):
+            (staging / directory).mkdir(mode=0o700)
+        (staging / 'run.yaml').write_text(yaml.safe_dump(run, sort_keys=False))
+        (staging / 'GOAL.md').write_text(goal_text, encoding='utf-8')
+        for name in ('roles/lead.md', 'roles/literature.md', 'roles/reviewer.md', 'documents/protocol.md'):
+            (staging / name).write_bytes((templates / name).read_bytes())
+        publish_directory(staging, destination)
+    return {'directory': destination, 'config': destination / 'run.yaml', 'project': project_path,
+            'workflow': workflow, 'campaign': root / 'campaign.yaml',
+            'database': root / 'campaign.duckdb', 'submitted': False,
+            'next': f'bindocracy agent run --config {destination / "run.yaml"}'}
+
+
+def _initialize_adaptive(project: Path | None, campaign: Path | None, output: Path | None,
+                         *, design: str | None, scorer: str | None) -> dict:
+    settings, project_path, root, _ = _context(project, campaign)
+    design_path, scorer_path = _select(root, settings, design, scorer)
+    destination = _destination(root, output)
     descriptor = {'schema_version': 1, 'kind': 'bindocracy-project',
                   **{key: os.path.relpath(path, destination) for key, path in {
                       'project': project_path, 'campaign': root / 'campaign.yaml', 'design': design_path,

@@ -12,7 +12,7 @@ from bindocracy.campaign.plan import load_plan
 from bindocracy.cli_output import human_style
 from bindocracy.runs.index import LaunchIdentity
 
-_IDENTITY = ("campaign", "target", "tool", "config", "run_id", "stage", "parent_run_id", "parent_run_ids")
+_IDENTITY = ("campaign", "target", "tool", "config", "run_id", "stage", "parent_run_id", "parent_run_ids", "selection_name")
 _PATHS = ("plan", "database", "result_directory", "campaign_config", "launch_config")
 
 

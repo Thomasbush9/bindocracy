@@ -64,14 +64,16 @@ the pipeline, not biological binding. `score-run` remains available for individu
 scoring configurations. `db-update` reconciles completed results; `clean` previews
 safe cache cleanup without removing scientific outputs.
 
-For a reviewed RFD4 + ESMFold2 agent run, enter an existing campaign and use
-`bindocracy agent init`, edit `agent/GOAL.md`, `agent/run.yaml` and
-`agent/policy.json`, then preview with
-`bindocracy agent run --config agent/run.yaml`. No agents or jobs start unless
-you add `--execute`. Scientific configuration stays in the existing native
-launch/scorer files; each run snapshots them and publishes completed results
-into the original campaign database. See the [agent guide](docs/agent-runs.md)
-for role permissions, evidence, budgets and offline inspection.
+For an autonomous research run, enter an existing campaign and use
+`bindocracy agent init`, then review `agent/GOAL.md`, arbitrary named roles,
+documents, permissions and shared budgets in `agent/run.yaml`. Tools and scorers
+need not be selected first: agents choose valid native configurations and request
+managed Bindocracy actions. Preview with
+`bindocracy agent run --config agent/run.yaml`; nothing starts without `--execute`.
+Python monitors submitted work without model polling. Native plans and results
+remain in the campaign database; reports retain public rationales and histories.
+See the [agent guide](docs/agent-runs.md) for admission limits, recovery and the
+explicit bounded RFD4 regression workflow.
 
 Setup saves paths and Slurm defaults once, without runtime environment-variable
 setup or manual native template copying. The [installation guide](docs/install-slurm.md)

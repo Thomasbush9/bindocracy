@@ -139,6 +139,73 @@ def test_failed_preparation_does_not_overwrite_registration(project, msa_prepara
         assert saved["hotspots"] == ["A2"] and "registration changed" in result.stderr
 
 
+def test_durable_prepare_poll_and_idempotent_registration(project, msa_preparation, monkeypatch):
+    from bindocracy.onboarding.msa import advance_project_msa, prepare_project_msa
+
+    configure(project, msa_preparation)
+    manifest = project / "targets/target.yaml"
+    original = manifest.read_bytes()
+    before = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+    plan = prepare_project_msa("target", project=project)
+    assert plan["costs"] == {"gpu_hours": 8.0, "cpu_hours": 64.0}
+    assert {path: path.read_bytes() for path in project.rglob("*") if path.is_file()} == before
+    assert not msa_preparation[3]
+    normal = msa_preparation[4]
+    state = "RUNNING"
+
+    def scheduler(argv, **kwargs):
+        if argv[0] == "sacct":
+            return subprocess.CompletedProcess(argv, 0, f"1234|{state}|0:0\n", "")
+        return normal(argv, **kwargs)
+
+    monkeypatch.setattr("bindocracy.runs.msa.subprocess.run", scheduler)
+    first = advance_project_msa(plan)
+    assert first["state"] == "running" and not first["result"]["registered"]
+    assert manifest.read_bytes() == original
+    plan = json.loads(json.dumps(plan))
+    state = "COMPLETED"
+    completed = advance_project_msa(plan)
+    assert completed["state"] == "completed" and completed["result"]["registered"]
+    published = manifest.stat().st_mtime_ns
+    assert yaml.safe_load(manifest.read_text())["msa"] == completed["result"]["output"]
+    assert advance_project_msa(plan)["result"]["registered"]
+    assert manifest.stat().st_mtime_ns == published and len(msa_preparation[3]) == 1
+
+
+def test_busy_registration_lock_resumes_without_resubmission(project, msa_preparation):
+    import fcntl
+
+    from bindocracy.onboarding.msa import advance_project_msa, prepare_project_msa
+
+    configure(project, msa_preparation)
+    plan = prepare_project_msa("target", project=project)
+    manifest = project / "targets/target.yaml"
+    before = manifest.read_bytes()
+    with manifest.with_suffix(".yaml.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        outcome = advance_project_msa(plan)
+        assert outcome["state"] == "running" and not outcome["result"]["registered"]
+        assert manifest.read_bytes() == before
+    completed = advance_project_msa(json.loads(json.dumps(plan)))
+    assert completed["state"] == "completed" and completed["result"]["registered"]
+    assert len(msa_preparation[3]) == 1
+
+
+def test_registration_mutation_before_submission_is_rejected(project, msa_preparation):
+    from bindocracy.onboarding.msa import advance_project_msa, prepare_project_msa
+
+    configure(project, msa_preparation)
+    plan = prepare_project_msa("target", project=project)
+    manifest = project / "targets/target.yaml"
+    document = yaml.safe_load(manifest.read_text())
+    document["hotspots"] = ["A2"]
+    manifest.write_text(yaml.safe_dump(document))
+    changed = manifest.read_bytes()
+    with pytest.raises(ValueError, match="registration changed"):
+        advance_project_msa(plan)
+    assert manifest.read_bytes() == changed and not msa_preparation[3]
+
+
 def test_existing_project_without_msa_remains_valid(project):
     result_of(invoke("setup", "--project-dir", project, "--non-interactive"))
     assert load_project(project)[0].msa is None

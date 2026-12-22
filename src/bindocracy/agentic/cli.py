@@ -28,13 +28,16 @@ def _dispatch(operation: Callable, *args, **kwargs) -> None:
 def initialize(
     project: Annotated[Path | None, typer.Option(help="Existing project directory or bindocracy.yaml; otherwise discover from here.")] = None,
     campaign: Annotated[Path | None, typer.Option(help="Existing campaign directory or campaign.yaml; required if selection is ambiguous.")] = None,
-    design: Annotated[str | None, typer.Option(help="RFD4 launch name, if the campaign has several.")] = None,
-    scorer: Annotated[str | None, typer.Option(help="ESMFold2 launch or project scorer name, if several are configured.")] = None,
+    workflow: Annotated[str, typer.Option(help="research-campaign (agent-first) or adaptive-campaign (bounded RFD4 regression).")] = "research-campaign",
+    goal: Annotated[Path | None, typer.Option(help="Copy a reviewed UTF-8 goal into the new research bundle.")] = None,
+    design: Annotated[str | None, typer.Option(help="Adaptive workflow only: existing RFD4 launch name.")] = None,
+    scorer: Annotated[str | None, typer.Option(help="Adaptive workflow only: existing ESMFold2 scorer name.")] = None,
     output: Annotated[Path | None, typer.Option(help="New bundle directory; default: <campaign>/agent. Never overwritten.")] = None,
 ) -> None:
-    """Add editable goals, roles and policy referencing an existing campaign. No execution."""
+    """Add editable goals, arbitrary roles, documents and budgets. No tool installation or execution."""
     from bindocracy.agentic.scaffold import initialize as scaffold
-    _dispatch(scaffold, project=project, campaign=campaign, design=design, scorer=scorer, output=output)
+    _dispatch(scaffold, project=project, campaign=campaign, design=design, scorer=scorer,
+              workflow=workflow, goal=goal, output=output)
 
 
 @app.command("run")
@@ -57,7 +60,7 @@ def status(
 
 @app.command("resume")
 def resume(
-    run: Annotated[Path, typer.Option(help="Existing adaptive run; only its frozen inputs are used.")],
+    run: Annotated[Path, typer.Option(help="Existing research or adaptive run; preserve its frozen goal and original budgets.")],
     execute: Annotated[bool, typer.Option(help="Continue within the original deadline and remaining budgets.")] = False,
 ) -> None:
     """Preview a continuation by default; never reset budgets or reread editable configuration."""

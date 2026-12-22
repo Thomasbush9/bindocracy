@@ -83,6 +83,13 @@ class Slurm:
         return result.stdout
 
     def submit(self, args, *, input=None):
+        # Durable ownership permits explicit recovery only. Site-default requeue
+        # must not replay science or spend a walltime reservation a second time.
+        if any(arg == "--requeue" or arg.startswith("--requeue=") for arg in args):
+            raise CampaignError("Automatic requeue is incompatible with durable bounded submissions")
+        args = list(args)
+        if "--no-requeue" not in args:
+            args.insert(0, "--no-requeue")
         output = self._call([self.sbatch, *args], input=input).strip()
         # Federated submissions require cluster-aware accounting/cancellation.
         # Do not silently discard the cluster suffix and cancel a local ID.

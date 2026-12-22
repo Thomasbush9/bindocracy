@@ -14,6 +14,7 @@ import tempfile
 from http.client import HTTPException
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from pydantic import Field, ValidationError, field_validator, model_validator
 
@@ -385,6 +386,8 @@ def advance_install_job(plan: dict, *, scheduler=None) -> dict:
     import shlex
     from datetime import UTC, datetime
 
+    from bindocracy.campaign.control import _TERMINAL, CampaignError, Slurm, _atomic
+
     directory = _install_plan(plan)
     for parent in (directory.parent.parent, directory.parent, directory):
         if parent.is_symlink():
@@ -466,6 +469,8 @@ def advance_install_job(plan: dict, *, scheduler=None) -> dict:
 
 def _durable_worker(request_path: Path, digest: str) -> int:
     from bindocracy.campaign.control import _atomic
+
+    from .service import install_recipe
     plan = json.loads(_private_bytes(request_path))
     directory = _install_plan(plan)
     if request_path != directory / "request.json" or digest != plan["digest"]:

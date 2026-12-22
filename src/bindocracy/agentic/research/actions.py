@@ -109,6 +109,7 @@ def instructions(config: dict) -> str:
         "Available commands and their ONLY allowed options (repeatable flags follow upstream CLI schemas):",
     ]
     from typer.main import get_command
+
     from bindocracy.cli import app
     commands = get_command(app)
     for key, options in {**_SAFE, **_PRIVILEGED}.items():
@@ -140,6 +141,7 @@ def _inside(path, roots):
 
 def _scope(config, work):
     from bindocracy.launches.authoring import load_campaign
+    from bindocracy.onboarding.project import load_project
     project, project_path = load_project(Path(config["project"]), validate_installation=False)
     campaign, root = load_campaign(Path(config["campaign"]))
     if Path(campaign.project_config).resolve() != project_path.resolve():
@@ -150,6 +152,7 @@ def _scope(config, work):
 def _parse(command, config, work):
     """Parse with the upstream CLI but invoke nothing; reject ambiguous aliases."""
     from typer.main import get_command
+
     from bindocracy.cli import app
     if (not isinstance(command, list) or not command
             or any(not isinstance(arg, str) or not arg or "\0" in arg or "\n" in arg for arg in command)):
@@ -331,6 +334,7 @@ def prepare(action: dict, config: dict, work: Path) -> dict:
             prepared.update(kind="pipeline", plan=str(path), digest=plan["digest"], costs=pipeline_costs(plan))
         elif key in {"launch-run", "launch-submit"} or (key == "score-run" and not p["author_only"] and not p["plan_only"]):
             from bindocracy.campaign.plan import load_plan
+            from bindocracy.launches.execution import prepare_launch, read_record
             if key == "launch-submit":
                 record = read_record(campaign, p["run_id"])
             else:
@@ -440,6 +444,7 @@ def _measurements(key, result):
 
 def _project_update(prepared, directory):
     import copy
+
     import yaml
     before = prepared["project_before"]
     path = Path(prepared["project"])
@@ -484,6 +489,7 @@ def _pipeline_state(result):
 
 def _monitor_launch(prepared):
     from bindocracy.launches.execution import completed_run
+    from bindocracy.launches.status import status_report
     report = status_report(Path(prepared["campaign"]), include_pipelines=False)
     row = next((row for row in report["runs"] if row["run_id"] == prepared["run_id"]), None)
     if row is None:
@@ -521,6 +527,7 @@ def advance(prepared: dict, config: dict, work: Path) -> dict:
         try:
             kind = prepared["kind"]
             if kind == "pipeline":
+                from bindocracy.pipelines.execution import pipeline_status, submit_pipeline
                 from bindocracy.pipelines.planning import load_pipeline
                 plan = load_pipeline(Path(prepared["plan"]), verify=first)
                 if plan["digest"] != prepared["digest"]:

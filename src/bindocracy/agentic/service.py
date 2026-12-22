@@ -1,19 +1,19 @@
 """Public run lifecycle: admission, saved-state inspection and offline reporting."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import os
-from pathlib import Path
 import shutil
 import signal
-from typing import Callable
 import uuid
+from contextlib import contextmanager, nullcontext
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
 
 import yaml
 
 from bindocracy.agentic.bundle import bundle, launcher, roles
 from bindocracy.agentic.execution import state as store
-
 
 _FILES = {
     'adaptive-campaign': ('campaign.json', 'campaign-metadata.json', 'campaign-state.json', 'campaign-result.json'),

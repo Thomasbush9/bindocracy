@@ -40,6 +40,7 @@ def test_public_selection_scores_only_shortlist_and_ingests_exact_ids(round_camp
                               "--scorer", "sequence", "--plan-only"))
     assert record["selection_name"] == "shortlist" and record["state"] == "WAITING"
     from test_campaign_control import Scheduler
+
     from bindocracy.launches.status import status_report
     scheduler = Scheduler()
     row = next(row for row in status_report(root, scheduler=scheduler.transport)["runs"]

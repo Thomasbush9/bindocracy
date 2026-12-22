@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import test_pipelines as native
+import yaml
 from test_campaign_control import Scheduler
 from test_launch_execution import change
 
@@ -352,6 +353,7 @@ def test_explicit_shared_provisioning_paths_keep_native_permission_boundary(rese
 def test_target_msa_uses_durable_native_registration(research, tmp_path, monkeypatch):
     from test_msa_durable import Scheduler as MsaScheduler
     from test_onboarding_cli import invoke, result_of
+    from test_target_msa import msa_environment
     config, work, _ = research
     (tmp_path / "msa").mkdir()
     target, msa, _, _, normal = msa_environment(tmp_path / "msa", monkeypatch)

@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+from markdown_it import MarkdownIt
+
 from bindocracy.agentic.research.report import render
 
 
@@ -25,6 +27,7 @@ def test_report_escapes_agent_text_and_preserves_pending_work(tmp_path):
     html = Path(paths['REPORT.html']).read_text()
     markdown = Path(paths['REPORT.md']).read_text()
     assert '<script>' not in html and '<img src=x' not in html
+    assert '<script>' not in markdown and '<img src=x' not in markdown
     assert '&lt;script&gt;' in html and '&lt;img src=x' in html
     assert 'Outstanding native action' in html and 'owned-job' in html
     assert 'No explicit per-candidate measurements' in html
@@ -72,8 +75,93 @@ def test_report_is_offline_deterministic_and_preserves_state(tmp_path):
     source = tmp_path / 'state.json'
     source.write_text(json.dumps(state))
     original = source.read_bytes()
-    render(tmp_path, config, state)
-    first = (tmp_path / 'REPORT.html').read_bytes(), (tmp_path / 'REPORT.md').read_bytes()
+    paths = render(tmp_path, config, state)
+    first = {name: Path(path).read_bytes() for name, path in paths.items()}
     render(tmp_path, config, state)
     assert source.read_bytes() == original
-    assert first == ((tmp_path / 'REPORT.html').read_bytes(), (tmp_path / 'REPORT.md').read_bytes())
+    assert first == {name: Path(path).read_bytes() for name, path in paths.items()}
+
+
+def test_report_links_native_accounting_with_ledger_amendments_and_public_escaping(tmp_path):
+    config, state = evidence(tmp_path)
+    role = '<img src=x>|review'
+    state['turns'][0].update(role=role, session_id='s')
+    state['budgets']['limits'] = {**config['limits'], 'max_tokens': 2000}
+    state['budget_amendments'] = [
+        {'timestamp': 'saved', 'previous_max_tokens': 1000, 'max_tokens': 2000}]
+    directory = tmp_path / 'history' / 'sessions'
+    directory.mkdir(parents=True)
+    (directory / 's.jsonl').write_text('\n'.join(json.dumps(row) for row in [
+        {'type': 'session', 'id': 's'},
+        {'type': 'message', 'id': 'm', 'message': {
+            'role': 'assistant', 'model': '<script>model</script>', 'provider': 'provider',
+            'content': [{'type': 'thinking', 'thinking': 'PRIVATE-THOUGHT'}],
+            'usage': {'input': 10, 'output': 5, 'cacheRead': 20, 'cacheWrite': 30,
+                      'totalTokens': 65, 'cost': {'total': 0.125}}}},
+    ]))
+    paths = render(tmp_path, config, state)
+    html = Path(paths['REPORT.html']).read_text()
+    markdown = Path(paths['REPORT.md']).read_text()
+    accounting = json.loads(Path(paths['TOKEN-USAGE.json']).read_text())
+    assert accounting['totals']['tokens']['totalTokens'] == 65
+    assert accounting['ledger']['charged_tokens'] == 300
+    assert accounting['budget']['effective_max_tokens'] == 2000
+    for content in (html, markdown):
+        assert 'TOKEN-USAGE.json' in content and 'TOKEN-USAGE.md' in content
+        assert 'Cache read' in content and 'Cache write' in content
+        assert 'previous_max_tokens' in content and '2000' in content
+        assert 'Unsettled reservations remain charged' in content
+        assert 'external operator' in content
+        assert 'PRIVATE-THOUGHT' not in content
+    # Raw JSON is safe in indented code blocks; check rendered Markdown, not source spelling.
+    rendered_markdown = MarkdownIt('commonmark', {'html': True}).enable('table').render(markdown)
+    assert '<img src=x>' not in html and '<img src=x>' not in rendered_markdown
+    assert '&lt;img src=x&gt;' in html
+    assert '\\|review' in markdown
+    assert 'USD' in html and 'not a provider invoice' in html
+
+
+def test_checkpoint_output_reads_each_journal_once_without_touching_live_reports(tmp_path, monkeypatch):
+    work = tmp_path / 'work'
+    work.mkdir()
+    config, state = evidence(work)
+    state['status'] = 'running'
+    state['turns'] = [{'id': str(index), 'role': 'lead', 'session_id': f's{index}'}
+                      for index in range(5)]
+    directory = work / 'history' / 'sessions'
+    directory.mkdir(parents=True)
+    journals = []
+    for index in range(5):
+        path = directory / f's{index}.jsonl'
+        path.write_text('\n'.join(json.dumps(row) for row in [
+            {'type': 'title', 'title': 'private title'}, {'type': 'session', 'id': f's{index}'},
+            {'type': 'message', 'id': 'same-id-valid-in-different-sessions', 'message': {
+                'role': 'assistant', 'usage': {'input': 1, 'output': 2, 'cacheRead': 3,
+                                             'cacheWrite': 4, 'totalTokens': 10}}},
+        ]))
+        journals.append(path)
+    live_reports = ('REPORT.html', 'REPORT.md', 'TOKEN-USAGE.json', 'TOKEN-USAGE.md')
+    for name in live_reports:
+        (work / name).write_text('live controller owns this output')
+    state_path = work / 'state.json'
+    state_path.write_text(json.dumps(state))
+    original_state = state_path.read_bytes()
+    opens = dict.fromkeys(journals, 0)
+    original_open = Path.open
+    def tracking_open(path, *args, **kwargs):
+        if path in opens:
+            opens[path] += 1
+        return original_open(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'open', tracking_open)
+    output = tmp_path / 'preview'
+    paths = render(work, config, state, output=output)
+    assert all(count == 1 for count in opens.values())
+    assert all(Path(path).parent == output for path in paths.values())
+    assert all((work / name).read_text() == 'live controller owns this output' for name in live_reports)
+    assert state_path.read_bytes() == original_state
+    data = json.loads(Path(paths['TOKEN-USAGE.json']).read_text())
+    assert data['totals']['tokens']['totalTokens'] == 50
+    assert data['checkpoint']['unfinished']
+    for name in ('REPORT.html', 'REPORT.md', 'TOKEN-USAGE.md'):
+        assert 'Unfinished checkpoint' in Path(paths[name]).read_text()
+    assert state_path.as_uri() in Path(paths['REPORT.html']).read_text()

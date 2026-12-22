@@ -7,6 +7,8 @@ from collections import defaultdict
 from html import escape
 from pathlib import Path
 
+from . import spending
+
 
 def _text(value) -> str:
     return str(value) if value is not None else 'Not recorded'
@@ -77,7 +79,7 @@ def _histogram(label: str, values: list[float]) -> str:
 
 def _budget_rows(config: dict, state: dict) -> list[tuple[str, object, object]]:
     ledger = state.get('budgets', {})
-    limits = config.get('limits', {})
+    limits = ledger.get('limits', config.get('limits', {}))
     calls = ledger.get('calls', [])
     compute = ledger.get('compute', [])
     tokens = sum(call.get('charged_tokens', call.get('reserved_tokens', 0)) for call in calls)
@@ -90,23 +92,32 @@ def _budget_rows(config: dict, state: dict) -> list[tuple[str, object, object]]:
     ]
 
 
-def render(work: Path, config: dict, state: dict) -> dict[str, str]:
-    """Render only persisted public decisions and explicit native measurements."""
+def render(work: Path, config: dict, state: dict, *, output: Path | None = None) -> dict[str, str]:
+    """Render saved public evidence; optional output leaves live workspace reports alone."""
     work = Path(work)
+    destination = work if output is None else Path(output)
+    destination.mkdir(parents=True, exist_ok=True)
     actions = state.get('actions', [])
     turns = state.get('turns', [])
     rows = _budget_rows(config, state)
+    token_usage = spending.collect(work, config, state)
+    usage_paths = spending.render(destination, token_usage)
+    usage_headers, usage_rows = spending.table(token_usage)
     name = config.get('name', 'Research campaign')
     status = state.get('status', 'unknown')
     summary = state.get('summary') or state.get('reason') or 'No final scientific conclusion recorded.'
     database = Path(config['campaign']) / 'campaign.duckdb'
     artifacts = [('Native campaign database', database.as_uri())]
-    artifacts += [(filename, filename) for filename in
+    artifacts += [(filename, filename) for filename in usage_paths]
+    artifacts += [(filename, filename if destination == work else (work / filename).resolve().as_uri()) for filename in
                   ('state.json', 'config.json', 'events.jsonl', 'conversation.md', 'conversation.jsonl')
                   if (work / filename).is_file()]
     parts = [(f'<header><p>Bindocracy · autonomous research</p><h1>{escape(name)}</h1>'
               f'<p class="status">{escape(status.upper())}</p></header>'),
              '<section><h2>Outcome and limitations</h2>' + _pre(summary)]
+    if token_usage['checkpoint']['unfinished']:
+        parts.append('<p class="notice">Unfinished checkpoint of saved campaign state; '
+                     'active or interrupted usage is not finalized spending.</p>')
     if state.get('reason') and state.get('reason') != summary:
         parts.append(_pre(state['reason']))
     for limitation in state.get('limitations', []):
@@ -122,6 +133,25 @@ def render(work: Path, config: dict, state: dict) -> dict[str, str]:
                  + '</p><p>Per-call token reservations are admission limits, not a provider token cap. '
                    'In-flight overshoot and missing usage are retained in the ledger; GPU/CPU totals '
                    'are reservations, not scheduler billing.</p></section>')
+    parts.append('<section><h2>Token usage and spending estimates</h2><p>'
+                 + escape(token_usage['scope']) + '</p><div class="scroll"><table><thead><tr>'
+                 + ''.join('<th>' + escape(value) + '</th>' for value in usage_headers)
+                 + '</tr></thead><tbody>')
+    parts.extend('<tr>' + ''.join('<td>' + escape(_text(cell)) + '</td>' for cell in row)
+                 + '</tr>' for row in usage_rows)
+    parts.append('</tbody></table></div><p>*' + escape(token_usage['cost_units'])
+                 + '. Missing amounts are unknown; partial sums are not final bills.</p>'
+                   '<p><a href="TOKEN-USAGE.md">Per-activation accounting and caveats</a> · '
+                   '<a href="TOKEN-USAGE.json">Machine-readable accounting</a></p>'
+                   '<h3>Ledger reconciliation and token allowance amendments</h3>'
+                 + _pre(token_usage['ledger']) + _pre(token_usage['budget'])
+                 + '<p>Charged minus observed is an accounting difference, not additional spend. '
+                   'Unsettled reservations remain charged; reporting never settles them.</p>')
+    parts.extend('<p>' + escape(value) + '</p>' for value in token_usage['caveats'][1:] + token_usage['warnings'])
+    if not token_usage['totals']['complete_tokens'] or not token_usage['totals']['complete_cost']:
+        parts.append('<p>Coverage is incomplete or ambiguous; inspect the linked per-activation caveats. '
+                     'Do not treat these totals as exact overall system spending.</p>')
+    parts.append('</section>')
     pending = state.get('pending_action')
     if pending:
         parts.append('<section class="notice"><h2>Outstanding native action</h2>' + _pre(pending)
@@ -200,15 +230,28 @@ a{color:var(--accent);overflow-wrap:anywhere}table{border-collapse:collapse;widt
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
             '<title>' + escape(name) + ' · Bindocracy report</title><style>' + style
             + '</style></head><body>' + ''.join(parts) + '</body></html>')
-    markdown = [f'# {name}', f'\nStatus: {status}\n', _text(summary), '\n## Budgets\n',
+    md = spending.markdown_text
+    checkpoint_label = ('Unfinished checkpoint; usage is not finalized spending.'
+                        if token_usage['checkpoint']['unfinished'] else 'Completed campaign saved accounting.')
+    markdown = [f'# {md(name)}', f'\nStatus: {md(status)}\n', checkpoint_label, md(summary), '\n## Budgets\n',
                 '| Resource | Charged / reserved | Limit |', '|---|---:|---:|']
-    markdown.extend('| ' + ' | '.join(_text(cell).replace('|', '\\|') for cell in row) + ' |' for row in rows)
+    markdown.extend('| ' + ' | '.join(md(cell) for cell in row) + ' |' for row in rows)
+    markdown += ['\n## Token usage and spending estimates\n', token_usage['scope'], '',
+                 *spending.markdown_table(usage_headers, usage_rows),
+                 '\n*' + token_usage['cost_units'] + '. Missing amounts are unknown; partial sums are not final bills.',
+                 '\n[Per-activation accounting and caveats](TOKEN-USAGE.md) · [Machine-readable accounting](TOKEN-USAGE.json)',
+                 '\n### Ledger reconciliation and token allowance amendments\n',
+                 '\n'.join('    ' + line for line in _json({'ledger': token_usage['ledger'], 'budget': token_usage['budget']}).splitlines()),
+                 '\nCharged minus observed is an accounting difference, not additional spend. Unsettled reservations remain charged.',
+                 *[md(value) for value in token_usage['caveats'][1:] + token_usage['warnings']]]
+    if not token_usage['totals']['complete_tokens'] or not token_usage['totals']['complete_cost']:
+        markdown.append('Coverage is incomplete or ambiguous; see per-activation caveats. These are not exact overall system spending totals.')
     markdown += ['\nReservations are not measured utilization. Token reservations are not hard provider caps.',
-                 '\n## Limitations\n', *[_text(value) for value in state.get('limitations', [])],
+                 '\n## Limitations\n', *[md(value) for value in state.get('limitations', [])],
                  *metric_warnings,
                  '\n## Public decisions\n']
     for turn in turns:
-        markdown += [f'### Turn {turn.get("id")} / {turn.get("role")} / {turn.get("status")}\n',
+        markdown += [f'### Turn {md(turn.get("id"))} / {md(turn.get("role"))} / {md(turn.get("status"))}\n',
                      '\n'.join('    ' + line for line in _json(turn).splitlines())]
     markdown += ['\n## Native actions\n', '\n'.join('    ' + line for line in _json(actions).splitlines()),
                  '\n## Scientific configuration revisions\n',
@@ -218,7 +261,7 @@ a{color:var(--accent);overflow-wrap:anywhere}table{border-collapse:collapse;widt
                  '\n## Artifacts\n', *[f'- [{label}]({url})' for label, url in artifacts],
                  '\nPrivate chain-of-thought is excluded. Scientific measurements and histograms appear in REPORT.html when present.']
     for filename, content in (('REPORT.html', html), ('REPORT.md', '\n'.join(markdown) + '\n')):
-        temporary = work / (filename + '.tmp')
+        temporary = destination / (filename + '.tmp')
         temporary.write_text(content, encoding='utf-8')
-        temporary.replace(work / filename)
-    return {filename: str(work / filename) for filename in ('REPORT.html', 'REPORT.md')}
+        temporary.replace(destination / filename)
+    return {**{filename: str(destination / filename) for filename in ('REPORT.html', 'REPORT.md')}, **usage_paths}

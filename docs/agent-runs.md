@@ -104,9 +104,26 @@ bindocracy agent resume --run "$RUN" --max-tokens 5000000 --execute  # authorize
 
 The increase is recorded atomically with the ledger in `state.json` under `budget_amendments`. Original input snapshots, elapsed deadline, compute limits, reservations, role decisions and token charges are retained. The effective allowance appears in status and reports. Repeating the same allowance is idempotent; decreases, expired deadlines and increases for completed campaigns are rejected. This is an operator command, not an agent-native action.
 
+### Time-bounded token-only supervision
+
+An operator can authorize automatic token allowance increases for a limited window:
+
+```sh
+UNTIL=$(date -d '+8 hours' +%s)
+python -m bindocracy.agentic.research.supervision \
+  --run "$RUN" --until-epoch "$UNTIL" --token-increment 5000000
+```
+
+Keep the supervisor in a persistent terminal such as tmux. It waits for the current controller without model polling, then evaluates the saved stop. Only verified token exhaustion or insufficient tokens for the next reservation can trigger an audited allowance increase and continuation. Unknown usage, ambiguous work, failed activations and other limits require review; the supervisor does not blindly retry them. A genuine completed campaign is not restarted just to fill the time window.
+
+The original deadline, compute limits, activation limit and spent usage remain unchanged. The window bounds automatic continuation authorization, not already-running work: expiry does not kill the controller or cancel cluster jobs. A window-end checkpoint is not a claim that the campaign finished. Supervision events and state are saved separately from the campaign ledger. Non-token failures need an operator or attached assistant to evaluate them; this is not an autonomous code-repair service.
+
+### Reports and estimation
+
 Inspect:
 
 - `REPORT.html` / `REPORT.md`: public rationales/citations, role handoffs, native actions, failures, budgets, outstanding work and links to evidence. Metric plots appear only for explicit measured rows and keep evaluator/run/replicate/protocol identities separate.
+- `TOKEN-USAGE.json` / `TOKEN-USAGE.md`: campaign-native usage by activation and role, cached versus uncached tokens, provider request counts, reported costs and ledger reconciliation. Missing usage/cost is not zero. These totals exclude external operator/engineering/repair-assistant usage and monetary GPU/CPU billing; native provider costs are estimates, not invoices.
 - `conversation.md` / `conversation.jsonl`: ordered public messages and tool events, excluding private reasoning.
 - `state.json`, `events.jsonl`, `history/turns/`, `actions/`: decisions, activation records, native identities and recovery evidence.
 - The original campaign database and native plan/result directories: authoritative scientific outputs, not a parallel agent-only result store.
@@ -138,7 +155,8 @@ That profile still requires its existing native launches/assets, numeric policy 
 - `research/runtime.py`: durable role delegation and event-driven action loop.
 - `research/budget.py`, `research/harness.py`: shared admission/accounting and bounded OMP activation.
 - `research/actions.py`: native Bindocracy planning, cost extraction, execution and reconciliation.
-- `research/report.py`: offline generic evidence reports.
+- `research/report.py`, `research/spending.py`: offline evidence and campaign-native spending reports.
+- `research/supervision.py`: time-bounded operator-authorized continuation for token-only stops.
 - Native `runs/msa.py`, `onboarding/msa.py`, `provisioning/compute.py`: reusable durable scientific/setup operations.
 - `bundle/`, `campaign/`, `execution/`, `document/`: existing bounded workflows and shared persistence/history helpers.
 

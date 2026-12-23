@@ -70,6 +70,9 @@ def test_cli_research_run_reaches_native_catalog_without_model_or_scheduler(nati
     _, campaign = unconfigured(native_project)
     created = scaffold.initialize(campaign=campaign)
     calls = fake_model(monkeypatch, [
+        response(summary='Target evidence and controls returned.'),
+        response(summary='Supplied method references require qualification.'),
+        response(summary='Local asset readiness remains unverified.'),
         response('native', command=['tools-list']),
         response(summary='No registered tools; qualification is the next scientific step.'),
     ])
@@ -78,7 +81,9 @@ def test_cli_research_run_reaches_native_catalog_without_model_or_scheduler(nati
     result = CliRunner().invoke(app, ['--json', 'agent', 'run', '--config', str(created['config']), '--execute'])
     assert result.exit_code == 0, result.output
     run = json.loads(result.stdout)['result']
-    assert run['status'] == 'completed' and len(calls) == 2
+    assert run['status'] == 'completed' and len(calls) == 5
+    assert {call['role'] for call in calls[:3]} == {'target', 'methods', 'tools'}
+    assert calls[3]['role'] == 'lead'
     assert calls[-1]['event']['kind'] == 'native-completed'
     assert run['actions'][0]['prepared']['command'] == ['tools-list']
     assert run['actions'][0]['status'] == 'completed'

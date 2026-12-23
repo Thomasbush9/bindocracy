@@ -14,6 +14,8 @@ Contributors can also run the
 - **[Reviewed agent runs](docs/agent-runs.md)** — add goals, roles and bounded
   iteration to an existing campaign with `agent init`; preview, execute, inspect,
   resume and report through the installed CLI
+- **[Open-weight agent development plan](todo.md)** — local inference through OMP,
+  context reuse, orchestration efficiency and bounded acceptance tests
 - **[Autonomous-agent benchmark](docs/agent-benchmark.md)** — canonical organizer
   and agent workflow, from environment capture and workspace initialization to
   budgeted attempts, immutable submissions and held-out evaluation

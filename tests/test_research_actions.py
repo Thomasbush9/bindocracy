@@ -44,6 +44,7 @@ def advance(research, prepared):
 
 
 @pytest.mark.parametrize("command", [
+    [], [""], ["version", None], ["version", "\0"], ["version", "\n"],
     ["bash", "-c", "sbatch"], ["bindocracy", "pipeline-run", "x"],
     ["launch-plan", "x", "--on-compute"], ["pipeline-run", "x", "--resume"],
     ["tools-install", "boltzgen-local", "--local-build"],
@@ -77,6 +78,24 @@ def test_all_registered_plugin_schemas_are_available_without_tool_filter(researc
         assert observed["state"] == "completed", observed
         assert observed["result"]["properties"]
     assert research[2].args == []
+
+
+def test_empty_hotspots_clear_inherited_epitope_without_submission(research):
+    config, _, scheduler = research
+    root = Path(config["campaign"])
+    before = (root / "campaign.yaml").read_bytes()
+    assert yaml.safe_load(before)["target"]["hotspots"]
+    authored = prepare(research, ["launch-add", "unconstrained", "--tool", "rfd4_proteina",
+                                 "--binder-length", "80", "--hotspots", ""])
+    result = advance(research, authored)
+    assert result["state"] == "completed", result
+    launch = yaml.safe_load((root / "launches/unconstrained/config.yaml").read_text())
+    assert launch["hotspots"] == []
+    checked = advance(research, prepare(research, ["launch-check", "unconstrained"], "2"))
+    assert checked["state"] == "completed", checked
+    assert checked["result"]["hotspots"] == []
+    assert (root / "campaign.yaml").read_bytes() == before
+    assert scheduler.args == []
 
 
 def test_full_custom_scoring_authoring_and_replay(research):

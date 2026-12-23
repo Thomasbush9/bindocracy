@@ -1,0 +1,43 @@
+# Open-weight agent development plan
+
+Status: planned; no inference server or scientific campaign is launched by this plan.
+Current usage: [agent run guide](docs/agent-runs.md).
+
+## Branch and environment
+
+- [ ] Create `feature/agentic-open-models` from the integrated default branch (`master`). Keep ongoing campaign environments unchanged; use a separate editable installation and fresh test campaign.
+- [ ] Record OMP, Bindocracy, serving-engine and model/checkpoint revisions. Keep credentials, endpoint runtime state and downloaded weights outside Git.
+
+## Local inference through OMP
+
+- [ ] Select a tool-capable single-GPU open-weight model from [Kempner HPC Agentic Recipes](https://github.com/KempnerInstitute/hpc-agentic-recipes). Check license, shared-weight access, account/partition access and context-memory requirements before choosing hardware.
+- [ ] Build/serve on a compute allocation, never the login node. Use an authenticated endpoint, restricted network exposure, finite walltime and explicit shutdown. Account inference GPU-hours separately from scientific GPU-hours.
+- [ ] Configure OMP's supported custom/OpenAI-compatible provider route using a dedicated profile. Verify model discovery, streaming, tool arguments, structured final decisions, cancellation and usage receipts. Do not assume API compatibility implies harness compatibility.
+- [ ] Prevent auxiliary models/search/judging from silently using paid providers. Document any external network dependencies.
+- [ ] Make endpoint/model selection portable in reviewed configuration without embedding credentials. Preserve existing hosted-model configurations.
+
+## Context and budget experiments
+
+- [ ] Compare fresh activations with explicitly resumed per-role OMP sessions on identical tasks. Measure correctness, repeated reads, uncached input, cache reads, output, latency and provider requests. Session persistence is not provider-side prompt caching.
+- [ ] Keep stable instructions before changing observations; provide concise durable role findings and evidence paths. Verify cache reuse from receipts rather than assuming it.
+- [ ] Define local-inference budget policy: retain token telemetry, finite context/output limits, activation/time/GPU-hour caps and runaway-loop protection. A subscription quota disappearing does not make compute unlimited. Missing usage must remain unknown, not zero.
+- [ ] Reserve capacity for final reporting. Do not increase existing run allowances automatically.
+
+## Reduce orchestration overhead
+
+- [ ] Let an approved experiment drive deterministic validation, frozen planning, budget admission, submission, waiting and ingestion. Retain ownership checks and ambiguous-submission blocking; avoid one model activation per mechanical step.
+- [ ] Return a compact batch-results packet with actual metrics, failures, coverage and configuration differences; link full evidence on demand.
+- [ ] Bound reviewer scope to changed configuration and unresolved scientific assumptions. Supply deterministic validation results; avoid repeated implementation audits.
+- [ ] Provide clearly distinguished model-config and launch-config examples, with native schema validation before submission.
+
+## Acceptance sequence
+
+- [ ] Run the existing document-relay information-transfer test with local inference and zero scientific jobs; retain public history and deterministic grading.
+- [ ] Exercise configuration authoring, explicit empty hotspots, invalid schema correction, provider failure, unknown usage, restart reconciliation and parallel specialist handoffs. No duplicate calls/submissions on recovery.
+- [ ] Compare a fixed small task set with the hosted baseline. Report completion rate, invalid actions, repeated reads, requests, separated token categories, latency and inference GPU-hours. Local model failures must not be confused with controller bugs.
+- [ ] Only after review, qualify one small scientific batch, then a bounded multi-cycle campaign. Require terminal job reconciliation, campaign DB, HTML/Markdown report, public history and complete accounting even on early stop.
+- [ ] Document exact startup, shutdown, recovery and reproduction commands; record limitations and the chosen default model before recommending unattended use.
+
+## Baseline motivating this work
+
+The December 22 overnight run produced four generated/scored designs in two batches, with 30 activations and 203 provider requests. It accounted 3,953,186 tokens (3,269,145 cache-read; 634,565 input; 49,476 output). Two reviews consumed 1,091,975 tokens. The token admission ceiling stopped the run before final agent synthesis. These are campaign-native accounting figures, not subscription billing or total engineering cost. Improve completed experiment cycles per unit of time/compute, not merely the number of tokens permitted.

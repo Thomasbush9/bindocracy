@@ -1,5 +1,7 @@
 # GFP autonomous binder campaign
 
+For the fresh, deadline-governed parallel research proposal, review the complete [gfp-parallel-review bundle](gfp-parallel-review/README.md). It preserves the original prompt and full supplied bibliography, explicitly adapts them to GFP, and configures independent target/methods/tools discovery before lead synthesis and later review. Copy that bundle into a new campaign as documented; do not replace a previous run's instructions or import its designs. Its GOAL and run.yaml govern that proposal, including its deadline/blocked policy; the standalone guidance below does not override them.
+
 Develop a defensible computational binder-design campaign against the GFP target registered in this Bindocracy project. Optimize the quality and informativeness of the campaign within the reviewed budgets, not attainment of a universal score cutoff. Do not assume that the original example prompt's EGFR/PD-L1 targets, Modal platform, external corpus, scoring roster or ordering quotas apply here.
 
 ## Target and assets

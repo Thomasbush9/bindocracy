@@ -23,16 +23,19 @@ def create(limits: dict, now: float) -> dict:
     return ledger
 
 
-def refresh(ledger: dict) -> dict:
-    totals = {'agent_calls': len(ledger['calls']),
+def _totals(ledger: dict) -> dict:
+    return {'agent_calls': len(ledger['calls']),
               'tokens': sum(c['charged_tokens'] for c in ledger['calls']),
               'reserved_tokens': sum(c['reserved_tokens'] for c in ledger['calls']
                                      if not c['usage_known']),
               'unknown_calls': sum(not c['usage_known'] for c in ledger['calls']),
               'gpu_hours': sum(c['gpu_hours'] for c in ledger['compute']),
               'cpu_hours': sum(c['cpu_hours'] for c in ledger['compute'])}
-    ledger['totals'] = totals
-    return totals
+
+
+def refresh(ledger: dict) -> dict:
+    ledger['totals'] = _totals(ledger)
+    return ledger['totals']
 
 
 def check_time(ledger: dict, now: float):
@@ -48,23 +51,31 @@ def check_tokens(ledger: dict):
         raise Exhausted('Shared token budget exhausted (in-flight provider overshoot is included)')
 
 
-def reserve_call(ledger: dict, identifier: str, role: str, now: float) -> dict:
+def reserve_calls(ledger: dict, requests: list[tuple[str, str]], now: float) -> list[dict]:
+    """Admit an entire bounded batch or none; existing unknown usage still blocks."""
     check_time(ledger, now)
     check_tokens(ledger)
-    if any(call['id'] == identifier for call in ledger['calls']):
-        raise RunnerError('Duplicate model admission identifier')
+    identifiers = [identifier for identifier, _ in requests]
+    if (not requests or len(set(identifiers)) != len(identifiers)
+            or set(identifiers).intersection(call['id'] for call in ledger['calls'])):
+        raise RunnerError('Empty or duplicate model admission identifiers')
     limits = ledger['limits']
     totals = ledger['totals']
-    if totals['agent_calls'] >= limits['max_agent_calls']:
+    if totals['agent_calls'] + len(requests) > limits['max_agent_calls']:
         raise Exhausted('Shared model call budget exhausted')
     reservation = limits['tokens_per_call']
-    if totals['tokens'] + reservation > limits['max_tokens']:
+    if totals['tokens'] + reservation * len(requests) > limits['max_tokens']:
         raise Exhausted('Insufficient shared tokens for another per-call reservation')
-    call = {'id': identifier, 'role': role, 'status': 'reserved', 'started_epoch': now,
-            'reserved_tokens': reservation, 'charged_tokens': reservation, 'usage_known': False}
-    ledger['calls'].append(call)
+    calls = [{'id': identifier, 'role': role, 'status': 'reserved', 'started_epoch': now,
+              'reserved_tokens': reservation, 'charged_tokens': reservation, 'usage_known': False}
+             for identifier, role in requests]
+    ledger['calls'].extend(calls)
     refresh(ledger)
-    return call
+    return calls
+
+
+def reserve_call(ledger: dict, identifier: str, role: str, now: float) -> dict:
+    return reserve_calls(ledger, [(identifier, role)], now)[0]
 
 
 def settle_call(ledger: dict, identifier: str, usage: dict, status: str):
@@ -103,7 +114,7 @@ def reserve_compute(ledger: dict, identifier: str, costs: dict, now: float):
 
 
 def remaining(ledger: dict, now: float) -> dict:
-    totals = refresh(ledger)
+    totals = _totals(ledger)
     return {'elapsed_seconds': max(0, ledger['deadline_epoch'] - now),
             **{key: max(0, ledger['limits']['max_' + key] - totals[key])
                for key in ('agent_calls', 'tokens', 'gpu_hours', 'cpu_hours')},

@@ -64,21 +64,42 @@ def export_conversation(work: Path) -> list[str]:
     warnings = []
     sessions = {}
     for path in sorted((work / 'history' / 'sessions').rglob('*.jsonl')):
-        store.contained(work, str(path))
         session_id = None
-        with path.open(encoding='utf-8') as stream:
-            for line in stream:
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(entry, dict) and entry.get('type') == 'session':
-                    session_id = entry.get('id')
-                    break
-        if session_id:
+        try:
+            store.contained(work, str(path))
+            with path.open(encoding='utf-8') as stream:
+                for line in stream:
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(entry, dict) and entry.get('type') == 'session':
+                        session_id = entry.get('id')
+                        break
+        except (OSError, ValueError, store.RunnerError) as exc:
+            warnings.append(f'Unreadable native journal {path.name}: {exc}')
+            continue
+        if isinstance(session_id, str) and session_id:
             if session_id in sessions:
                 warnings.append(f'Duplicate native session ID: {session_id}')
             sessions[session_id] = path
+
+    # Durable research admissions identify sessions even when a worker never writes
+    # its terminal receipt. Such histories remain publishable but explicitly incomplete.
+    registered = {}
+    if (work / 'state.json').is_file():
+        try:
+            saved = store.load_json(work / 'state.json')
+            for turn in saved.get('turns', []) if isinstance(saved, dict) else []:
+                if (isinstance(turn, dict) and isinstance(turn.get('id'), str)
+                        and Path(turn['id']).name == turn['id']
+                        and turn['id'] not in {'.', '..'}
+                        and isinstance(turn.get('session_id'), str)):
+                    registered[turn['id']] = turn['session_id']
+        except (OSError, ValueError, store.RunnerError) as exc:
+            warnings.append(f'Cannot read admitted session identities: {exc}')
+    turns = {turn.name: turn for turn in (work / 'history' / 'turns').iterdir() if turn.is_dir()}
+    turns.update({identifier: work / 'history' / 'turns' / identifier for identifier in registered})
     json_path = work / 'conversation.jsonl'
     md_path = work / 'conversation.md'
     json_tmp = json_path.with_suffix('.jsonl.tmp')
@@ -88,42 +109,53 @@ def export_conversation(work: Path) -> list[str]:
         markdown.write('# Public conversation and tool history\n\n'
                        'Ordered persisted public messages; private reasoning/replay metadata omitted. '
                        'Native persistence may truncate large tool outputs; inspect referenced artifacts.\n\n')
-        for turn in sorted((work / 'history' / 'turns').iterdir()):
-            if not turn.is_dir():
-                continue
-            invocation = store.load_json(turn / 'invocation.json')
-            session_id = invocation['session_id']
+        for identifier, turn in sorted(turns.items()):
+            session_id = registered.get(identifier)
+            try:
+                store.contained(work, str(turn / 'invocation.json'))
+                invocation = store.load_json(turn / 'invocation.json')
+                observed = invocation.get('session_id') if isinstance(invocation, dict) else None
+                if not isinstance(observed, str) or not observed:
+                    raise ValueError('Missing session identity')
+                if session_id is not None and session_id != observed:
+                    raise ValueError('Receipt session differs from durable admission')
+                session_id = observed
+            except (OSError, ValueError, store.RunnerError) as exc:
+                warnings.append(f'Missing or invalid invocation receipt for turn {identifier}: {exc}')
             path = sessions.get(session_id)
             if path is None:
-                warnings.append(f'Native session missing for turn {turn.name}')
+                warnings.append(f'Native session missing for turn {identifier}')
                 continue
-            markdown.write(f'## Turn {turn.name} / {session_id}\n\n')
+            markdown.write(f'## Turn {identifier} / {session_id}\n\n')
             previous_count = count
-            with path.open(encoding='utf-8') as stream:
-                for line_number, line in enumerate(stream, 1):
-                    if not line.strip():
-                        continue
-                    try:
-                        entry = json.loads(line)
-                    except ValueError:
-                        warnings.append(f'Malformed native journal: turn {turn.name}, line {line_number}')
-                        continue
-                    if not isinstance(entry, dict):
-                        warnings.append(f'Invalid native journal record: turn {turn.name}, line {line_number}')
-                        continue
-                    for event in public_events(entry):
-                        count += 1
-                        event.update(sequence=count, turn=turn.name, session_id=session_id,
-                                     entry_id=entry.get('id'), timestamp=entry.get('timestamp'))
-                        journal.write(json.dumps(event, ensure_ascii=False) + '\n')
-                        markdown.write(f'### {count}. {event["role"]}: {event["type"]}\n\n')
-                        text = event.get('text')
-                        if text is not None:
-                            markdown.write('\n'.join('    ' + part for part in text.split('\n')) + '\n\n')
-                        else:
-                            markdown.write('\n'.join('    ' + part for part in store.json_text(event).splitlines()) + '\n\n')
+            try:
+                with path.open(encoding='utf-8') as stream:
+                    for line_number, line in enumerate(stream, 1):
+                        if not line.strip():
+                            continue
+                        try:
+                            entry = json.loads(line)
+                        except ValueError:
+                            warnings.append(f'Malformed native journal: turn {identifier}, line {line_number}')
+                            continue
+                        if not isinstance(entry, dict):
+                            warnings.append(f'Invalid native journal record: turn {identifier}, line {line_number}')
+                            continue
+                        for event in public_events(entry):
+                            count += 1
+                            event.update(sequence=count, turn=identifier, session_id=session_id,
+                                         entry_id=entry.get('id'), timestamp=entry.get('timestamp'))
+                            journal.write(json.dumps(event, ensure_ascii=False) + '\n')
+                            markdown.write(f'### {count}. {event["role"]}: {event["type"]}\n\n')
+                            text = event.get('text')
+                            if text is not None:
+                                markdown.write('\n'.join('    ' + part for part in text.split('\n')) + '\n\n')
+                            else:
+                                markdown.write('\n'.join('    ' + part for part in store.json_text(event).splitlines()) + '\n\n')
+            except (OSError, ValueError) as exc:
+                warnings.append(f'Unreadable native journal for turn {identifier}: {exc}')
             if count == previous_count:
-                warnings.append(f'No public messages persisted for turn {turn.name}')
+                warnings.append(f'No public messages persisted for turn {identifier}')
         if not count:
             warnings.append('No public conversation persisted')
         if warnings:

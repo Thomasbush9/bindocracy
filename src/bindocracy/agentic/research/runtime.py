@@ -13,10 +13,11 @@ from bindocracy.agentic.campaign.workspace import lock
 from bindocracy.agentic.execution import state as store
 from bindocracy.agentic.execution import transcript
 
-from . import budget, harness
+from . import budget, harness, parallel
 from . import config as settings
 
 STATE_VERSION = 2
+MAX_EARLY_FINISHES = 3
 
 
 def _digest(value):
@@ -173,7 +174,7 @@ def _stop(work, config, state, status, reason):
 def _initialize(work: Path, config: dict) -> dict:
     work.mkdir(mode=0o700, parents=True, exist_ok=False)
     for relative in ('inputs', 'history', 'history/turns', 'history/sessions',
-                     'history/project-revisions', 'actions'):
+                     'history/project-revisions', 'actions', 'artifacts'):
         (work / relative).mkdir(mode=0o700)
     store.atomic_json(work / 'config.json', config)
     hashes = {'config.json': store.digest(work / 'config.json')}
@@ -194,6 +195,8 @@ def _initialize(work: Path, config: dict) -> dict:
              'created_at': store.stamp(now), 'deadline_epoch': ledger['deadline_epoch'],
              'active_role': config['workflow']['coordinator'], 'roles': deepcopy(config['roles']),
              'handoffs': [], 'turns': [], 'actions': [], 'pending_action': None,
+             'batches': [], 'pending_batch': None,
+             'initial_tasks': deepcopy(config['workflow'].get('initial_tasks', [])),
              'next_event': {'kind': 'initial-request', 'task': config['goal']},
              'summary': None, 'budgets': ledger, 'limitations': list(harness.LIMITATIONS),
              'input_hashes': dict(config['input_hashes']), 'input_updates': []}
@@ -223,11 +226,11 @@ def decision(path: Path) -> dict:
         value = json.load(stream, object_pairs_hook=_json_pairs,
                           parse_constant=lambda v: (_ for _ in ()).throw(ValueError(f'Invalid JSON {v}')))
     base = {'action', 'rationale', 'evidence'}
-    additions = {'delegate': {'role', 'task'},
+    additions = {'delegate': {'role', 'task'}, 'delegate_parallel': {'tasks'},
                  'create_role': {'name', 'prompt', 'documents', 'model'},
-                 'native': {'command'}, 'finish': {'summary'}}
+                 'native': {'command'}, 'finish': {'summary'}, 'blocked': {'summary'}}
     if not isinstance(value, dict) or not isinstance(value.get('action'), str) or value['action'] not in additions:
-        raise ValueError('Decision action must be delegate, create_role, native or finish')
+        raise ValueError('Decision action must be delegate, delegate_parallel, create_role, native, finish or blocked')
     fields = additions[value['action']]
     settings.keys(value, base | fields, 'decision', base | (fields - {'model'}))
     settings.text(value['rationale'], 'public rationale')
@@ -238,32 +241,53 @@ def decision(path: Path) -> dict:
     if action == 'delegate':
         settings.name(value['role'], 'delegate role')
         settings.text(value['task'], 'delegated task')
+    elif action == 'delegate_parallel':
+        tasks = value['tasks']
+        if not isinstance(tasks, list) or not tasks:
+            raise ValueError('delegate_parallel requires nonempty tasks')
+        for task in tasks:
+            settings.keys(task, {'role', 'task'}, 'parallel task', {'role', 'task'})
+            settings.name(task['role'], 'parallel role')
+            settings.text(task['task'], 'parallel task')
     elif action == 'create_role':
         settings.name(value['name'], 'new role name')
         settings.text(value['prompt'], 'new role prompt')
     elif action == 'native':
         command = value['command']
-        if (not isinstance(command, list) or not command
-                or any(not isinstance(v, str) or not v or '\x00' in v for v in command)):
+        if (not isinstance(command, list) or not command or not command[0]
+                or any(not isinstance(v, str) or '\x00' in v for v in command)):
             raise ValueError('Native command must be a nonempty argv list without executable')
     else:
-        settings.text(value['summary'], 'finish summary')
+        settings.text(value['summary'], f'{action} summary')
+        if action == 'blocked' and not evidence:
+            raise ValueError('Blocked decisions require evidence of the inability to continue')
     return value
 
 
-def _record_turn(work, config, state, turn):
+def _record_turn(work, config, state, turn, *, history_warnings=None):
     """Recover a completed receipt; never re-invoke an uncertain activation."""
     area = work / 'history' / 'turns' / turn['id']
     record_path = area / 'invocation.json'
     usage = harness.usage(work, turn['session_id'])
+    turn['usage'] = usage
     if not record_path.is_file():
         usage['known'] = False
         budget.settle_call(state['budgets'], turn['id'], usage, 'unknown')
-        turn.update(status='unknown', error='Model admission has no durable terminal invocation receipt')
+        turn.update(status='unknown', usage=usage,
+                    error='Model admission has no durable terminal invocation receipt')
         _save(work, state)
         raise store.RunnerError(turn['error'])
-    record = store.load_json(record_path)
-    warnings = transcript.export_conversation(work)
+    try:
+        record = store.load_json(record_path)
+        if not isinstance(record, dict):
+            raise ValueError('Invocation receipt must be a mapping')  # noqa: TRY004 - invalid serialized receipt
+    except (ValueError, OSError, store.RunnerError) as exc:
+        usage['known'] = False
+        budget.settle_call(state['budgets'], turn['id'], usage, 'unknown')
+        turn.update(status='unknown', error=str(exc))
+        _save(work, state)
+        raise store.RunnerError(str(exc)) from exc
+    warnings = transcript.export_conversation(work) if history_warnings is None else history_warnings
     if warnings:
         turn['history_warnings'] = warnings
     if record.get('session_id') != turn['session_id'] or record.get('status') != 'exited' or record.get('exit_code') != 0:
@@ -293,11 +317,14 @@ def _record_turn(work, config, state, turn):
 def _activate(work, config, state, lock_fd):
     identifier = f'{len(state["turns"]) + 1:06d}'
     budget.reserve_call(state['budgets'], identifier, state['active_role'], time.time())
+    artifacts = work / 'artifacts' / identifier
     turn = {'id': identifier, 'role': state['active_role'], 'event': deepcopy(state['next_event']),
-            'session_id': str(uuid.uuid4()), 'status': 'reserved'}
+            'session_id': str(uuid.uuid4()), 'status': 'reserved',
+            'artifact_dir': str(artifacts), 'cwd': str(artifacts)}
     state['turns'].append(turn)
     state['next_event'] = None
     _save(work, state)
+    artifacts.mkdir(mode=0o700, parents=True)
     before = _guard(work)
     harness.invoke(work, config, state, turn, lock_fd)
     try:
@@ -322,7 +349,15 @@ def _apply(work, config, state, turn):
     budget.check_time(state['budgets'], time.time())
     budget.check_tokens(state['budgets'])
     _sync_project(work, config, state)
-    if action == 'delegate':
+    if action == 'delegate_parallel':
+        return parallel.admit(work, config, state, value['tasks'], request_turn=turn)
+    if action == 'blocked':
+        if role != config['workflow']['coordinator'] or state['handoffs']:
+            raise ValueError('Only the top-level coordinator may declare the campaign blocked; '
+                             'specialists must return findings with finish')
+        state.update(status='blocked', reason=value['summary'], next_event=None,
+                     blocker={'turn': turn['id'], 'role': role, **value})
+    elif action == 'delegate':
         target = value['role']
         if target not in state['roles'] or target == role:
             raise ValueError('Delegate must name another existing role')
@@ -376,7 +411,25 @@ def _apply(work, config, state, turn):
     else:
         if role != config['workflow']['coordinator']:
             raise ValueError('Only the coordinator can finish without a requesting role')
-        state.update(status='completed', summary=value['summary'], next_event=None)
+        if config['workflow'].get('completion_policy', 'agent') == 'deadline':
+            rejected = state.get('early_finish_rejections', 0) + 1
+            state['early_finish_rejections'] = rejected
+            remaining = max(0, state['deadline_epoch'] - time.time())
+            state['next_event'] = {
+                'kind': 'continuation-required', 'remaining_seconds': remaining,
+                'rejected_summary': value['summary'], 'rejection_count': rejected,
+                'instruction': 'Time remains. Explore evidence-backed alternatives, diagnostics or useful '
+                               'comparisons within the shared budgets. Use blocked with evidence if none '
+                               'can proceed; do not invent success or repeat finish.',
+                'rationale': value['rationale'], 'evidence': value['evidence']}
+            _event(work, 'continuation-required', turn=turn['id'],
+                   **{key: value for key, value in state['next_event'].items() if key != 'kind'})
+            if rejected >= MAX_EARLY_FINISHES:
+                state.update(status='blocked', reason='Repeated premature finish under deadline policy; '
+                             'operator review required', next_event=None,
+                             blocker={'turn': turn['id'], 'kind': 'premature-finish-limit'})
+        else:
+            state.update(status='completed', summary=value['summary'], next_event=None)
     turn['status'] = 'applied'
     _save(work, state)
 
@@ -411,16 +464,26 @@ def _advance(work, config, state):
 
 def _drive(work, config, state, lock_fd):
     try:
+        # Recovery settles every member before considering another effect or budget stop.
+        parallel.recover(work, config, state)
         # A durable call intent is never replayed, even if the process died before launch.
         for turn in state['turns']:
-            # Refresh missing usage from the same receipt, never by calling the model again.
+            if 'batch_id' in turn:
+                continue
+            # Reconcile usage or revalidate a charged decision rejected before admission.
+            # This rereads the terminal receipt, never re-invokes the model or retries
+            # an already admitted action. Integrity failures have no known usage.
+            usage_known = turn.get('usage', {}).get('known')
             if (turn['status'] == 'reserved'
                     or (turn['status'] == 'failed'
-                        and turn.get('usage', {}).get('known') is False)):
+                        and (usage_known is False
+                             or (usage_known is True and 'decision' not in turn)))):
                 _record_turn(work, config, state, turn)
             if turn['status'] in {'failed', 'unknown'}:
                 raise store.RunnerError(turn.get('error', 'Previous activation failed; automatic retries disabled'))
         if state['status'] == 'completed':
+            return _result(work, state, _render(work, config, state))
+        if state.get('blocker') is not None:
             return _result(work, state, _render(work, config, state))
         while True:
             budget.check_time(state['budgets'], time.time())
@@ -429,16 +492,30 @@ def _drive(work, config, state, lock_fd):
                 if native_status == 'running':
                     time.sleep(min(config['poll_seconds'], max(0, state['deadline_epoch'] - time.time())))
                 continue
-            recorded = next((t for t in state['turns'] if t['status'] == 'recorded'), None)
+            if state.get('pending_batch') is not None:
+                parallel.fan_in(work, config, state)
+                continue
+            recorded = next((t for t in state['turns']
+                             if t['status'] == 'recorded' and 'batch_id' not in t), None)
             if recorded is not None:
                 try:
-                    _apply(work, config, state, recorded)
+                    batch = _apply(work, config, state, recorded)
+                    if batch is not None:
+                        parallel.launch(work, config, state, batch, lock_fd)
                 except ValueError as exc:
                     recorded.update(status='failed', error=str(exc))
                     _save(work, state)
                     raise
                 if state['status'] == 'completed':
                     return _stop(work, config, state, 'completed', 'Coordinator finished with recorded evidence; native failures remain visible')
+                if state.get('blocker') is not None:
+                    return _stop(work, config, state, 'blocked', state['reason'])
+                continue
+            if state.get('initial_tasks'):
+                _verify(work)
+                _sync_project(work, config, state)
+                batch = parallel.admit(work, config, state, state['initial_tasks'])
+                parallel.launch(work, config, state, batch, lock_fd)
                 continue
             if state['next_event'] is None:
                 raise store.RunnerError('No actionable role or native terminal event; refusing a model polling call')

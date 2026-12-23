@@ -53,6 +53,35 @@ def test_allowance_covers_reservation_and_overshoot_without_mutation(stopped, sp
     assert state == before  # Includes original deadline, compute, usage and every limit.
 
 
+@pytest.mark.parametrize('initial', [True, False])
+def test_allowance_covers_entire_unadmitted_batch_without_mutation(stopped, initial):
+    _, state = stopped
+    tasks = [{'role': role, 'task': 'Independent investigation.'}
+             for role in ('target', 'methods', 'tools')]
+    if initial:
+        state['initial_tasks'] = tasks
+    else:
+        state['turns'][0]['decision'] = {'action': 'delegate_parallel', 'tasks': tasks}
+    state['reason'] = 'Insufficient shared tokens for another per-call reservation'
+    state['budgets']['calls'][0]['charged_tokens'] = 70
+    before = deepcopy(state)
+    assert sup.allowance(state, 10, time.time()) == 140
+    assert state == before
+    state['budgets']['limits']['max_agent_calls'] = 3
+    with pytest.raises(sup.NeedsReview, match='model call budget'):
+        sup.allowance(state, 10, time.time())
+
+
+def test_applied_batch_is_not_reserved_again_by_supervision(stopped):
+    _, state = stopped
+    state['turns'][0].update(status='applied', decision={
+        'action': 'delegate_parallel',
+        'tasks': [{'role': 'methods', 'task': 'Already completed.'},
+                  {'role': 'target', 'task': 'Already completed.'}],
+    })
+    assert sup.allowance(state, 10, time.time()) == 150
+
+
 @pytest.mark.parametrize('change', [
     lambda s: s.update(status='blocked'),
     lambda s: s.update(reason='Provider failed'),

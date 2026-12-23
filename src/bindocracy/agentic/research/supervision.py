@@ -61,13 +61,20 @@ def allowance(state, increment, now):
     if state['pending_action'] is not None or any(
             a['status'] not in {'completed', 'failed', 'rejected'} for a in state['actions']):
         raise NeedsReview('Native work is pending or uncertain; never replay submissions')
-    if totals['agent_calls'] >= limits['max_agent_calls']:
-        raise NeedsReview('Shared model call budget exhausted')
+    tasks = state.get('initial_tasks') or next(
+        (turn['decision']['tasks'] for turn in state['turns']
+         if turn['status'] == 'recorded'
+         and turn.get('decision', {}).get('action') == 'delegate_parallel'), [])
+    required_calls = len(tasks) if tasks else 1
+    if totals['agent_calls'] + required_calls > limits['max_agent_calls']:
+        raise NeedsReview('Shared model call budget cannot admit the next activation batch')
     if any(totals[key] >= limits['max_' + key] for key in ('cpu_hours', 'gpu_hours')
            if limits['max_' + key] > 0) or any(
                totals[key] > limits['max_' + key] for key in ('cpu_hours', 'gpu_hours')):
         raise NeedsReview('Shared compute budget exhausted')
-    spent, reservation, previous = totals['tokens'], limits['tokens_per_call'], limits['max_tokens']
+    spent = totals['tokens']
+    reservation = limits['tokens_per_call'] * required_calls
+    previous = limits['max_tokens']
     if spent < previous and spent + reservation <= previous:
         raise NeedsReview('Ledger does not substantiate token exhaustion')
     return max(previous + increment, spent + reservation + increment)

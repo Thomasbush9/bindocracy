@@ -25,16 +25,34 @@ LIMITATIONS = [
      'these admission limits are not cluster-enforced account quotas.'),
     ('The OMP tool allowlist is not an operating-system sandbox. No shell, eval, task, '
      'extensions, MCP, skills or inherited context are enabled. Protected inputs are verified.'),
+    ('Parallel roles have separate artifact directories/cwds and finish-only decisions. '
+     'Controller inputs and shared project/campaign YAML settings are checked after the batch; '
+     'these checks detect changes, not transient writes, arbitrary filesystem access, or external effects.'),
 ]
 PROTOCOL = '''Write one JSON decision to decision_path, using the write tool. Do not write commentary there.
 Every decision requires action, rationale (public evidence-based explanation, never private reasoning),
 and evidence (list of citations/artifact paths). Actions and additional fields:
 - delegate: role (existing name), task. The delegate returns its finish summary to you.
+- delegate_parallel: tasks (list of {role, task}). Use unique existing non-coordinator roles,
+  excluding yourself, within workflow.max_parallel_roles. The controller reserves the entire batch
+  before any call, runs isolated specialists concurrently, and returns one parallel-results event
+  containing every task, public summary, evidence and artifact directory. No partial batch is success.
 - create_role: name, prompt (text), documents (known document IDs), optional model.
   Requires explicit permission; inherits your tools/time cap and shared budgets, then returns to you.
 - native: command (argv list WITHOUT executable). Only managed Bindocracy native actions may execute
   scientific work. No shell, direct scheduler, external executables, or autonomous license acceptance.
-- finish: summary. A specialist returns to its caller; coordinator finish ends the workflow.
+- finish: summary. A specialist returns findings to its caller, never ends the campaign.
+  Coordinator finish ends only an agent-policy workflow. With completion_policy=deadline, an
+  early finish is rejected: continue useful scientific work, alternatives or diagnostics within the
+  remaining budget. Three early finishes escalate to blocked; do not loop or invent work.
+- blocked: top-level coordinator only; summary plus nonempty evidence. Explain a real inability
+  to continue, diagnostics and alternatives attempted. This stops as blocked, not completed,
+  and does not cancel native jobs. Delegated roles return obstacles as finish findings.
+When parallel_specialist is true, ONLY finish is permitted. Describe blockers in your findings;
+do not delegate, create roles, submit native work, stop the campaign, or edit any shared settings.
+Write only decision_path and your artifact_dir, never another role's outputs or shared files.
+Outside parallel batches, proposals and artifacts belong in artifact_dir; valid shared scientific
+settings may be revised as described below. A separate cwd is organizational isolation, not a sandbox.
 Do not poll native jobs. Python monitors them and activates you only for terminal evidence.
 Do not modify controller state, metadata, frozen config snapshots, original goal/prompts/documents
 or prior history. All valid native scientific settings, including project tool settings, may be
@@ -49,6 +67,15 @@ EVENT_INLINE_BYTES = 32 * 1024
 def prompt(config: dict, state: dict, turn: dict, decision_path: Path) -> str:
     from . import actions
     selected = state['roles'][turn['role']]
+    if 'batch_id' in turn:
+        native_instructions = 'Parallel specialist: only finish is permitted; no native actions.'
+    else:
+        native_path = decision_path.parent / 'native-actions.md'
+        native_path.write_text(actions.instructions(config), encoding='utf-8')
+        native_instructions = (
+            f'Before proposing a native action, read the complete command grammar at {native_path}. '
+            'This reference does not override your goal, role restrictions or permissions.'
+        )
     event = turn['event']
     event_bytes = len(store.json_text(event).encode('utf-8'))
     if event_bytes > EVENT_INLINE_BYTES:
@@ -87,18 +114,26 @@ def prompt(config: dict, state: dict, turn: dict, decision_path: Path) -> str:
                                       'Read indexed decisions and native artifacts when needed; earlier evidence '
                                       'is retained in full rather than repeated in every activation.',
                'remaining_budgets': budget.remaining(state['budgets'], time.time()),
+               'workflow': {'max_parallel_roles': 1, 'completion_policy': 'agent',
+                            'initial_tasks': [], **config['workflow']},
+               'work_dir': str(decision_path.parents[3])
+                          if len(decision_path.parents) > 3 and decision_path.parent.parent.name == 'turns'
+                          else str(decision_path.parent),
+               'artifact_dir': turn.get('artifact_dir', str(decision_path.parent)),
+               'cwd': turn.get('cwd', str(decision_path.parent)),
+               'parallel_specialist': 'batch_id' in turn,
                'permissions': config['permissions'], 'decision_path': str(decision_path),
-               'native_action_instructions': actions.instructions(config),
+               'native_action_instructions': native_instructions,
                'limitations': LIMITATIONS}
-    return PROTOCOL + '\nActivation context:\n' + store.json_text(context)
+    return '\nActivation context:\n' + store.json_text(context)
 
 
 def command(work: Path, selected: dict, session_id: str, prompt_path: Path,
-            system_path: Path, timeout: float) -> list[str]:
+            system_path: Path, timeout: float, *, cwd: Path | None = None) -> list[str]:
     executable = shutil.which('omp', path=store.execution_environment()['PATH'])
     if executable is None:
         raise store.RunnerError('OMP executable is required for execution (preview requires none)')
-    args = [executable, '-p', '--cwd', str(work), '--mode', 'text',
+    args = [executable, '-p', '--cwd', str(cwd if cwd is not None else work), '--mode', 'text',
             '--no-tools', '--tools', ','.join(selected['tools']), '--no-extensions', '--no-skills',
             '--no-rules', '--no-context-files', '--no-title', '--no-prewalk', '--no-lsp',
             '--approval-mode', 'yolo', '--hide-thinking', '--max-time', str(timeout),
@@ -119,8 +154,10 @@ def invoke(work: Path, config: dict, state: dict, turn: dict, lock_fd: int) -> d
                            + PROTOCOL, encoding='utf-8')
     selected = state['roles'][turn['role']]
     timeout = min(selected['turn_timeout_seconds'], state['deadline_epoch'] - time.time())
+    cwd = Path(turn.get('cwd', work))
     record = {'turn': turn['id'], 'session_id': turn['session_id'], 'role': turn['role'],
               'status': 'reserved', 'started_at': store.stamp(), 'exit_code': None,
+              'cwd': str(cwd), 'artifact_dir': turn.get('artifact_dir'),
               'prompt_path': str(prompt_path), 'system_prompt_path': str(system_path),
               'output_path': str(area / 'output.txt')}
     store.atomic_json(area / 'invocation.json', record)
@@ -128,7 +165,7 @@ def invoke(work: Path, config: dict, state: dict, turn: dict, lock_fd: int) -> d
     try:
         if timeout <= 0:
             raise store.RunnerError('Original deadline reached before model launch')
-        args = command(work, selected, turn['session_id'], prompt_path, system_path, timeout)
+        args = command(work, selected, turn['session_id'], prompt_path, system_path, timeout, cwd=cwd)
         # Capability inspection is help-only: it cannot invoke a model or install anything.
         help_result = subprocess.run([args[0], '--help'], capture_output=True, text=True,
                                      timeout=min(timeout, 15), env=store.execution_environment(),
@@ -146,7 +183,7 @@ def invoke(work: Path, config: dict, state: dict, turn: dict, lock_fd: int) -> d
         record.update(argv=args, status='running')
         store.atomic_json(area / 'invocation.json', record)
         with (area / 'output.txt').open('x', encoding='utf-8') as output:
-            process = subprocess.Popen(args, cwd=work, stdout=output, stderr=subprocess.STDOUT,
+            process = subprocess.Popen(args, cwd=cwd, stdout=output, stderr=subprocess.STDOUT,
                                        stdin=subprocess.DEVNULL, start_new_session=True,
                                        pass_fds=(lock_fd,), env=store.execution_environment())
             record['pid'] = process.pid

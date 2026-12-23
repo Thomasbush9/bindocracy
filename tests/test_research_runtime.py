@@ -556,6 +556,49 @@ def test_shared_call_limit_bounds_delegation(bundle, monkeypatch):
     assert result['handoffs'][0]['to'] == 'statistician'
 
 
+@pytest.mark.parametrize('command', [[], [''], ['version', None], ['version', '\x00']])
+def test_invalid_native_argv_never_reaches_admission(bundle, monkeypatch, command):
+    calls = fake_model(monkeypatch, [response('native', command=command)])
+    advances = native(monkeypatch, [])
+    result = runtime.run(bundle[0], execute=True)
+    assert result['status'] == 'blocked'
+    assert result['actions'] == [] and advances == []
+    resumed = runtime.resume(Path(result['work']), execute=True)
+    assert resumed['status'] == 'blocked' and len(calls) == 1
+    assert resumed['budgets']['totals']['tokens'] == 20
+
+
+def test_resume_revalidates_charged_decision_without_replaying_model(bundle, monkeypatch):
+    command = ['launch-add', 'unconstrained', '--tool', 'rfd4_proteina', '--hotspots', '']
+    calls = fake_model(monkeypatch, [response('native', command=command), response()])
+    advances = native(monkeypatch, [{'state': 'completed', 'result': {'authored': True}}])
+    validator = runtime.decision
+
+    def rejected_by_old_validator(path):
+        raise ValueError('Native command must be a nonempty argv list without executable')
+
+    monkeypatch.setattr(runtime, 'decision', rejected_by_old_validator)
+    blocked = runtime.run(bundle[0], execute=True)
+    assert blocked['status'] == 'blocked' and advances == []
+    assert blocked['turns'][0]['usage']['known'] and 'decision' not in blocked['turns'][0]
+    work = Path(blocked['work'])
+    receipt = work / 'history/turns/000001/decision.json'
+    original = receipt.read_bytes()
+
+    monkeypatch.setattr(runtime, 'decision', validator)
+    recovered = runtime.resume(work, execute=True)
+    assert recovered['status'] == 'completed'
+    assert recovered['turns'][0]['decision']['command'] == command
+    assert len(advances) == 1 and len(calls) == 2
+    assert recovered['budgets']['totals']['agent_calls'] == 2
+    assert recovered['budgets']['totals']['tokens'] == 40
+    assert recovered['deadline_epoch'] == blocked['deadline_epoch']
+    assert recovered['budgets']['limits'] == blocked['budgets']['limits']
+    assert receipt.read_bytes() == original
+    runtime.resume(work, execute=True)
+    assert len(advances) == 1 and len(calls) == 2
+
+
 def test_invalid_decision_is_failed_and_never_repaired_automatically(bundle, monkeypatch):
     calls = fake_model(monkeypatch, [{'action': 'finish'}])
     result = runtime.run(bundle[0], execute=True)
@@ -564,13 +607,24 @@ def test_invalid_decision_is_failed_and_never_repaired_automatically(bundle, mon
     assert len(calls) == 1
 
 
-def test_prompt_contains_native_grammar_and_only_assigned_documents(bundle):
+@pytest.mark.parametrize('parallel', [False, True])
+def test_prompt_exposes_native_grammar_on_demand_and_only_assigned_documents(bundle, parallel):
     loaded = config.load(bundle[0])
     work = bundle[0].parent / 'prompt-work'
     state = runtime._initialize(work, loaded)
     turn = {'role': 'statistician', 'event': {'kind': 'role-request', 'task': 'Review'}}
+    if parallel:
+        turn['batch_id'] = '000001'
     prompt = harness.prompt(loaded, state, turn, work / 'decision.json')
-    assert 'native_action_instructions' in prompt and 'pipeline-run' in prompt
+    context = json.loads(prompt.split('\nActivation context:\n', 1)[1])
+    guide = work / 'native-actions.md'
+    if parallel:
+        assert 'only finish' in context['native_action_instructions']
+        assert not guide.exists()
+    else:
+        assert str(guide) in context['native_action_instructions']
+        assert 'pipeline-run' in guide.read_text() and '--approve' in guide.read_text()
+    assert 'pipeline-run' not in prompt and harness.PROTOCOL not in prompt
     assert 'Find evidence, including negative results.' in prompt
     assert 'A shared reference.' not in prompt
 

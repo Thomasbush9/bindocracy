@@ -2,6 +2,42 @@
 
 `bindocracy agent` adds an editable agent bundle to an **existing native campaign**. Install/activate Bindocracy, create a project and campaign with the native CLI/TUI, then configure the agent before choosing scientific tools. Initialization does not require an installed RFD4 runtime, a selected scorer, a numeric score cutoff or existing launch templates.
 
+## Quick start from a checkout
+
+For a fresh development environment, run `uv sync` in the checkout, then activate
+its `.venv/bin/activate` before changing into your project/campaign directory.
+For a packaged installation and native project/target/campaign creation, follow
+[Install on Slurm](install-slurm.md). Keep the installation used by an active run
+unchanged; a new worktree should use its own environment and test campaign.
+
+```sh
+# In the Bindocracy checkout:
+uv sync
+source .venv/bin/activate
+# In an existing native campaign:
+cd /shared/project/campaign
+bindocracy agent init
+# Review agent/run.yaml, GOAL.md, roles/ and documents/ before continuing.
+bindocracy agent run --config agent/run.yaml             # offline preview
+bindocracy agent run --config agent/run.yaml --execute   # model/native actions
+```
+
+Authenticate OMP separately before execution. Do not run `init` over an existing
+bundle; edit it or choose a new `--output` directory. Start with conservative
+permissions, a small activation allowance and one scientific worker. The generic
+scaffold starts parallel discovery roles; remove `workflow.initial_tasks` and
+reduce the role roster if testing only one focused task. More roles can increase
+tokens without increasing useful experimental work.
+
+Keep the foreground controller alive in a persistent terminal for unattended
+runs. Record the printed run directory for status/report/resume commands below.
+There is no built-in overnight launcher that cancels all jobs on exit; stopping
+the controller and cancelling its owned scientific jobs are separate operations.
+
+Local open-weight inference is a planned development track, not a qualified
+default in this release. See the [development checklist](../todo.md) for Kempner
+serving, OMP compatibility, context reuse and acceptance tests.
+
 ## Initialize, review, preview
 
 ```sh
@@ -28,7 +64,9 @@ The output parent must exist. `--goal` copies the supplied UTF-8 text; it does n
 | `documents/*.md` | Explicitly assigned local reference documents |
 | Native project/campaign/launch/scorer YAML | Full scientific tool settings; native schemas and preflight remain authoritative |
 
-The default roles are lead, literature and reviewer, not required workflow slots. Change the names, add/remove roles and choose `workflow.coordinator`. References resolve beside `run.yaml`; registered documents are UTF-8 text/Markdown. Agents receive the shared goal, their role prompt and assigned documents, plus the document/role assignment catalog for deliberate delegation. Initial goal/prompts/documents are snapshotted on execution. Native scientific authoring remains editable until native plans freeze each admitted experiment.
+New bundles provide lead, target, methods, tools and reviewer roles, not required workflow slots. Change the names, add/remove roles, choose `workflow.coordinator` and update `workflow.initial_tasks` to match. The initial target, methods and readiness questions run independently before the lead receives their combined findings. References resolve beside `run.yaml`; registered documents are UTF-8 text/Markdown. Agents receive the shared goal, their role prompt and assigned documents, plus the document/role assignment catalog for deliberate delegation. Initial goal/prompts/documents are snapshotted on execution. Native scientific authoring remains editable until native plans freeze each admitted experiment.
+
+For an eight-hour GFP review bundle retaining the original reference list and explicit source-prompt adaptations, see `instructions/research/gfp-parallel-review/`. Copy it into a fresh campaign before previewing; it contains no generated binders or imported run history.
 
 Native preflight rejection returns an explicit error to the requesting role so it can correct its scientific configuration without human intervention. It submits no jobs and consumes no compute reservation. Integrity failures and ambiguous submissions remain blocked rather than retried blindly. Prior decisions/results are indexed by artifact path; large new events are stored intact instead of repeatedly filling model context.
 
@@ -39,9 +77,34 @@ The coordinator decides what experiments answer the goal, which supported tools/
 Each activation returns one structured decision with a concise **public rationale** and evidence references:
 
 - `delegate`: give a named role a focused task; its `finish` returns findings to the requester.
+- `delegate_parallel`: give independent `{role, task}` assignments in `tasks`; the controller admits the batch atomically and returns every specialist's findings to the requester.
 - `create_role`: create a scoped collaborator if permitted, within `max_roles`; no new budget is created.
 - `native`: request a managed Bindocracy command. Discovery/schema/authoring/inspection, pipelines, source-run/selection-based scoring, tool install/link and target MSA use native services and provenance.
-- `finish`: conclude a delegated task or, for the coordinator, the campaign.
+- `finish`: conclude a delegated task or request coordinator completion, subject to the configured completion policy.
+- `blocked`: report inability to continue, with a summary and nonempty evidence; this is a visible blocked state, not successful completion.
+
+### Parallel research and completion policy
+
+```yaml
+workflow:
+  kind: research-campaign
+  coordinator: lead
+  max_parallel_roles: 3
+  completion_policy: deadline
+  initial_tasks:
+    - role: target
+      task: Establish target construct, provenance and informative controls.
+    - role: methods
+      task: Review assigned sources and compare plausible methods.
+    - role: tools
+      task: Inspect local asset/configuration readiness; propose managed checks.
+```
+
+Parallel specialists receive separate working/artifact directories and return `finish` findings only. They cannot request native actions, more delegation or role creation inside the batch. Shared project/configuration writes are forbidden; the requester integrates proposals after all receipts have been reconciled. This is guarded cooperative execution, **not an OS sandbox**. Native experiments remain serialized through the controller; this feature does not introduce concurrent GPU experiment branches.
+
+Call/token reservations for the entire batch precede any model launch. Every worker has its own durable session and receipt. Failure or unknown usage blocks continuation without replaying uncertain calls; recoverable completed receipts are reconciled on resume. Parallelism can amplify provider-token overshoot, so choose concurrency and reservations conservatively.
+
+`completion_policy: agent` is the generic scaffold default: an evidence-backed lead decision may finish early. `deadline` rejects early coordinator finish, asks for useful remaining investigation, and blocks repeated finish requests rather than spending tokens indefinitely. Genuine blockers and exhausted budgets still stop the run. Reaching the deadline creates a report of saved evidence and any outstanding work; it is not a claim of scientific success. A negative canary is not campaign completion. Old configurations without these workflow fields retain sequential, agent-completion behavior.
 
 Full valid native tool settings are available; there is no agent-specific whitelist of binder length/seed fields. Native plugin validation, input identities, dependencies, licensing and site policies still apply. A native action is not an unrestricted shell: the adapter validates command families and derives reservations from actual frozen native resources. Harness tools exclude shell/eval/subagent launching, so scientific execution goes through the adapter. Local document/file access is **not an operating-system sandbox**; use trusted inputs and a suitably restricted account.
 
@@ -93,7 +156,7 @@ bindocracy agent resume --run "$RUN"             # preview
 bindocracy agent resume --run "$RUN" --execute   # original snapshots and budgets
 ```
 
-`status` reads saved state only: no live scheduler probe and no model. `report` rebuilds HTML/Markdown and public history offline under the run lock. `resume` preserves the frozen instructions, role registry, original deadline and spent/reserved resources. If token accounting was blocked, it rereads the same native session and successful invocation receipt; recovered usage can unblock the saved decision without repeating the model call. Missing usage and failed receipts still block. Changed snapshots or ambiguous submissions are not silently repaired by new scientific jobs.
+`status` reads saved state only: no live scheduler probe and no model. `report` rebuilds HTML/Markdown and public history offline under the run lock. `resume` preserves the frozen instructions, role registry, original deadline and spent/reserved resources. If token accounting was blocked, it rereads the same native session and successful invocation receipt; recovered usage can unblock the saved decision without repeating the model call. Missing usage and failed receipts still block. A failed decision rejected before native admission can be revalidated from its original successful receipt after a validator fix; this does not repeat the model call or reset budgets. Invalid decisions remain blocked. Changed snapshots or ambiguous submissions are not silently repaired by new scientific jobs.
 
 An operator can explicitly increase a research run's **total** token allowance, including spending already recorded:
 
@@ -152,7 +215,8 @@ That profile still requires its existing native launches/assets, numeric policy 
 - `cli.py`, `service.py`: public lifecycle and workflow dispatch.
 - `scaffold.py`, `templates/research/`: agent-first configuration/prompts.
 - `research/config.py`: strict reviewed configuration.
-- `research/runtime.py`: durable role delegation and event-driven action loop.
+- `research/runtime.py`: durable role delegation, controller-owned completion and event-driven action loop.
+- `research/parallel.py`: bounded specialist batches, isolated working directories and durable fan-in.
 - `research/budget.py`, `research/harness.py`: shared admission/accounting and bounded OMP activation.
 - `research/actions.py`: native Bindocracy planning, cost extraction, execution and reconciliation.
 - `research/report.py`, `research/spending.py`: offline evidence and campaign-native spending reports.

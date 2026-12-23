@@ -169,14 +169,27 @@ def initialize(project: Path | None = None, campaign: Path | None = None, output
     if not goal_text.strip():
         raise state.RunnerError('The goal must be nonempty UTF-8 text')
     roles = {}
-    for name in ('lead', 'literature', 'reviewer'):
+    for name in ('lead', 'target', 'methods', 'tools', 'reviewer'):
         roles[name] = {'prompt': f'roles/{name}.md', 'model': None,
                        'documents': ['protocol'],
                        'tools': ['read', 'write', 'edit', 'grep', 'glob', 'web_search'],
                        'turn_timeout_seconds': 900}
     run = {
         'schema_version': 2, 'name': 'agent-' + document.name,
-        'workflow': {'kind': workflow, 'coordinator': 'lead'},
+        'workflow': {
+            'kind': workflow, 'coordinator': 'lead',
+            'max_parallel_roles': 3, 'completion_policy': 'agent',
+            'initial_tasks': [
+                {'role': 'target', 'task': 'Inspect the campaign target and assigned sources. '
+                 'Establish construct/chain provenance, biological assumptions and informative controls.'},
+                {'role': 'methods', 'task': 'Review the supplied references and version-specific method '
+                 'documentation. Compare plausible approaches and connect evidence to configuration choices. '
+                 'Record absent or inaccessible sources explicitly.'},
+                {'role': 'tools', 'task': 'Inspect project configuration and local Bindocracy documentation. '
+                 'Inventory versions, assets, supported options and unresolved readiness checks. '
+                 'Propose managed qualification actions; do not install or execute tools.'},
+            ],
+        },
         'project': os.path.relpath(project_path, destination),
         'campaign': os.path.relpath(root, destination),
         'goal': 'GOAL.md', 'documents': {'protocol': 'documents/protocol.md'},
@@ -194,7 +207,7 @@ def initialize(project: Path | None = None, campaign: Path | None = None, output
             (staging / directory).mkdir(mode=0o700)
         (staging / 'run.yaml').write_text(yaml.safe_dump(run, sort_keys=False))
         (staging / 'GOAL.md').write_text(goal_text, encoding='utf-8')
-        for name in ('roles/lead.md', 'roles/literature.md', 'roles/reviewer.md', 'documents/protocol.md'):
+        for name in [*(f'roles/{role}.md' for role in roles), 'documents/protocol.md']:
             (staging / name).write_bytes((templates / name).read_bytes())
         publish_directory(staging, destination)
     return {'directory': destination, 'config': destination / 'run.yaml', 'project': project_path,

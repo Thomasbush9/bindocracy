@@ -1,0 +1,88 @@
+schema_version: 2
+name: gfp-parallel-v1
+workflow:
+  kind: research-campaign
+  coordinator: lead
+  max_parallel_roles: 3
+  completion_policy: deadline
+  initial_tasks:
+    - role: target
+      task: >-
+        Independently establish the registered GFP variant, sequence/structure and
+        construct mapping, biological state, chromophore/interface implications,
+        plausible epitopes and meaningful positive/negative biological controls.
+        Distinguish supplied evidence from missing assay metadata. Return a target
+        dossier, competing biological explanations, citations and low-cost tests;
+        do not select a generator on the lead's behalf or execute native work.
+    - role: methods
+      task: >-
+        Independently review the complete original bibliography and inline method
+        references using documents/references.md and the verbatim original prompt.
+        Record actual findings or explicit inaccessible/irrelevant dispositions,
+        never imply that title-only sources were read. Compare generation,
+        sequence/refinement and evaluation alternatives for GFP, including likely
+        failure modes, controls and prospective decisions. Return a coverage ledger
+        and evidence-grounded shortlist without requiring another branch's output.
+    - role: tools
+      task: >-
+        Independently inventory available project tool registrations, versions,
+        schemas, recipes, containers, weights, databases and site asset evidence.
+        Separate missing, unverified, license-restricted and scientifically unsuitable
+        capabilities. Consult upstream version-specific documentation; recommend
+        native preflight/canaries and exact supported configuration choices with
+        resource estimates. Do not install, launch or accept terms during this batch.
+# Copy this complete bundle to the fresh project's campaign/agent before preview.
+# Paths deliberately resolve relative to that installed run.yaml, not this checkout.
+project: ../../bindocracy.yaml
+campaign: ..
+goal: GOAL.md
+documents:
+  protocol: documents/protocol.md
+  adaptation: documents/adaptation.md
+  references: documents/references.md
+  original: documents/example_prompt.md
+roles:
+  lead:
+    prompt: roles/lead.md
+    model: null
+    documents: [protocol, adaptation, references, original]
+    tools: [read, write, edit, grep, glob, web_search]
+    turn_timeout_seconds: 900
+  target:
+    prompt: roles/target.md
+    model: null
+    documents: [protocol, adaptation, references, original]
+    tools: [read, write, edit, grep, glob, web_search]
+    turn_timeout_seconds: 900
+  methods:
+    prompt: roles/methods.md
+    model: null
+    documents: [protocol, adaptation, references, original]
+    tools: [read, write, edit, grep, glob, web_search]
+    turn_timeout_seconds: 900
+  tools:
+    prompt: roles/tools.md
+    model: null
+    documents: [protocol, adaptation, references, original]
+    tools: [read, write, edit, grep, glob, web_search]
+    turn_timeout_seconds: 900
+  reviewer:
+    prompt: roles/reviewer.md
+    model: null
+    documents: [protocol, adaptation, references, original]
+    tools: [read, write, edit, grep, glob, web_search]
+    turn_timeout_seconds: 900
+limits:
+  max_elapsed_seconds: 28800
+  max_agent_calls: 160
+  max_tokens: 20000000
+  tokens_per_call: 64000
+  max_gpu_hours: 12.0
+  max_cpu_hours: 192.0
+  max_roles: 8
+permissions:
+  create_roles: true
+  install_tools: true
+  allow_build: false
+  accepted_licenses: []
+poll_seconds: 30

@@ -154,8 +154,8 @@ def _parse(command, config, work):
     from typer.main import get_command
 
     from bindocracy.cli import app
-    if (not isinstance(command, list) or not command
-            or any(not isinstance(arg, str) or not arg or "\0" in arg or "\n" in arg for arg in command)):
+    if (not isinstance(command, list) or not command or not command[0]
+            or any(not isinstance(arg, str) or "\0" in arg or "\n" in arg for arg in command)):
         raise ValueError("native command must be a nonempty argv list without an executable")
     key = " ".join(command[:2]) if command[0] == "config" else command[0]
     allowed = {**_SAFE, **_PRIVILEGED}

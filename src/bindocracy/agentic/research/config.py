@@ -18,6 +18,7 @@ DEFAULT_LIMITS = {'max_elapsed_seconds': 43200, 'max_agent_calls': 30,
                   'max_gpu_hours': 12.0, 'max_cpu_hours': 48.0, 'max_roles': 8}
 DEFAULT_PERMISSIONS = {'create_roles': False, 'install_tools': False,
                        'allow_build': False, 'accepted_licenses': []}
+MAX_PARALLEL_ROLES = 32
 
 
 class StrictLoader(yaml.SafeLoader):
@@ -100,6 +101,23 @@ def role(value, documents, label, *, dynamic=False, inherited=None):
     return result
 
 
+def parallel_tasks(value, roles, coordinator, cap, *, requester=None, allow_empty=False):
+    """Validate discovery tasks against the current (including dynamic) role registry."""
+    if not isinstance(value, list) or (not value and not allow_empty):
+        raise ValueError('Parallel tasks must be a nonempty list')
+    if len(value) > cap:
+        raise ValueError('Parallel tasks exceed workflow.max_parallel_roles')
+    seen = set()
+    for task in value:
+        keys(task, {'role', 'task'}, 'parallel task', {'role', 'task'})
+        target = name(task['role'], 'parallel role')
+        text(task['task'], 'parallel task text')
+        if target in seen or target not in roles or target in {coordinator, requester}:
+            raise ValueError('Parallel tasks must name unique known non-coordinator roles other than the requester')
+        seen.add(target)
+    return value
+
+
 def load(path: Path) -> dict:
     path = Path(path).expanduser().resolve(strict=True)
     source_data = path.read_bytes()
@@ -110,7 +128,8 @@ def load(path: Path) -> dict:
     if type(raw['schema_version']) is not int or raw['schema_version'] != 2:
         raise ValueError('Research schema_version must be 2')
     text(raw['name'], 'name')
-    keys(raw['workflow'], {'kind', 'coordinator'}, 'workflow', {'kind', 'coordinator'})
+    keys(raw['workflow'], {'kind', 'coordinator', 'max_parallel_roles', 'initial_tasks',
+                           'completion_policy'}, 'workflow', {'kind', 'coordinator'})
     if raw['workflow']['kind'] != 'research-campaign':
         raise ValueError('workflow.kind must be research-campaign')
     coordinator = name(raw['workflow']['coordinator'], 'coordinator')
@@ -161,6 +180,17 @@ def load(path: Path) -> dict:
         raise ValueError('tokens_per_call exceeds max_tokens')
     if len(normalized_roles) > limits['max_roles']:
         raise ValueError('Initial roles exceed max_roles')
+    workflow = dict(raw['workflow'])
+    cap = number(workflow.get('max_parallel_roles', 1), 'workflow.max_parallel_roles', integer=True)
+    if cap > min(limits['max_roles'], MAX_PARALLEL_ROLES):
+        raise ValueError(f'workflow.max_parallel_roles exceeds max_roles or controller cap {MAX_PARALLEL_ROLES}')
+    workflow['max_parallel_roles'] = cap
+    workflow['initial_tasks'] = parallel_tasks(workflow.get('initial_tasks', []), normalized_roles,
+                                              coordinator, cap, allow_empty=True)
+    policy = workflow.get('completion_policy', 'agent')
+    if policy not in ('agent', 'deadline'):
+        raise ValueError('workflow.completion_policy must be agent or deadline')
+    workflow['completion_policy'] = policy
     supplied = raw.get('permissions', {})
     keys(supplied, DEFAULT_PERMISSIONS, 'permissions')
     permissions = DEFAULT_PERMISSIONS | supplied
@@ -172,7 +202,7 @@ def load(path: Path) -> dict:
             or len(set(licenses)) != len(licenses)):
         raise ValueError('accepted_licenses must contain unique explicit license identifiers')
     hashes[str(path)] = hashlib.sha256(source_data).hexdigest()
-    return dict(raw, project=str(project_path), campaign=str(campaign), goal=goal,
+    return dict(raw, workflow=workflow, project=str(project_path), campaign=str(campaign), goal=goal,
                 documents=documents, roles=normalized_roles, limits=limits, permissions=permissions,
                 poll_seconds=number(raw.get('poll_seconds', 30), 'poll_seconds'),
                 source_path=str(path), input_hashes=hashes)

@@ -45,7 +45,7 @@ def test_repeated_design_cli_freezes_union_and_fair_generation_shares(campaign):
     assert plan["pipeline"]["concurrency"] == 4
     assert plan["stage_workers"]["rfd4_proteina"] == plan["stage_workers"]["second"] == 2
     assert plan["task_counts"] == {"rfd4_proteina": 3, "second": 3}
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_heterogeneous_gpu_costs_leave_capacity_for_both_generators(campaign):
@@ -97,7 +97,7 @@ def test_all_generators_excludes_scorers_and_plan_only_never_submits(campaign):
     assert "up to 2 workers" in result.output
     assert "Nothing submitted" in result.output
     assert {stage["launch"] for stage in round_document(campaign)["stages"]} == {"rfd4_proteina", "second"}
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_all_generators_combines_scoring_and_rejects_conflicting_selection(campaign):
@@ -121,7 +121,7 @@ def test_handwritten_mixed_context_union_rejected_before_run(campaign):
     change(path, mix)
     with pytest.raises(ValueError, match="source contexts differ"):
         plan_pipeline(campaign, "round")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 @pytest.mark.parametrize("sources,after,source", [
@@ -149,5 +149,5 @@ def test_unknown_barrier_rejected_before_plan_publication(campaign):
     change(campaign / "pipelines/round/pipeline.yaml", lambda raw: raw["stages"][-1].update(after=["missing"]))
     with pytest.raises(ValueError, match="earlier stage"):
         plan_pipeline(campaign, "round")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
     assert not (campaign / "pipelines/round/current.json").exists()

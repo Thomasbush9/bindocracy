@@ -135,7 +135,7 @@ def test_public_install_supplies_bundled_driver_before_compute_snapshot(
 
     monkeypatch.setattr(compute, "install_on_compute", scheduled)
     monkeypatch.setattr(install, "build", build)
-    result = invoke("tools-install", recipe_path, "--project", project, "--allow-build")
+    result = invoke("tools", "install", recipe_path, "--project", project, "--allow-build")
     assert result.exit_code == 0, result.output
     installed = yaml.safe_load(project.read_text())["tools"]["protein_hunter"]
     assert Path(installed["driver"]["script"]).name == "run_boltz_design.py"

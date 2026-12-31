@@ -48,6 +48,12 @@ def load_campaign(directory: Path) -> tuple[CampaignDocument, Path]:
     raw = _read_yaml(root / "campaign.yaml")
     _model_paths(CampaignDocument, raw, root)
     campaign = CampaignDocument.model_validate(raw)
+    if (campaign.cluster is None or campaign.site is None) and campaign.project_config.is_file():
+        project, _ = load_project(campaign.project_config, validate_installation=False)
+        campaign = campaign.model_copy(update={
+            "cluster": campaign.cluster or project.cluster,
+            "site": campaign.site or project.site,
+        })
     tools = {}
     for tool, settings in campaign.tools.items():
         settings = copy.deepcopy(settings)
@@ -228,6 +234,7 @@ def prepare_launch(
     account: str | None = None, partition: str | None = None,
 ) -> tuple[LaunchConfig, tuple[str, ...]]:
     """Resolve precedence and statically validate in disposable native inputs."""
+    campaign.require_execution()
     stage = _stage(tool)
     plugin = plugin_for(tool)
     settings = copy.deepcopy(_inherited_settings(campaign, tool))

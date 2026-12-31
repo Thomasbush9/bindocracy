@@ -149,7 +149,7 @@ def test_cli_download_before_registration_then_link_preserves_configuration(proj
     image.write_bytes(SIF)
     wrapper.write_text("#!/bin/sh\nexit 0\n")
     wrapper.chmod(0o755)
-    result = runner.invoke(app, ["tools-link", "scorer-local", "--project", str(project),
+    result = runner.invoke(app, ["tools", "link", "scorer-local", "--project", str(project),
         "--asset", f"image={image}", "--asset", f"weights={downloaded['directory']}",
         "--asset", f"wrapper={wrapper}", "--accept-license"])
     assert result.exit_code == 0, result.output

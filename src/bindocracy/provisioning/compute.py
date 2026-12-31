@@ -201,8 +201,10 @@ def _worker(request_path: Path, request_sha256: str) -> int:
         if request.bindocracy_version != __version__:
             raise ValueError("Installed Bindocracy version mismatch; submit again using the installed version")
         project, config = load_project(Path(request.project_path), validate_installation=False)
+        from bindocracy.onboarding.environment import user_config_path
+
         if (config.resolve() != Path(request.project_path)
-                or config.resolve() != project.project_dir.resolve() / CONFIG_NAME
+                or config.resolve() not in (project.project_dir.resolve() / CONFIG_NAME, user_config_path().resolve())
                 or directory.parent.parent.parent != project.project_dir.resolve()):
             raise ValueError("Installation request does not belong to the saved project")
         value = provision(request.recipe, project_path=Path(request.project_path),
@@ -240,8 +242,11 @@ def install_on_compute(recipe: Recipe, *, project_path: Path, local_assets: dict
         raise ValueError("srun is unavailable; install from a Slurm submit host. No local build was attempted")
     project, config = load_project(project_path, validate_installation=False)
     config = config.resolve()
-    if config != project.project_dir.resolve() / CONFIG_NAME:
-        raise ValueError("Install using the saved bindocracy.yaml in project_dir")
+    from bindocracy.onboarding.environment import user_config_path
+
+    if config not in (project.project_dir.resolve() / CONFIG_NAME, user_config_path().resolve()):
+        raise ValueError("Install using the saved project or user environment configuration")
+    project.require_execution()
     controller = project.site.controller
     if controller.gpus:
         raise ValueError("Compute installation requires a CPU-only site.controller")
@@ -339,6 +344,7 @@ def prepare_install_job(recipe: Recipe, *, project_path: Path, local_assets: dic
         raise ValueError("Explicit source build permission required")
     if builder not in {"singularity", "apptainer"}:
         raise ValueError("Unsupported container builder")
+    project.require_execution()
     controller = project.site.controller
     if controller.gpus:
         raise ValueError("Installation controller must be CPU-only")

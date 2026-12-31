@@ -69,7 +69,7 @@ def test_run_all_executes_two_generators_with_two_tasks_without_duplicate_submis
         return result
 
     monkeypatch.setattr(pipeline_cli, "submit_pipeline", submit)
-    result = CliRunner().invoke(app, ["run", "--all", "--directory", str(campaign)], input="y\n")
+    result = CliRunner().invoke(app, ["generate-all", "--directory", str(campaign)], input="y\n")
     assert result.exit_code == 0, result.output
     assert "terminal may close" in result.output
     assert result.output.index("Campaign ceiling") < result.output.index("Submit this pipeline controller?")
@@ -135,7 +135,7 @@ def test_run_all_decline_freezes_every_config_without_submitting(campaign, monke
     two_generators(campaign)
     monkeypatch.setattr(launch_cli, "can_prompt", lambda: True)
     monkeypatch.setattr(pipeline_cli, "can_prompt", lambda: True)
-    result = CliRunner().invoke(app, ["run", "--all", "--directory", str(campaign)], input="\n")
+    result = CliRunner().invoke(app, ["generate-all", "--directory", str(campaign)], input="\n")
     assert result.exit_code == 0, result.output
     assert "Not submitted" in result.output
     report = status_report(campaign, scheduler=Scheduler().transport)
@@ -143,17 +143,14 @@ def test_run_all_decline_freezes_every_config_without_submitting(campaign, monke
     batch = report["pipelines"][0]
     assert batch["state"] == "WAITING" and batch["attempts"] == []
     assert {stage["config"] for stage in batch["stages"]} == {"boltzgen", "rfd4_proteina"}
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
-def test_run_all_rejects_ambiguous_or_noninteractive_selection(campaign, monkeypatch):
-    monkeypatch.setattr(launch_cli, "can_prompt", lambda: True)
-    result = CliRunner().invoke(app, ["run", "rfd4_proteina", "--all", "--directory", str(campaign)])
-    assert result.exit_code == 2 and "not both" in result.output
+def test_expert_generation_batch_requires_explicit_noninteractive_plan(campaign, monkeypatch):
     monkeypatch.setattr(launch_cli, "can_prompt", lambda: False)
-    result = CliRunner().invoke(app, ["--json", "run", "--all", "--directory", str(campaign)])
+    result = CliRunner().invoke(app, ["--json", "generate-all", "--directory", str(campaign)])
     assert result.exit_code == 2
-    assert "terminal" in json.loads(result.stderr)["error"]["message"]
+    assert "--plan-only" in json.loads(result.stderr)["error"]["message"]
     assert not (campaign / "pipelines").exists()
 
 

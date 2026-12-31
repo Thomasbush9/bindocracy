@@ -73,9 +73,9 @@ def test_multitool_campaign_snapshots_defaults_and_registers_root(onboarded, tmp
     campaign, root = load_campaign(work)
     assert root == work and campaign.target.hotspots == ("A3",)
     assert set(created["launches"]) == {"rfd4_proteina", "boltzgen"}
-    assert {path.relative_to(work).as_posix() for path in work.rglob("*") if path.is_file()} == {
-        "campaign.yaml", "launches/rfd4_proteina/config.yaml", "launches/boltzgen/config.yaml",
-    }
+    assert created["database"] == str(work / "campaign.duckdb")
+    assert created["runs"] == str(work / "runs")
+    assert result_of(invoke("results", "--directory", work))["candidate_count"] == 0
     assert json.loads((project / ".bindocracy" / "campaigns.json").read_text()) == [str(work)]
     for tool in created["launches"]:
         launch = load_launch(work, tool)
@@ -88,8 +88,53 @@ def test_multitool_campaign_snapshots_defaults_and_registers_root(onboarded, tmp
     add_launch(work, "another", "rfd4_proteina", binder_length=50)
     assert load_launch(work, "another").cluster.account == campaign.cluster.account
     assert {path: path.read_bytes() for path in before} == before
-    assert not (work / "runs").exists() and not (work / "campaign.duckdb").exists()
+    assert not list((work / "runs").iterdir())
     assert not list(assets.glob("*.lock"))
+
+
+def test_empty_campaign_needs_no_scheduler_configuration(onboarded, tmp_path):
+    project, _ = onboarded
+    config = project / "bindocracy.yaml"
+    raw = yaml.safe_load(config.read_text())
+    raw.pop("cluster")
+    raw.pop("site")
+    config.write_text(yaml.safe_dump(raw))
+    root = tmp_path / "offline"
+    result_of(invoke("new-campaign", root, "--project", project, "--target", "target"))
+    assert result_of(invoke("results", "--directory", root))["candidate_count"] == 0
+    denied = invoke("launch-add", "design", "--directory", root, "--tool", "rfd4_proteina",
+                    "--binder-length", "20")
+    assert denied.exit_code == 2
+    assert "Configure cluster and site" in denied.stderr
+    assert not (root / "launches" / "design").exists()
+
+
+def test_campaign_target_can_be_selected_in_yaml(onboarded, tmp_path):
+    project, _ = onboarded
+    config = tmp_path / "new-campaign.yaml"
+    config.write_text(yaml.safe_dump({"target": "target"}))
+    root = tmp_path / "configured"
+    created = result_of(invoke("new-campaign", root, "--project", project, "--config", config))
+    assert created["target"] == "target"
+    assert load_campaign(root)[0].target.name == "target"
+    assert result_of(invoke("results", "--directory", root))["candidate_count"] == 0
+
+
+def test_database_creation_failure_leaves_no_campaign_or_registration(onboarded, tmp_path, monkeypatch):
+    from bindocracy.onboarding import campaign as authoring
+
+    project, _ = onboarded
+    root = tmp_path / "failed-database"
+
+    def refuse(path):
+        raise OSError("database destination unavailable")
+
+    monkeypatch.setattr(authoring, "create_database", refuse)
+    failed = invoke("new-campaign", root, "--project", project, "--target", "target")
+    assert failed.exit_code == 2
+    assert "database destination unavailable" in failed.stderr
+    assert not root.exists()
+    assert not (project / ".bindocracy" / "campaigns.json").exists()
 
 
 def test_campaign_override_precedence_and_controller_separation(onboarded, tmp_path):
@@ -170,7 +215,7 @@ def test_interactive_campaign_selects_tools_and_target(onboarded, tmp_path, monk
     project, _ = onboarded
     work = tmp_path / "interactive"
     monkeypatch.setattr(onboarding_cli, "can_prompt", lambda: True)
-    result = CliRunner().invoke(app, ["new-campaign", str(work), "--project", str(project), "--interactive"],
+    result = CliRunner().invoke(app, ["new-campaign", str(work), "--project", str(project), "--tui"],
                                 input="target\nrfd4_proteina,boltzgen\n80\n")
     assert result.exit_code == 0, result.output
     assert "Static readiness: ready" in result.stdout
@@ -181,11 +226,11 @@ def test_interactive_campaign_selects_tools_and_target(onboarded, tmp_path, monk
 
 def test_tool_inventory_reports_missing_paths_without_hiding_other_tools(onboarded):
     project, assets = onboarded
-    before = result_of(invoke("tools-list", "--project", project))["installations"]
+    before = result_of(invoke("tools", "list", "--project", project))["installations"]
     assert before["rfd4_proteina"]["configured"] and before["rfd4_proteina"]["paths_valid"]
-    assert not before["mosaic"]["configured"]
+    assert "mosaic" not in before
     (assets / "boltzgen.sif").unlink()
-    after = result_of(invoke("tools-list", "--project", project))["installations"]
+    after = result_of(invoke("tools", "list", "--project", project))["installations"]
     assert not after["boltzgen"]["paths_valid"] and after["boltzgen"]["issues"]
     assert after["rfd4_proteina"]["paths_valid"]
 
@@ -548,4 +593,3 @@ def test_all_nine_generators_create_independent_editable_launches(tmp_path):
         assert "min_binder_length" not in launch.settings.get("sampling", {})
         assert not any(isinstance(value, dict) and "contents" in value
                        for value in launch.settings.values())
-    assert {path.name for path in work.iterdir()} == {"campaign.yaml", "launches"}

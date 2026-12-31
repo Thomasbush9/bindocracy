@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import signal
+import shlex
 import sys
 from collections import deque
+from contextlib import nullcontext
 from pathlib import Path
 
 from textual import on, work
@@ -26,23 +27,29 @@ from textual.widgets import (
     Label,
     RichLog,
     Select,
+    SelectionList,
     Static,
+    Tab,
+    Tabs,
 )
 
 from bindocracy.onboarding import project as project_api
+from bindocracy.onboarding.environment import cache_path, initialize, user_config_path
 from bindocracy.onboarding.project import Project
 from bindocracy.onboarding.templates import lookup, runtime_fields
 from bindocracy.runs.msa import MsaConfig
 
+from .batch import Batch, Job, JobSpec, command_result, stop_process
 from .catalog import _requirements_text, catalog_report
 from .cli import _recipe, _recipes
 from .discovery import AssetDiscoveryError, discover_assets
 from .gpu_test import describe_plan, gpu_test_plan, plan_digest
-from .install import _check_asset, _linked_directory, _merge_missing, _put
+from .install import _check_asset, _linked_directory, _lock, _merge_missing, _put
 from .layout import installation_root, managed_content
 from .resources import build_resources
 from .schema import DirectoryBinding, Recipe
 from .setup import _prepare_inputs
+from .storage import estimate_storage, format_storage_estimate
 from .weights import weight_bundles, weight_status
 
 # Stable field IDs also identify inline validation messages.
@@ -106,6 +113,14 @@ def _initial_state(config: Path | None, project_dir: Path | None, overrides: dic
     values = {key: str(lookup(data, key) if lookup(data, key) not in (None, "") else defaults.get(key, ""))
               for key, _, _, _ in _PROJECT_FIELDS}
     return source, project, values
+
+
+def _save_project(config: Path | None, project_dir: Path | None, overrides: dict,
+                  saved: Path | None):
+    # General settings must not overwrite a tool registration completed while
+    # the form was open. setup reads the latest document inside the same lock.
+    with _lock(saved.parent, ".tools-install.lock", wait=True) if saved else nullcontext():
+        return project_api.setup(config, project_dir, interactive=False, overrides=overrides)
 
 
 def _inputs(recipe: Recipe, config: Path, *, link: bool, directory: Path | None,
@@ -177,6 +192,12 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     #status.warning, #weight-status.warning { color: $warning; }
     #logs { height: 6; }
     #technical { height: auto; max-height: 9; }
+    #batch-toolbar { height: 3; }
+    #batch-toolbar Button { min-width: 8; width: auto; margin-right: 1; }
+    #batch-summary, #batch-detail { height: auto; }
+    #batch-table { height: 8; }
+    #batch-log { height: 8; }
+    #weight-selection { height: 8; }
     #actions { height: 3; padding: 0 1; }
     #actions Button { min-width: 8; width: auto; margin-right: 1; }
     #asset-fields, #text-fields, .field-row, .section { height: auto; }
@@ -206,6 +227,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         ))
         self.theme = "bindocracy-btop"
         self.config = config
+        self.user_environment = config is not None and config.resolve() == user_config_path().resolve()
         self.project_dir = project_dir
         self.overrides = dict(overrides or {})
         self.project: Project | None = None
@@ -237,20 +259,60 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self._updating_inputs = False
         self._mounting_recipe = False
         self._field_issues: dict[str, str] = {}
+        self.batch = Batch(changed=self._batch_changed, prepare=self._prepare_batch_job,
+                           validate=self._validate_batch_job)
+        self._batch_selected: int | None = None
+        self._batch_log_version = 0
+        self._weight_reviews: deque[str] = deque()
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static("Project setup", id="step-title", markup=False)
+        yield Tabs(Tab("General configuration", id="general-tab"),
+                   Tab("Tools", id="tools-tab", disabled=True), id="sections")
+        yield Static("General configuration", id="step-title", markup=False)
         with VerticalScroll(id="project-form"):
-            yield Static("Where should Bindocracy store your project and tools?", classes="hint")
-            for _, identifier, label, _ in _PROJECT_FIELDS[:6]:
-                yield Label(label)
-                yield Input(id=identifier)
-            with Collapsible(title="Advanced cluster defaults", collapsed=True):
-                for _, identifier, label, _ in _PROJECT_FIELDS[6:]:
+            yield Static(
+                f"User configuration: {self.config}" if self.user_environment
+                else "Where should Bindocracy store your project and tools?",
+                classes="hint", markup=False)
+            with Vertical(id="project-location", classes="field-row"):
+                yield Label("Project directory")
+                yield Input(id="project-dir")
+            yield Label("Shared asset cache" if self.user_environment else "Image / installation directory")
+            yield Input(id="images-dir")
+            yield Static(
+                "Default storage for tools across campaigns. Changing it does not move existing assets.",
+                classes="hint", markup=False)
+            yield Static("", id="cache-override", classes="hint", markup=False)
+            with Collapsible(title="Optional scheduler defaults", id="execution-settings",
+                             collapsed=self.user_environment):
+                yield Static("Not needed to browse or link tools.", classes="hint")
+                for _, identifier, label, _ in _PROJECT_FIELDS[2:6]:
                     yield Label(label)
                     yield Input(id=identifier)
+                with Collapsible(title="Advanced cluster defaults", collapsed=True):
+                    for _, identifier, label, _ in _PROJECT_FIELDS[6:]:
+                        yield Label(label)
+                        yield Input(id=identifier)
         with Vertical(id="manager"):
+            with Horizontal(id="batch-toolbar"):
+                yield Button("Queue (0)", id="show-queue")
+                yield Button("Browse tools", id="batch-browse")
+            with VerticalScroll(id="batch-form"):
+                yield Static(
+                    "Review each tool's recipe/settings or each model's license, then Add to queue. "
+                    "Start queue launches independent CLI jobs. Browse and configure while they run.",
+                    classes="hint", markup=False)
+                yield Label("Maximum concurrent jobs (1–32; lowering waits for running jobs)")
+                yield Input("2", id="batch-concurrency", type="integer")
+                yield Button("Start queue / apply limit", id="batch-start", variant="primary")
+                yield Static("", id="batch-summary", markup=False)
+                yield DataTable(id="batch-table", cursor_type="row")
+                yield Static("Select a job for its reviewed settings, errors and logs.",
+                             id="batch-detail", markup=False)
+                yield RichLog(id="batch-log", markup=False, max_lines=1000, wrap=True)
+                yield Button("Cancel selected job", id="batch-cancel")
+                yield Button("Cancel all jobs", id="batch-cancel-all")
             with Vertical(id="inventory"):
                 with Vertical(id="tool-list"):
                     yield Input(placeholder="Search tools, models or installation options…", id="search")
@@ -308,6 +370,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                     yield Static("", id="license-terms", markup=False)
                     yield Checkbox("I accept the displayed license terms", id="accept-license")
                     yield Checkbox("I approve this source build on the displayed resources", id="allow-build")
+                    yield Button("Add reviewed tool to queue", id="queue-tool")
                 with Collapsible(title="Tool details and sources", id="tool-details", collapsed=True):
                     yield Static("", id="tool-info", markup=False)
                     yield Static("", id="definition", markup=False)
@@ -340,6 +403,13 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 yield Static("", id="msa-feedback", markup=False)
             with VerticalScroll(id="weights-form"):
                 yield Label("Model data · no container build or GPU submission")
+                with Collapsible(title="Select multiple models", id="weight-bulk", collapsed=True):
+                    yield SelectionList(*[(name, name) for name in weight_bundles()],
+                                        id="weight-selection")
+                    yield Button("Select all models", id="weights-select-all")
+                    yield Button("Review selected models", id="weights-review-selected")
+                    yield Static("Each model needs its own destination and license review before queuing.",
+                                 classes="hint", markup=False)
                 yield Select([(name, name) for name in weight_bundles()],
                              value="boltz2", allow_blank=False, id="weight-model")
                 yield Static("", id="weight-status", markup=False)
@@ -351,6 +421,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                              value="scorer", allow_blank=False, id="weight-tool")
                 yield Checkbox("I accept these model and auxiliary-data license terms", id="weight-license")
                 yield Checkbox("Change this registered tool to this weights directory", id="weight-replace")
+                yield Button("Add reviewed model to queue", id="queue-weight")
                 yield Static(
                     "A compatible image is still required. If the tool is not registered, "
                     "download first, then link its image and this weights folder. "
@@ -361,7 +432,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             yield RichLog(id="logs", markup=False, max_lines=1000, wrap=True)
         with Horizontal(id="actions"):
             yield Button("Back", id="back")
-            yield Button("Save project", id="save-project", variant="primary")
+            yield Button("Save settings" if self.user_environment else "Save project",
+                         id="save-project", variant="primary")
             yield Button("Continue", id="choose-tool", variant="primary")
             yield Button("Model weights", id="weights")
             yield Button("MSA setup", id="msa")
@@ -379,10 +451,16 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
     def _show_step(self, step: str) -> None:
         self.step = step
-        title = {"project": "Project setup", "browse": "1 · Choose a tool",
+        tabs = self.query_one("#sections", Tabs)
+        tabs.get_tab("tools-tab").disabled = self.project is None
+        with tabs.prevent(Tabs.TabActivated):
+            tabs.active = "general-tab" if step == "project" else "tools-tab"
+        title = {"project": "General configuration" if self.user_environment else "Project setup",
+                 "browse": "1 · Choose a tool",
                  "configure": "2 · Locate files or choose an installation",
                  "review": "3 · Review and confirm", "running": "Adding tool…",
                  "success": "Tool registered", "weights": "Model weights",
+                 "queue": "Installation and model download queue",
                  "weights-running": "Downloading model weights…",
                  "msa": "Target MSA · existing cluster assets",
                  "msa-running": "Checking MSA assets…",
@@ -394,6 +472,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.query_one("#project-form").display = step == "project"
         self.query_one("#manager").display = step != "project"
         self.query_one("#inventory").display = step == "browse"
+        self.query_one("#batch-form").display = step == "queue"
+        self.query_one("#batch-toolbar").display = step not in {
+            "running", "weights-running", "msa-running", "gpu-running"}
         self.query_one("#tool-form").display = step in {"configure", "review", "running", "success"}
         self.query_one("#weights-form").display = step in {"weights", "weights-running"}
         self.query_one("#msa-form").display = step in {"msa", "msa-running"}
@@ -404,7 +485,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.query_one("#tool-details").display = step in {"configure", "review"}
         link = self.query_one("#mode", Select).value == "link"
         visible = {
-            "back": step in {"configure", "review", "weights", "msa", "gpu"},
+            "back": step in {"configure", "review", "weights", "msa", "gpu", "queue"},
             "gpu-test": step in {"browse", "success"},
             "gpu-run": step == "gpu",
             "weights": step == "browse", "weights-download": step == "weights",
@@ -414,11 +495,23 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             "use-existing": step == "review" and link,
             "install": step == "review" and not link,
             "cancel": step in {"running", "weights-running", "msa-running", "gpu-running"}, "another": step == "success",
-            "done": step in {"browse", "success"},
+            "done": step in {"browse", "success", "queue"} or (step == "project" and self.project is not None),
         }
         for identifier, show in visible.items():
             self.query_one(f"#{identifier}").display = show
         self.query_one("#choose-tool").disabled = self.selected_tool is None
+
+    @on(Tabs.TabActivated, "#sections")
+    async def section_changed(self, event: Tabs.TabActivated) -> None:
+        if self.busy or event.tab.id != self.query_one("#sections", Tabs).active:
+            return
+        if event.tab.id == "general-tab":
+            self.checked = False
+            self._show_step("project")
+            self._status("Edit shared settings, then Save settings." if self.user_environment
+                         else "Edit project defaults, then Save project.")
+        elif self.step == "project":
+            await self.action_search()
 
     @on(Button.Pressed, "#choose-tool")
     def choose_tool(self) -> None:
@@ -432,7 +525,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         if self.busy:
             await self.action_cancel()
         elif self.step == "project":
-            self.exit(None)
+            await self.action_quit()
         else:
             self.checked = False
             self._show_step("configure" if self.step == "review" else "browse")
@@ -454,25 +547,40 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.query_one("#tool-table").border_title = "┐tools┌"
         self.query_one("#details").border_title = "┐details┌"
         self.query_one("#tool-form").border_title = "┐installation┌"
+        self.query_one("#project-location").display = not self.user_environment
         self._show_step("project")
         table = self.query_one("#tool-table", DataTable)
         table.add_columns("Tool", "Readiness")
+        self.query_one("#batch-table", DataTable).add_columns("Job", "State", "Item")
         self._set_busy(True)
         try:
             source, project, values = await asyncio.to_thread(_initial_state, self.config, self.project_dir, self.overrides)
             self.config = source
             for key, identifier, _, _ in _PROJECT_FIELDS:
                 self.query_one(f"#{identifier}", Input).value = values[key]
+            if self.user_environment:
+                cache = self.query_one("#images-dir", Input)
+                cache.value = str(cache_path(Path(values["images_dir"])))
+                cache.disabled = bool(os.environ.get("BINDOCRACY_CACHE"))
+                if cache.disabled:
+                    self.query_one("#cache-override", Static).update(
+                        "BINDOCRACY_CACHE controls this path. Unset it and reopen to edit the saved cache.")
             self.recipes = await asyncio.to_thread(_recipes)
             if project is not None:
                 self.project, self.project_path = project, source
-                await self._show_manager()
+                if self.user_environment:
+                    self._show_step("project")
+                    self._status("Review shared settings, or open Tools to manage installations.")
+                else:
+                    await self._show_manager()
             else:
                 self._status("Complete the project fields, then Save project. No tools installed yet.")
         except (OSError, ValueError) as error:
             self._status(f"Project needs attention: {error}", state="error")
         finally:
             self._set_busy(False)
+        if self.user_environment:
+            self.query_one("#images-dir", Input).focus()
 
     def _status(self, text: str, *, state: str = "") -> None:
         self.status_text = text
@@ -486,7 +594,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self.busy = value
         if self._closing:
             return
-        for identifier in ("project-form", "manager", "save-project", "choose-tool",
+        for identifier in ("sections", "project-form", "manager", "save-project", "choose-tool",
                            "back", "preview-inputs", "use-existing", "install", "another",
                            "weights", "weights-download", "msa", "msa-save", "gpu-test", "gpu-run"):
             self.query_one(f"#{identifier}").disabled = value
@@ -513,13 +621,35 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         self._set_busy(True)
         try:
             overrides = dict(self.overrides)
+            previous_root = str(installation_root(self.project)) if self.project else ""
+            scheduling = any(self.query_one(f"#{identifier}", Input).value.strip()
+                             for identifier in ("account", "partition", "controller-account", "controller-partition"))
+            if self.user_environment and not scheduling:
+                overrides.update(cluster=None, site=None)
             for key, identifier, _, kind in _PROJECT_FIELDS:
+                if self.user_environment and key.startswith("site.") and not scheduling:
+                    continue
                 value = self.query_one(f"#{identifier}", Input).value.strip()
+                if self.user_environment and scheduling and key == "site.controller.account" and not value:
+                    value = self.query_one("#account", Input).value.strip()
                 if value:
                     overrides[key] = kind(value)
-            self.project, self.project_path = await asyncio.to_thread(
-                project_api.setup, self.config, self.project_dir, interactive=False, overrides=overrides)
-            await self._show_manager()
+            if self.user_environment:
+                self.project, self.project_path = await asyncio.to_thread(
+                    initialize, config=self.config, overrides=overrides)
+            else:
+                self.project, self.project_path = await asyncio.to_thread(
+                    _save_project, self.config, self.project_dir, overrides, self.project_path)
+            root = self.query_one("#root", Input)
+            if root.value in ("", previous_root):
+                root.value = str(installation_root(self.project))
+            self.query_one("#images-dir", Input).value = str(self.project.images_dir)
+            if self.user_environment:
+                self._show_step("project")
+                self._status(f"Saved settings to {self.project_path}. Open Tools to manage installations.",
+                             state="success")
+            else:
+                await self._show_manager()
         except (OSError, ValueError) as error:
             self._status(f"Project needs attention: {error}", state="error")
         finally:
@@ -720,7 +850,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 else "external required asset"
             )
             description.append(f"  {asset.id}: {asset.kind}, {asset.type} — {source}")
-        description.append(f"Full pinned recipe: bindocracy tools-catalog {key} --definition")
+        description.append(f"Full pinned recipe: bindocracy tools catalog {key} --definition")
         self.query_one("#definition", Static).update("\n".join(description))
         existing = (self.project.tools.get(recipe.tool, {})
                     if self.project and self.query_one("#directory", Input).value == str(self.project.images_dir)
@@ -1010,6 +1140,8 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                                f"  Proposed: {proposed if proposed is not None else '(not registered)'}")
             summary.append("Old assets and campaigns stay unchanged. Future launches use the new settings.")
         if not link and any(asset.type == "build" for asset in self.recipe.assets):
+            if not self.query_one("#local-build", Checkbox).value:
+                self.project.require_execution()
             location = ("THIS machine" if self.query_one("#local-build", Checkbox).value else
                         f"Slurm {self.project.site.controller.account}/{self.project.site.controller.partition}")
             summary.append(f"Build: {location}; {self.query_one('#build-cpus', Input).value} CPUs, "
@@ -1017,6 +1149,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                            f"{self.query_one('#build-walltime', Input).value}; "
                            f"{self.query_one('#builder', Input).value}, "
                            f"fakeroot={self.query_one('#fakeroot', Checkbox).value}")
+        if not link:
+            summary.append(format_storage_estimate(estimate_storage(
+                recipes=(self.recipe,), directory=destination)))
         summary.append("File checks only. GPU execution and model compatibility remain untested.")
         self.query_one("#preview", Static).update("\n".join(summary))
         return assets, settings
@@ -1044,16 +1179,75 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     def action_install(self) -> None:
         self._start_operation(link=False)
 
-    def _start_operation(self, *, link: bool) -> None:
+    def _tool_approved(self, link: bool) -> bool:
         if (self.busy or self.recipe is None or self.project_path is None
                 or self.step != "review" or not self.checked
                 or link != (self.query_one("#mode", Select).value == "link")):
-            return
+            return False
         if self.recipe.license.acceptance_required and not self.query_one("#accept-license", Checkbox).value:
             self._status("License approval required. Read the terms above and check acceptance.", state="warning")
-            return
+            return False
         if not link and any(asset.type == "build" for asset in self.recipe.assets) and not self.query_one("#allow-build", Checkbox).value:
             self._status("Build approval required. Review the sources and resources above, then check approval.", state="warning")
+            return False
+        return True
+
+    def _tool_command(self, link: bool, assets: dict, settings: dict) -> list[str]:
+        command = [sys.executable, "-m", "bindocracy.cli", "--json", "tools", "link" if link else "install",
+                   self.recipe_key, "--project", str(self.project_path)]
+        for key, value in assets.items():
+            command.extend(["--asset", f"{key}={value}"])
+        for key, value in settings.items():
+            command.extend(["--set", f"{key}={value}"])
+        if self.query_one("#accept-license", Checkbox).value:
+            command.append("--accept-license")
+        if self.query_one("#replace-registration", Checkbox).value:
+            command.append("--replace-registration")
+        root = self.query_one("#root", Input).value.strip()
+        if root and (not link or installation_root(self.project, Path(root)) != installation_root(self.project)):
+            command.extend(["--root", str(Path(root).expanduser())])
+        if not link:
+            command.extend(["--builder", self.query_one("#builder", Input).value.strip(),
+                            "--build-cpus", self.query_one("#build-cpus", Input).value.strip(),
+                            "--build-memory-gb", self.query_one("#build-memory", Input).value.strip(),
+                            "--build-walltime", self.query_one("#build-walltime", Input).value.strip()])
+            for identifier in ("allow-build", "fakeroot", "local-build"):
+                if self.query_one(f"#{identifier}", Checkbox).value:
+                    command.append(f"--{identifier}")
+        return command
+
+    @on(Button.Pressed, "#queue-tool")
+    async def queue_tool(self) -> None:
+        link = self.query_one("#mode", Select).value == "link"
+        if not self._tool_approved(link):
+            return
+        self._set_busy(True)
+        try:
+            assets, settings = await self._prepare(link)
+            command = self._tool_command(link, assets, settings)
+            root = self.query_one("#root", Input).value.strip()
+            building = not link and any(asset.type == "build" for asset in self.recipe.assets)
+            controller = (self.project.site.controller.model_dump(mode="json")
+                          if building and not self.query_one("#local-build", Checkbox).value else None)
+            self.batch.add(JobSpec(
+                key=f"tool:{self.project_path}:{self.recipe.tool}",
+                label=f"{self.recipe.tool} · {self.recipe_key} · {'link' if link else 'install'}",
+                command=tuple(command), project=self.project_path, tool=self.recipe.tool,
+                recipe=self.recipe.model_copy(deep=True),
+                directory=None if link else installation_root(self.project, Path(root) if root else None),
+                controller=controller,
+                review=str(self.query_one("#preview", Static).render()) + "\n"
+                + str(self.query_one("#license-terms", Static).render())))
+            self.checked = False
+            self._show_step("browse")
+            self._status("Reviewed tool queued, not started. Add another tool or open Queue to launch.")
+        except (OSError, ValueError) as error:
+            self._status(f"Cannot queue tool: {error}", state="error")
+        finally:
+            self._set_busy(False)
+
+    def _start_operation(self, *, link: bool) -> None:
+        if not self._tool_approved(link):
             return
         self.cancel_requested = False
         self._set_busy(True)
@@ -1067,27 +1261,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             if self.cancel_requested:
                 self._status("Cancelled before action; no installation started.")
                 return
-            command = [sys.executable, "-m", "bindocracy.cli", "--json", "tools-link" if link else "tools-install",
-                       self.recipe_key, "--project", str(self.project_path)]
-            for key, value in assets.items():
-                command.extend(["--asset", f"{key}={value}"])
-            for key, value in settings.items():
-                command.extend(["--set", f"{key}={value}"])
-            if self.query_one("#accept-license", Checkbox).value:
-                command.append("--accept-license")
-            if self.query_one("#replace-registration", Checkbox).value:
-                command.append("--replace-registration")
-            root = self.query_one("#root", Input).value.strip()
-            if root and (not link or installation_root(self.project, Path(root)) != installation_root(self.project)):
-                command.extend(["--root", str(Path(root).expanduser())])
-            if not link:
-                command.extend(["--builder", self.query_one("#builder", Input).value.strip(),
-                                "--build-cpus", self.query_one("#build-cpus", Input).value.strip(),
-                                "--build-memory-gb", self.query_one("#build-memory", Input).value.strip(),
-                                "--build-walltime", self.query_one("#build-walltime", Input).value.strip()])
-                for identifier in ("allow-build", "fakeroot", "local-build"):
-                    if self.query_one(f"#{identifier}", Checkbox).value:
-                        command.append(f"--{identifier}")
+            command = self._tool_command(link, assets, settings)
             self._status("Adding tool. Downloads/builds may take time; open Technical details for logs. Esc cancels.")
             result = await self._run_command(command)
             if result is None:
@@ -1166,7 +1340,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             current = await asyncio.to_thread(gpu_test_plan, plan["tool"], self.project_path)
             if current != plan:
                 raise ValueError("Installation or resources changed; reopen GPU test and review again.")
-            command = [sys.executable, "-m", "bindocracy.cli", "--json", "tools-test", plan["tool"],
+            command = [sys.executable, "-m", "bindocracy.cli", "--json", "tools", "test", plan["tool"],
                        "--project", str(self.project_path), "--approve", "--expected-plan", plan_digest(plan)]
             self._status("GPU test submitted; waiting for Slurm. Cancel stops this owned test.")
             result = await self._run_command(command)
@@ -1210,10 +1384,11 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self.query_one(f"#{identifier}", Input).value = str(lookup(data, key) or "")
         self.query_one("#msa-runtime", Select).value = data["runtime"]
         self.query_one("#msa-use-env", Checkbox).value = data["use_env"]
+        cluster = self.project.cluster
         self.query_one("#msa-cluster", Static).update(
-            f"One GPU per search · {self.project.cluster.account}/"
-            f"{self.project.cluster.default_partition}\n"
-            "Account and partition come from project settings, not the CPU controller.")
+            f"One GPU per search · {cluster.account}/{cluster.default_partition}\n"
+            "Account and partition come from user settings, not the CPU controller."
+            if cluster else "Configure cluster.account and cluster.default_partition before searching.")
         feedback = self.query_one("#msa-feedback", Static)
         feedback.set_classes("")
         feedback.update(
@@ -1288,7 +1463,9 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self._show_step("weights")
             self._weight_selection()
             self._status("Review model requirements, destination and license before downloading.")
-            self.query_one("#weight-model").focus()
+            self.query_one("#weight-bulk CollapsibleTitle").focus(scroll_visible=False)
+            self.call_after_refresh(self.query_one("#weights-form", VerticalScroll).scroll_home,
+                                    animate=False)
 
     @on(Select.Changed, "#weight-model")
     @on(Select.Changed, "#weight-tool")
@@ -1306,15 +1483,25 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             self.query_one("#weight-directory", Input).value = str(old or self.project.images_dir / "weights")
         self.query_one("#weight-license", Checkbox).value = False
         self.query_one("#weight-replace", Checkbox).value = False
+        self._weight_info()
+        self._refresh_weight_status()
+
+    def _weight_info(self) -> None:
+        name = self.query_one("#weight-model", Select).value
+        if not isinstance(name, str):
+            return
+        bundle = weight_bundles()[name]
+        directory = self.query_one("#weight-directory", Input).value.strip()
+        estimate = estimate_storage(weight_ids=(name,),
+                                    directory=Path(directory) if directory else None)
         self.query_one("#weight-info", Static).update(
-            f"{bundle.description}\nDownload: {bundle.download_bytes / 2**30:.1f} GiB; "
-            "allow additional space for extraction and staged downloads.\n"
+            f"{bundle.description}\n{format_storage_estimate(estimate)}\n"
             f"{bundle.runtime_note}\nLicense: {bundle.license.name}\n{bundle.license.url}\n"
             f"{bundle.license.notes}")
-        self._refresh_weight_status()
 
     @on(Input.Changed, "#weight-directory")
     def weight_directory_changed(self) -> None:
+        self._weight_info()
         self._refresh_weight_status()
 
     @work(exclusive=True, group="weight-status")
@@ -1361,27 +1548,88 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         widget.update(message)
         button.label = label
 
-    @on(Button.Pressed, "#weights-download")
-    def download_weights(self) -> None:
-        if self.busy or self.step != "weights" or self.project_path is None:
-            return
+    def _weight_command(self) -> list[str] | None:
         name = self.query_one("#weight-model", Select).value
         bundle = weight_bundles()[name]
         accepted = self.query_one("#weight-license", Checkbox).value
         if bundle.license.acceptance_required and not accepted:
             self._status("Review the model terms and check license acceptance before downloading.", state="warning")
-            return
+            return None
         directory = self.query_one("#weight-directory", Input).value.strip()
         if not directory:
             self._status("Choose a weights directory.", state="error")
-            return
+            return None
         tool = "of3_upstream" if bundle.tool == "of3_upstream" else self.query_one("#weight-tool", Select).value
         command = [sys.executable, "-m", "bindocracy.cli", "--json", "weights-install", name,
-                   "--project", str(self.project_path), "--directory", directory, "--tool", tool]
+                   "--project", str(self.project_path), "--directory",
+                   str(Path(directory).expanduser().resolve()), "--tool", tool]
         if accepted:
             command.append("--accept-license")
         if self.query_one("#weight-replace", Checkbox).value:
             command.append("--replace-registration")
+        return command
+
+    @on(Button.Pressed, "#weights-select-all")
+    def select_all_weights(self) -> None:
+        self.query_one("#weight-selection", SelectionList).select_all()
+
+    @on(Button.Pressed, "#weights-review-selected")
+    def review_selected_weights(self) -> None:
+        if self.busy:
+            return
+        self._weight_reviews = deque(self.query_one("#weight-selection", SelectionList).selected)
+        if not self._weight_reviews:
+            self._status("Select models to review first.", state="warning")
+            return
+        self.query_one("#weight-bulk", Collapsible).collapsed = True
+        self._next_weight_review()
+
+    def _next_weight_review(self) -> None:
+        name = self._weight_reviews[0]
+        select = self.query_one("#weight-model", Select)
+        with select.prevent(Select.Changed):
+            select.value = name
+        self._weight_selection()
+        self._status(f"Review {name} ({len(self._weight_reviews)} remaining), then Add reviewed model to queue.")
+
+    @on(Button.Pressed, "#queue-weight")
+    def queue_weight(self) -> None:
+        if self.busy or self.step != "weights" or self.project_path is None:
+            return
+        command = self._weight_command()
+        if command is None:
+            return
+        name = self.query_one("#weight-model", Select).value
+        directory = Path(command[command.index("--directory") + 1])
+        tool = command[command.index("--tool") + 1]
+        try:
+            if any(job.state in {"queued", "running"} and job.spec.weight_id
+                   and job.spec.tool == tool and job.spec.directory != directory
+                   for job in self.batch.jobs):
+                raise ValueError(f"Queued weights for {tool} use a different directory; use one shared library.")
+            self.batch.add(JobSpec(
+                key=f"weights:{self.project_path}:{name}", label=f"Weights · {name}",
+                command=tuple(command), project=self.project_path, tool=tool,
+                weight_id=name, directory=directory,
+                review=str(self.query_one("#weight-info", Static).render()) + f"\nDirectory: {directory}\nTool: {tool}"))
+        except ValueError as error:
+            self._status(str(error), state="error")
+            return
+        self.query_one("#weight-selection", SelectionList).deselect(name)
+        self._weight_reviews = deque(item for item in self._weight_reviews if item != name)
+        self.query_one("#weight-license", Checkbox).value = False
+        if self._weight_reviews:
+            self._next_weight_review()
+        else:
+            self._status("Reviewed model queued, not started. Add more models or open Queue to launch.")
+
+    @on(Button.Pressed, "#weights-download")
+    def download_weights(self) -> None:
+        if self.busy or self.step != "weights" or self.project_path is None:
+            return
+        command = self._weight_command()
+        if command is None:
+            return
         self.cancel_requested = False
         self._set_busy(True)
         self._show_step("weights-running")
@@ -1411,6 +1659,133 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             if not self._closing:
                 self._refresh_weight_status()
 
+    async def _prepare_batch_job(self, job: Job) -> None:
+        spec = job.spec
+        if spec.recipe is not None:
+            recipe = await asyncio.to_thread(_recipe, spec.command[6])
+            if recipe != spec.recipe:
+                raise ValueError("Recipe changed since review. Review and queue it again.")
+        if spec.controller is not None:
+            project, _ = await asyncio.to_thread(
+                project_api.load_project, spec.project, validate_installation=False)
+            project.require_execution()
+            if project.site.controller.model_dump(mode="json") != spec.controller:
+                raise ValueError("Build resources changed since review. Review and queue the tool again.")
+
+    async def _validate_batch_job(self, job: Job, result: dict) -> None:
+        spec = job.spec
+        project, _ = await asyncio.to_thread(
+            project_api.load_project, spec.project, validate_installation=False)
+        if spec.recipe is not None:
+            if result.get("tool") != spec.tool or spec.tool not in project.tools:
+                raise ValueError("CLI result does not match a registered tool")
+            issues = await asyncio.to_thread(
+                project_api.validate_tool_settings, spec.tool, project.tools[spec.tool])
+            if issues:
+                raise ValueError("Registration validation failed: " + "; ".join(issues))
+        elif result.get("model") != spec.weight_id or Path(result.get("directory", "")) != spec.directory:
+            raise ValueError("CLI result does not match the reviewed model and directory")
+        self.project = project
+
+    def _batch_changed(self, job: Job) -> None:
+        if job.state == "succeeded" and job.spec.recipe is not None:
+            self.completed.append(job.result)
+        if self._closing or not self.is_mounted:
+            return
+        table = self.query_one("#batch-table", DataTable)
+        key = str(job.id)
+        if key not in table.rows:
+            table.add_row(key, job.state, job.spec.label, key=key)
+        else:
+            table.update_cell(key, table.ordered_columns[1].key, job.state)
+        count = sum(item.state in {"queued", "running"} for item in self.batch.jobs)
+        self.query_one("#show-queue", Button).label = f"Queue ({count})"
+        if self._batch_selected == job.id:
+            self._render_batch_job(job)
+        if job.state in {"queued", "succeeded", "failed", "cancelled"}:
+            self._refresh_batch_storage()
+        if job.state in {"succeeded", "failed", "cancelled"}:
+            self.query_one("#logs", RichLog).write(f"{job.spec.label}: {job.state}\n{job.error}")
+            self._refresh_batch_inventory()
+            if self.step == "weights":
+                self._refresh_weight_status()
+
+    @on(DataTable.RowHighlighted, "#batch-table")
+    def batch_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        self._batch_selected = int(event.row_key.value)
+        self._render_batch_job(self.batch.jobs[self._batch_selected - 1], reset_log=True)
+
+    def _render_batch_job(self, job: Job, *, reset_log: bool = False) -> None:
+        details = [f"{job.spec.label} — {job.state}", job.spec.review,
+                   f"Command: {shlex.join(job.spec.command)}"]
+        if job.error:
+            details.append(job.error)
+        if job.result:
+            details.append(json.dumps(job.result, indent=2))
+        self.query_one("#batch-detail", Static).update("\n\n".join(details))
+        log = self.query_one("#batch-log", RichLog)
+        if reset_log:
+            log.clear()
+            for text in job.logs:
+                log.write(text)
+        elif job.log_version != self._batch_log_version and job.logs:
+            log.write(job.logs[-1])
+        self._batch_log_version = job.log_version
+
+    @work(exclusive=True, group="batch-storage")
+    async def _refresh_batch_storage(self) -> None:
+        grouped: dict[Path, list[JobSpec]] = {}
+        for job in self.batch.jobs:
+            if job.state in {"queued", "running"} and job.spec.directory is not None:
+                grouped.setdefault(job.spec.directory, []).append(job.spec)
+        summaries = []
+        for directory, specs in grouped.items():
+            report = await asyncio.to_thread(
+                estimate_storage, recipes=tuple(spec.recipe for spec in specs if spec.recipe),
+                weight_ids=tuple(spec.weight_id for spec in specs if spec.weight_id), directory=directory)
+            summaries.append(f"{directory}\n{format_storage_estimate(report)}")
+        if not self._closing:
+            self.query_one("#batch-summary", Static).update(
+                "\n\n".join(summaries) or "No pending downloads/builds. Linked assets are not copied.")
+
+    @work(exclusive=True, group="batch-inventory")
+    async def _refresh_batch_inventory(self) -> None:
+        report = await asyncio.to_thread(catalog_report, self.project_path)
+        if not self._closing:
+            self.report = report
+            if self.step == "browse" and not self.busy:
+                self._filter_tools()
+
+    @on(Button.Pressed, "#show-queue")
+    def show_queue(self) -> None:
+        if not self.busy and self.project is not None:
+            self._show_step("queue")
+            self._refresh_batch_storage()
+            self._status("Start queue launches only reviewed jobs. Select any row for settings, logs and errors.")
+
+    @on(Button.Pressed, "#batch-browse")
+    async def batch_browse(self) -> None:
+        await self.action_search()
+
+    @on(Button.Pressed, "#batch-start")
+    def start_batch(self) -> None:
+        try:
+            self.batch.start(int(self.query_one("#batch-concurrency", Input).value))
+        except ValueError as error:
+            self._status(str(error), state="error")
+            return
+        self._status(f"Queue started; at most {self.batch.concurrency} jobs. Browsing remains available.")
+
+    @on(Button.Pressed, "#batch-cancel")
+    async def cancel_batch_job(self) -> None:
+        if self._batch_selected is not None:
+            await self.batch.cancel(self.batch.jobs[self._batch_selected - 1])
+
+    @on(Button.Pressed, "#batch-cancel-all")
+    async def cancel_batch(self) -> None:
+        await self.batch.cancel_all()
+        self._status("Queue stopped. Completed assets/registrations remain; cancelled jobs report no success.")
+
     async def _run_command(self, command: list[str]) -> dict | None:
         self.last_command = command
         self.stderr.clear()
@@ -1435,27 +1810,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         if self.cancel_requested:
             self._status("Cancelled; owned process group stopped. Completed assets may remain; retry verifies them. No success reported.")
             return None
-        if code:
-            message = ''.join(self.stderr) or stdout.decode(errors="replace")
-            # A Slurm allocation banner may precede the CLI's final JSON error.
-            # Decode only a final complete envelope, not an arbitrary log line.
-            decoder = json.JSONDecoder()
-            for index, character in enumerate(message):
-                if character != "{":
-                    continue
-                try:
-                    error, end = decoder.raw_decode(message, index)
-                except json.JSONDecodeError:
-                    continue
-                if (not message[end:].strip() and isinstance(error, dict) and error.get("ok") is False
-                        and isinstance(error.get("error"), dict)):
-                    message = str(error["error"].get("message", message))
-                    break
-            raise ValueError(f"CLI exited {code}: {message}")
-        payload = json.loads(stdout)
-        if not isinstance(payload, dict) or payload.get("ok") is not True or not isinstance(payload.get("result"), dict):
-            raise ValueError("CLI did not return a successful result")
-        return payload["result"]
+        return command_result(code, stdout, ''.join(self.stderr))
 
     async def _read_stderr(self) -> None:
         while chunk := await self.process.stderr.read(4096):
@@ -1465,30 +1820,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
                 self.query_one("#logs", RichLog).write(text)
 
     async def _terminate_process(self) -> None:
-        async with self._stop_lock:
-            process = self.process
-            if process is None:
-                return
-            if process.returncode is not None and (self._io_task is None or self._io_task.done()):
-                return
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            # Pipes remain open while owned descendants are alive, even if the
-            # CLI leader has already exited. Wait for both, then escalate.
-            async def stopped():
-                await process.wait()
-                if self._io_task is not None:
-                    await asyncio.shield(self._io_task)
-            try:
-                await asyncio.wait_for(stopped(), timeout=5)
-            except TimeoutError:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                await process.wait()
+        await stop_process(self.process, self._io_task, self._stop_lock)
 
     @on(Button.Pressed, "#cancel")
     async def action_cancel(self) -> None:
@@ -1505,18 +1837,31 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
     async def action_quit(self) -> None:
         if self.busy:
             await self.action_cancel()
-            return
+            if self.operation is not None and not self.operation.done():
+                await self.operation
+        await self.batch.close()
         self.exit((self.project, self.project_path, self.completed) if self.project is not None else None)
 
-    def action_search(self) -> None:
+    async def action_search(self) -> None:
         if self.project is not None and not self.busy:
-            self._show_step("browse")
+            if self.step == "project":
+                self._set_busy(True)
+                try:
+                    await self._show_manager()
+                except (OSError, ValueError) as error:
+                    self._status(str(error), state="error")
+                    return
+                finally:
+                    self._set_busy(False)
+            else:
+                self._show_step("browse")
             self.query_one("#search", Input).focus()
 
     async def on_unmount(self) -> None:
         # Also cover programmatic App shutdown: never orphan an owned build.
         self._closing = True
         self.cancel_requested = True
+        await self.batch.close()
         await self._terminate_process()
         if self.operation is not None and not self.operation.done():
             await self.operation

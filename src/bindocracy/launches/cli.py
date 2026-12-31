@@ -92,6 +92,7 @@ def _prepare_on_compute(directory: Path, name: str, source_run: str | None,
                         selection_name: str | None = None) -> dict:
     campaign, root = load_campaign(directory)
     launch = load_launch(root, name)
+    campaign.require_execution()
     if os.environ.get("SLURM_JOB_ID"):
         return prepare_launch(root, name, source_run=source_run, selection_name=selection_name)
     # Generator preflight is read-only and needs no database. Catch invalid
@@ -226,47 +227,6 @@ def generate_all(
         pipeline_run(name, directory=directory)
 
 
-def run_command(
-    name: Annotated[str | None, typer.Argument(help="Launch configuration; prompted if several exist.")] = None,
-    directory: Annotated[Path, typer.Option()] = Path("."),
-    all_launches: Annotated[bool, typer.Option("--all", help="Review and launch every generator configuration with a persistent pipeline controller.")] = False,
-) -> None:
-    """Start a launch from a target-scoped campaign, using saved per-worker resources."""
-    if not can_prompt():
-        fail(
-            "run requires a terminal. Use pipeline-plan and pipeline-run --approve for batches; "
-            "launch-plan and launch-submit --approve for a single configuration."
-        )
-    try:
-        _, root = load_campaign(directory)
-        if all_launches and name is not None:
-            raise ValueError("Choose a configuration name or --all, not both.")
-        if name is not None:
-            if load_launch(root, name).stage != "design":
-                raise ValueError("run requires a generator; use score-run for an evaluator configuration.")
-            choices = [name]
-        else:
-            from bindocracy.pipelines.planning import generator_launches
-
-            choices = generator_launches(root)
-        if not choices:
-            raise ValueError("No generator configurations. Use bindocracy launch-add NAME --tool TOOL.")
-        if all_launches:
-            generate_all(directory=root)
-            return
-        if name is None:
-            if len(choices) == 1:
-                name = choices[0]
-            else:
-                typer.echo("Launch configurations: " + ", ".join(choices))
-                name = typer.prompt("Configuration")
-        if name not in choices:
-            raise ValueError("Choose a generator configuration: " + ", ".join(choices))
-    except _ERRORS as error:
-        fail(error, code="launch_error")
-    _interactive_run(root, name)
-
-
 def score_run(
     scorer: Annotated[str, typer.Option(help="Existing evaluator launch or named project scorer preset.")],
     source_run: Annotated[str | None, typer.Argument(help="Completed design run; omit when using --selection.")] = None,
@@ -333,5 +293,4 @@ def register(root: typer.Typer) -> None:
     root.command("score-run")(score_run)
     root.command("status")(status_command)
     root.command("campaign-status")(status_command)
-    root.command("run")(run_command)
     root.command("generate-all")(generate_all)

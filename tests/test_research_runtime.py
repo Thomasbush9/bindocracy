@@ -520,7 +520,7 @@ def test_all_valid_scientific_project_settings_remain_editable(bundle, monkeypat
 
 def test_audited_native_project_revision_recovers_on_resume(bundle, monkeypatch):
     path, _ = bundle
-    fake_model(monkeypatch, [response('native', command=['tools-install', 'tool']), response()])
+    fake_model(monkeypatch, [response('native', command=['tools', 'install', 'tool']), response()])
     monkeypatch.setattr(actions, 'prepare', lambda action, settings, work: {
         'id': action['id'], 'kind': 'install', 'command': action['command'],
         'costs': {'gpu_hours': 0, 'cpu_hours': 0.25}})

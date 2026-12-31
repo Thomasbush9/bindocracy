@@ -51,6 +51,7 @@ def location(directory: Path, name: str) -> tuple[Path, Path]:
 
 
 def _document(campaign, name, stages, source_run=None):
+    campaign.require_execution()
     deadline = max(1, slurm_walltime_seconds(campaign.site.controller.walltime) - 30)
     return {
         "name": name, "source_run": source_run, "concurrency": campaign.site.max_workers,
@@ -290,6 +291,7 @@ def plan_pipeline(directory: Path, name: str, *, source_run: str | None = None) 
 
 def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None) -> dict:
     campaign, root = load_campaign(directory)
+    campaign.require_execution()
     _, base = location(root, name)
     config = base / "pipeline.yaml"
     raw = _read_document(root, base, name)
@@ -303,6 +305,10 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
     protocols = {}
     source = document.source_run
     source_target, source_identity = _source_target(root, source) if source else (None, None)
+    if document.selection_name:
+        from bindocracy.launches.selections import load_frozen_selection, selection_target
+        selection = load_frozen_selection(root, document.selection_name)
+        source_target = selection_target(selection)
     targets = {}
     task_counts = {}
     levels = {}
@@ -324,7 +330,7 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
             if not references:
                 raise ValueError(f"Stage {stage.name}: source must reference an exact generator stage or source")
             if references == ["source"]:
-                if not source:
+                if not source and not document.selection_name:
                     raise ValueError(f"Supply a design run: bindocracy pipeline-plan {name} --source-run rNNNN --directory {root}")
                 context = source_target
             else:
@@ -338,12 +344,12 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
             problems = validate_tool_settings(launch.tool, launch.settings)
             if problems:
                 next_command = (
-                    "bindocracy tools-link scorer-local --directory PATH --accept-license"
-                    if launch.tool == "scorer" else "bindocracy tools-catalog"
+                    "bindocracy tools link scorer-local --directory PATH --accept-license"
+                    if launch.tool == "scorer" else "bindocracy tools list"
                 )
                 raise ValueError(
                     f"Stage {stage.name}: scorer installation is incomplete. Run {next_command}; "
-                    f"see bindocracy tools-catalog, then retry bindocracy pipeline-plan {name} --directory {root}. "
+                    f"see bindocracy tools list, then retry bindocracy pipeline-plan {name} --directory {root}. "
                     "Details: " + "; ".join(problems)
                 )
             protocols[stage.name] = _evaluator_authoring_model(plugin_for(launch.tool).config_type).model_validate({
@@ -353,17 +359,20 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
             if launch.tool != "function" and (stage.structures_from or stage.metric_inputs):
                 raise ValueError("Structure and metric dependencies apply only to function stages")
             if launch.tool == "function":
-                if launch.settings.get("structures_from") or launch.settings.get("metric_inputs"):
+                if not document.selection_name and (launch.settings.get("structures_from") or launch.settings.get("metric_inputs")):
                     raise ValueError(f"Stage {stage.name}: declare all dependencies in pipeline.yaml, not scorer run IDs")
                 required = set((launch.settings.get("function") or {}).get("required_metrics", ()))
-                missing = required - stage.metric_inputs.keys()
+                external_metrics = launch.settings.get("metric_inputs", {}) if document.selection_name else {}
+                missing = required - stage.metric_inputs.keys() - external_metrics.keys()
                 if missing:
                     raise ValueError(
                         f"Stage {stage.name}: missing required metric aliases: {', '.join(sorted(missing))}. "
                         f"Run bindocracy pipeline-repair {name} --directory {root}"
                     )
                 inputs = (launch.settings.get("function") or {}).get("inputs", ())
-                if ("structure" in inputs or launch.settings.get("builtin") == "epitope") and not stage.structures_from:
+                if (("structure" in inputs or launch.settings.get("builtin") == "epitope")
+                        and not stage.structures_from
+                        and not (document.selection_name and launch.settings.get("structures_from"))):
                     raise ValueError(
                         f"Stage {stage.name}: structure input requires structures_from. "
                         f"Run bindocracy pipeline-repair {name} --directory {root}"
@@ -436,6 +445,10 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
     for path in (config, root / "campaign.yaml", campaign.project_config, IO_HELPER):
         if path.is_file():
             capture(path)
+    if document.selection_name:
+        for path in (root / "selections" / document.selection_name).rglob("*"):
+            if path.is_file():
+                capture(path)
     if source_identity:
         result = Path(source_identity["result_directory"])
         for path in (root / "runs" / source / "manifest.json", result / "run.json", result / "ingested.json"):

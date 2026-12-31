@@ -54,7 +54,7 @@ def test_explicit_empty_project_tools_and_evaluator_only_setup(onboarded):
     configured = load_project(project)[0]
     assert configured.tools == {"scorer": {"runtime": runtime}}
     assert "scorer" not in generator_tools() and "function" not in generator_tools()
-    inventory = result_of(invoke("tools-list", "--project", project))["installations"]
+    inventory = result_of(invoke("tools", "list", "--project", project))["installations"]
     assert inventory["scorer"]["configured"] is True
 
 
@@ -92,7 +92,7 @@ def test_preset_and_campaign_edits_are_independent_and_never_overwritten(onboard
     config = Path(result["config"])
     assert result["created"] is True
     assert load_launch(first, "boltz").settings["model"]["sampling_steps"] == 17
-    assert not (first / "runs").exists()
+    assert not list((first / "runs").iterdir())
     change(config, lambda doc: doc["settings"]["model"].update(seed=123))
     before = config.read_bytes()
     change(preset, lambda doc: doc["settings"]["model"].update(sampling_steps=31))

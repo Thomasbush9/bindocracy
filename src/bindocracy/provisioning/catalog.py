@@ -24,6 +24,7 @@ from .readiness import SCOPE
 from .readiness import report as readiness_report
 from .resources import build_resources
 from .schema import Recipe
+from .storage import estimate_storage, format_storage_estimate
 
 _NOTE = (
     "Available means listed, not installed. Files valid means registered paths and SIF headers passed checks. "
@@ -63,6 +64,7 @@ def _recipe_info(recipe_id: str, metadata: dict) -> dict:
         "license": recipe.license.model_dump(mode="json"),
         "runtime_qualified": False,
         "build_resources": build_resources(recipe).model_dump() if "build" in capabilities else None,
+        "storage_estimate": estimate_storage(recipes=(recipe,)),
         "assets": [asset.model_dump(mode="json") for asset in recipe.assets],
         "bindings": recipe.model_dump(mode="json")["bindings"],
         "settings": recipe.settings,
@@ -203,7 +205,7 @@ def render_tool_details(report: dict, tool_id: str) -> str:
     if tool["readiness"]["receipt"]:
         console.print(f"GPU receipt: {tool['readiness']['receipt']}", soft_wrap=True)
     if tool["paths_valid"]:
-        console.print(f"Optional test: bindocracy tools-test {tool_id} (preview; --approve submits).",
+        console.print(f"Optional test: bindocracy tools test {tool_id} (preview; --approve submits).",
                       soft_wrap=True)
     console.print("Static path/header checks do not establish image/model compatibility.", soft_wrap=True)
 
@@ -236,6 +238,7 @@ def render_tool_details(report: dict, tool_id: str) -> str:
         console.print(f"Methods: {', '.join(recipe['install_methods'])}. Link uses existing assets.",
                       soft_wrap=True)
         console.print(_requirements_text(recipe["requirements"]), soft_wrap=True)
+        console.print(format_storage_estimate(recipe["storage_estimate"]), soft_wrap=True)
         license_info = recipe["license"]
         approval = " (acknowledgment required)" if license_info["acceptance_required"] else ""
         console.print(f"License{approval}: {license_info['name']} — {license_info['url']}", soft_wrap=True)

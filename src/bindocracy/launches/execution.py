@@ -355,6 +355,7 @@ def check_launch(directory: Path, name: str, *, source_run: str | None = None,
                  selection_name: str | None = None) -> dict:
     """Validate on the submit host without creating a run or contacting Slurm."""
     campaign, root = load_campaign(directory)
+    campaign.require_execution()
     launch = load_launch(root, name)
     if selection_name is not None and (source_run is not None or launch.stage != "score"):
         raise ValueError("--selection is only for scoring, and cannot be combined with --source-run")
@@ -394,6 +395,7 @@ def prepare_launch(
     campaign, root = load_campaign(directory)
     with _locked(root):
         campaign, _ = load_campaign(root)
+        campaign.require_execution()
         if controller_override is not None:
             campaign = campaign.model_copy(update={
                 "site": Site.model_validate({
@@ -534,6 +536,7 @@ def _reservation(plan: dict) -> tuple[int, int]:
 def submit_launch(directory: Path, run_id: str, approve: str, *, scheduler=None) -> dict:
     """Apply campaign-wide admission and the backend's durable idempotent submit."""
     campaign, root = load_campaign(directory)
+    campaign.require_execution()
     scheduler = scheduler or control.Slurm(timeout=10)
     with _locked(root):
         record = read_record(root, run_id)

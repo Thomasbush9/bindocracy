@@ -14,6 +14,13 @@ from bindocracy.provisioning.catalog import (
 )
 
 
+@pytest.fixture(autouse=True)
+def isolated_user_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("BINDOCRACY_CONFIG", str(tmp_path / "private" / "config.yaml"))
+    monkeypatch.setenv("BINDOCRACY_CACHE", str(tmp_path / "cache"))
+
+
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -29,10 +36,8 @@ def project(tmp_path, monkeypatch):
 def link_chai(project: Path, tmp_path: Path) -> Path:
     image = tmp_path / "independently supplied image.sif"
     image.write_bytes(bytes(32) + b"SIF_MAGIC\0" + b"fixture-only")
-    result = CliRunner().invoke(app, [
-        "tools-link", "chai1-0.6.1", "--project", str(project),
-        "--asset", f"image={image}",
-    ])
+    result = CliRunner().invoke(app, ["tools", "link", "chai1-0.6.1", "--project", str(project),
+    "--asset", f"image={image}",])
     assert result.exit_code == 0, result.output
     return image
 
@@ -109,6 +114,10 @@ def test_registered_runtime_is_not_claimed_as_a_recipe_installation(project, tmp
     assert tool["settings"]["runtime"]["container"] == str(image)
     assert tool["runtime_qualified"] is False
     assert report["recipes"] == before["recipes"]
+    listed = CliRunner().invoke(app, ["--json", "tools", "list", "--project", str(project)])
+    assert listed.exit_code == 0, listed.output
+    assert json.loads(listed.output)["result"]["tools"] == ["chai1"]
+    assert any(not row["configured"] for row in report["tools"])
     assert all(not row["runtime_qualified"] for row in report["recipes"])
     assert "not matched to any particular recipe" in text
     assert f"runtime.container: {image}" in render_tool_details(report, "chai1")
@@ -161,9 +170,7 @@ def test_link_named_image_from_multi_tool_directory(project, tmp_path, tool):
     for name in ("bindcraft2", "boltzgen", "proteina_complexa", "pxdesign",
                  "freebindcraft", "protein_hunter", "unrelated"):
         (root / f"{name}.sif").write_bytes(bytes(32) + b"SIF_MAGIC\0fixture")
-    result = CliRunner().invoke(app, [
-        "tools-link", f"{tool}-local", "--project", str(project), "--directory", str(root),
-    ])
+    result = CliRunner().invoke(app, ["tools", "link", f"{tool}-local", "--project", str(project), "--directory", str(root),])
     assert result.exit_code == 0, result.output
     report = catalog_report(project)
     row = next(row for row in report["tools"] if row["id"] == tool)
@@ -177,9 +184,7 @@ def test_image_alone_cannot_register_tools_with_external_assets(project, tmp_pat
     image = tmp_path / f"{tool}.sif"
     image.write_bytes(bytes(32) + b"SIF_MAGIC\0fixture")
     before = project.read_bytes()
-    result = CliRunner().invoke(app, [
-        "tools-link", f"{tool}-local", "--project", str(project), "--asset", f"image={image}",
-    ])
+    result = CliRunner().invoke(app, ["tools", "link", f"{tool}-local", "--project", str(project), "--asset", f"image={image}",])
     assert result.exit_code != 0
     assert project.read_bytes() == before
 

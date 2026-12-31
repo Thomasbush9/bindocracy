@@ -57,7 +57,7 @@ def test_target_hotspots_regenerate_native_inputs_and_reruns_preserve_snapshots(
     ))
     checked = check_launch(campaign, "rfd4_proteina")
     assert checked["tasks"] == 2 and checked["requested_per_task"] == 2
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
     first = prepare_launch(campaign, "rfd4_proteina")
     inputs = Path(first["launch_config"]).parent
     general = yaml.safe_load((inputs / "general.yaml").read_text())
@@ -102,7 +102,7 @@ def test_invalid_launch_epitope_never_publishes_run(campaign, hotspots):
     change(campaign / "launches/rfd4_proteina/config.yaml", lambda launch: launch.update(hotspots=hotspots))
     with pytest.raises(ValueError):
         prepare_launch(campaign, "rfd4_proteina")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_launch_add_hotspots_regenerates_native_inputs_and_preserves_base(campaign):
@@ -146,7 +146,7 @@ def test_invalid_numeric_hotspots_create_no_run(campaign, hotspot):
     change(campaign / "campaign.yaml", lambda document: document["target"].update(hotspots=[hotspot]))
     with pytest.raises(ValueError):
         prepare_launch(campaign, "rfd4_proteina")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 @pytest.mark.parametrize("change_kind", ["epitope", "source", "name"])
@@ -173,9 +173,9 @@ def test_invalid_sampling_does_not_create_or_submit_a_run(campaign, monkeypatch)
     def forbidden(*args, **kwargs):
         pytest.fail("Invalid authoring must not request a Slurm allocation")
     monkeypatch.setattr(launch_cli.subprocess, "run", forbidden)
-    result = CliRunner().invoke(app, ["run", "rfd4_proteina", "--directory", str(campaign)])
+    result = CliRunner().invoke(app, ["launch-run", "rfd4_proteina", "--directory", str(campaign)])
     assert result.exit_code == 2 and "Planning failed" not in result.output
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_worker_resources_are_per_launch_and_do_not_change_controller(campaign):
@@ -373,18 +373,18 @@ def test_interactive_launch_reviews_exact_plan_before_approval(campaign, monkeyp
         calls.append(run_id)
         return {"run_id": run_id, "state": "active"}
     monkeypatch.setattr(launch_cli, "submit_launch", submit)
-    result = CliRunner().invoke(app, ["run", "--directory", str(campaign)], input=answer)
+    result = CliRunner().invoke(app, ["launch-run", "rfd4_proteina", "--directory", str(campaign)], input=answer)
     assert result.exit_code == 0, result.output
     assert result.output.index("GPU ceiling") < result.output.index("Submit this run?")
     assert calls == (["r0001"] if submitted else [])
     assert "Not submitted" in result.output if not submitted else "active" in result.output
 
 
-def test_json_run_never_prompts_or_prepares(campaign):
-    result = invoke("run", "--directory", campaign, input="y\n")
+def test_json_expert_launch_never_prompts_or_prepares(campaign):
+    result = invoke("launch-run", "rfd4_proteina", "--directory", campaign, input="y\n")
     assert result.exit_code == 2
     assert "launch-plan" in json.loads(result.stderr)["error"]["message"]
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_compute_planning_inherits_only_cpu_settings(campaign, monkeypatch):

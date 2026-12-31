@@ -87,22 +87,22 @@ def result_of(result):
 
 
 def test_discovery_schema_can_validate_and_reject_real_configuration(configs):
-    names = result_of(invoke("tools-list"))["tools"]
+    names = result_of(invoke("tools", "catalog"))["registered_plugins"]
     assert "mosaic" in names
     schema = result_of(invoke("config", "schema", "--tool", "mosaic"))
     validator = Draft202012Validator(schema)
     authored = yaml.safe_load(configs[1].read_text())
     validator.validate(authored)
     assert list(validator.iter_errors({**authored, "misspelled_option": 1}))
-    described = result_of(invoke("tools-describe", "mosaic"))
+    described = result_of(invoke("tools", "describe", "mosaic"))
     assert described["availability"] == "registered"
     assert described["launchability"] == "requires_preflight"
 
 
 def test_rfd4_discovery_exposes_a_registered_configuration():
-    names = result_of(invoke("tools-list"))["tools"]
+    names = result_of(invoke("tools", "catalog"))["registered_plugins"]
     assert "rfd4_proteina" in names
-    described = result_of(invoke("tools-describe", "rfd4_proteina"))
+    described = result_of(invoke("tools", "describe", "rfd4_proteina"))
     assert described["availability"] == "registered"
     schema = result_of(invoke("config", "schema", "--tool", "rfd4_proteina"))
     assert schema == described["config_schema"]
@@ -111,15 +111,14 @@ def test_rfd4_discovery_exposes_a_registered_configuration():
 
 
 def test_legacy_image_is_discoverable_but_not_a_campaign_tool():
-    inventory = result_of(invoke("tools-list"))
-    assert inventory["legacy_images"]["rfdiffusion"] == "rfd.sif"
+    inventory = result_of(invoke("tools", "list"))
     assert "rfdiffusion" not in inventory["tools"]
-    assert result_of(invoke("tools-describe", "rfdiffusion"))["launchability"] == "no_registered_plugin"
+    assert result_of(invoke("tools", "describe", "rfdiffusion"))["launchability"] == "no_registered_plugin"
     assert invoke("config", "schema", "--tool", "rfdiffusion").exit_code != 0
 
 
 def test_human_tool_description_explains_fields_without_dumping_schema():
-    human = CliRunner().invoke(app, ["tools-describe", "rfd4_proteina"])
+    human = CliRunner().invoke(app, ["tools", "describe", "rfd4_proteina"])
     assert human.exit_code == 0, human.output
     assert "Installation: not checked" in human.stdout
     assert "$defs" not in human.stdout and "\x1b[" not in human.stdout
@@ -142,18 +141,18 @@ def test_terminal_color_never_contaminates_json_or_ignores_no_color(monkeypatch,
     else:
         monkeypatch.setenv("NO_COLOR", no_color)
     runner = CliRunner()
-    human = runner.invoke(app, ["tools-describe", "rfd4_proteina"], color=True)
+    human = runner.invoke(app, ["tools", "describe", "rfd4_proteina"], color=True)
     assert human.exit_code == 0, human.output
     assert ("\x1b[" in human.stdout) is (no_color is None)
-    machine = runner.invoke(app, ["--json", "tools-describe", "rfd4_proteina"], color=True)
+    machine = runner.invoke(app, ["--json", "tools", "describe", "rfd4_proteina"], color=True)
     assert "\x1b[" not in machine.stdout
     description = result_of(machine)
     assert description["config_schema"]["properties"]["tool"]["const"] == "rfd4_proteina"
 
 
 def test_every_registered_tool_has_a_readable_description():
-    for tool in result_of(invoke("tools-list"))["tools"]:
-        human = CliRunner().invoke(app, ["tools-describe", tool])
+    for tool in result_of(invoke("tools", "catalog"))["registered_plugins"]:
+        human = CliRunner().invoke(app, ["tools", "describe", tool])
         assert human.exit_code == 0, (tool, human.output)
         assert "Configuration fields" in human.stdout
         assert "$defs" not in human.stdout

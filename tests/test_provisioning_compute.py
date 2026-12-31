@@ -94,9 +94,15 @@ def provisioning(monkeypatch):
     ({"build_cpus": 12, "build_memory_gb": 32, "build_walltime": "04:30:00"},
      ["--cpus-per-task=12", "--mem=32G", "--time=04:30:00"]),
 ])
+@pytest.mark.parametrize("user_environment", [False, True])
 def test_cpu_allocation_uses_saved_controller_and_current_python(
-    project, recipe, monkeypatch, provisioning, capsys, overrides, resources,
+    project, recipe, monkeypatch, provisioning, capsys, overrides, resources, user_environment,
 ):
+    if user_environment:
+        destination = project.parent / "config.yaml"
+        project.rename(destination)
+        project = destination
+        monkeypatch.setenv("BINDOCRACY_CONFIG", str(project))
     monkeypatch.setenv("SLURM_QOS", "gpu_qos")
     monkeypatch.setenv("SLURM_GPUS_PER_TASK", "4")
     monkeypatch.setenv("SRUN_PARTITION", "gpu")

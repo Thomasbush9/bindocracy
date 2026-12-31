@@ -37,7 +37,7 @@ def _recipe(value: str) -> Recipe:
         return load_recipe(path)
     recipes = _recipes()
     if value not in recipes:
-        raise ValueError("Recipe must name a local YAML file or an ID from tools-catalog; URLs are not accepted")
+        raise ValueError("Recipe must name a local YAML file or an ID from tools catalog; URLs are not accepted")
     return recipes[value]
 
 
@@ -82,7 +82,7 @@ def tools_catalog(
                 builds = [asset for asset in selected.assets if asset.type == "build"]
                 text += "".join(f"\nBuild source: {asset.repository}@{asset.revision}\nDefinition: {asset.definition}"
                                 for asset in builds)
-                text += f"\nExact acquisition recipe: bindocracy tools-catalog {recipe} --definition"
+                text += f"\nExact acquisition recipe: bindocracy tools catalog {recipe} --definition"
                 emit(value, text=text)
             return
         report = catalog_report(project)
@@ -109,14 +109,14 @@ def _execute(recipe: str, project: Path | None, asset: list[str] | None, setting
         emit(result, text=f"Registered {result['tool']} in {result['project']} ({result['mode']}).\n"
                           f"License: {result['license']['name']} — {result['license']['url']}\n"
                           + result["qualification"]
-                          + f"\nOptional GPU-runtime test: bindocracy tools-test {result['tool']} "
+                          + f"\nOptional GPU-runtime test: bindocracy tools test {result['tool']} "
                             "(preview only; --approve submits). Model inference remains untested.")
     except (OSError, HTTPException, ValueError, subprocess.SubprocessError) as error:
         fail(error)
 
 
 def tools_install(
-    recipe: Annotated[str, typer.Argument(help="Reviewed local recipe YAML or shipped tools-catalog ID.")],
+    recipe: Annotated[str, typer.Argument(help="Reviewed local recipe YAML or shipped tools catalog ID.")],
     project: Project = None, asset: Assets = None, settings: Settings = None, root: Root = None,
     accept_license: Accept = False,
     replace_registration: Replace = False,
@@ -147,7 +147,7 @@ def tools_install(
 
 
 def tools_link(
-    recipe: Annotated[str, typer.Argument(help="Reviewed recipe YAML or shipped tools-catalog ID.")],
+    recipe: Annotated[str, typer.Argument(help="Reviewed recipe YAML or shipped tools catalog ID.")],
     project: Project = None, asset: Assets = None, settings: Settings = None, root: Root = None,
     directory: Annotated[Path | None, typer.Option(help="Exact SIF file, installation library, tool/version directory, asset directory or previous project; defaults to images_dir when no --asset is supplied. Bundled companions are supplied automatically.")] = None,
     accept_license: Accept = False,

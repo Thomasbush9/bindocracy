@@ -56,6 +56,7 @@ class Pipeline(ConfigModel):
     schema_version: Literal[1] = 1
     name: str
     source_run: str | None = Field(default=None, pattern=r"^r[0-9]{4,}$")
+    selection_name: str | None = None
     concurrency: int = Field(default=1, gt=0, strict=True)
     deadline_seconds: int = Field(gt=0, strict=True)
     poll_seconds: int = Field(default=15, ge=1, le=300, strict=True)
@@ -69,6 +70,10 @@ class Pipeline(ConfigModel):
 
     @model_validator(mode="after")
     def dependencies(self):
+        if self.selection_name is not None:
+            safe_name(self.selection_name)
+            if self.source_run is not None:
+                raise ValueError("Choose source_run or selection_name, not both")
         if self.controller.gpus:
             raise ValueError("The persistent pipeline controller must request zero GPUs")
         if self.deadline_seconds >= slurm_walltime_seconds(self.controller.walltime):

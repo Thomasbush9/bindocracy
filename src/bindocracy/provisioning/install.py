@@ -220,12 +220,13 @@ def _merge_missing(existing: dict, supplied: dict, prefix: str = "", *, replace:
 
 
 @contextmanager
-def _lock(directory: Path, name: str):
+def _lock(directory: Path, name: str, *, wait: bool = False, shared: bool = False):
     path = directory / name
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+            fcntl.flock(descriptor, mode | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError as error:
             raise ValueError(f"Another installation is using {directory}; retry after it finishes") from error
         yield
@@ -241,11 +242,14 @@ def _register(project_path: Path, tool: str, settings: dict, *, replace: bool = 
         validate_tool_settings,
     )
 
-    with _lock(project_path.parent, ".tools-install.lock"):
+    with _lock(project_path.parent, ".tools-install.lock", wait=True):
         before = project_path.read_bytes()
         project, config = load_project(project_path, validate_installation=False)
-        if config != project.project_dir / CONFIG_NAME:
-            raise ValueError("Register using the saved bindocracy.yaml in project_dir")
+        from bindocracy.onboarding.environment import save_environment, user_config_path
+
+        global_config = config.resolve() == user_config_path().resolve()
+        if not global_config and config != project.project_dir / CONFIG_NAME:
+            raise ValueError("Register using the saved project or user environment configuration")
         existing = project.tools.get(tool, {})
         combined = _merge_missing(existing, settings, f"tools.{tool}.", replace=replace)
         errors = validate_tool_settings(tool, combined)
@@ -255,6 +259,12 @@ def _register(project_path: Path, tool: str, settings: dict, *, replace: bool = 
             return config
         data = project.model_dump(mode="json")
         data["tools"][tool] = combined
+        if global_config:
+            # Keep the persisted cache choice; environment overrides are per invocation.
+            persisted = yaml.safe_load(before)
+            data["images_dir"] = persisted["images_dir"]
+            save_environment(data, config, expected=before)
+            return config
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", prefix=".tools-register-",
                                          dir=config.parent, delete=False) as stream:
             temporary = Path(stream.name)

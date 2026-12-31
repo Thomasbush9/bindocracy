@@ -260,7 +260,7 @@ def test_union_rejects_mixed_hotspot_contexts(round_campaign):
 def test_invalid_union_request_never_allocates_identity(round_campaign, arguments):
     with pytest.raises(ValueError):
         prepare_launch(round_campaign, "sequence", **arguments)
-    assert not (round_campaign / "runs").exists()
+    assert not list((round_campaign / "runs").iterdir())
 
 
 def test_source_group_refuses_changed_committed_membership(round_campaign):
@@ -319,7 +319,7 @@ def test_capped_runs_share_full_campaign_admission_and_submit_once(round_campaig
 def test_invalid_worker_cap_never_allocates_identity(round_campaign, limit):
     with pytest.raises(ValueError, match="positive integer"):
         prepare_launch(round_campaign, "rfd4_proteina", worker_limit=limit)
-    assert not (round_campaign / "runs").exists()
+    assert not list((round_campaign / "runs").iterdir())
 
 
 def test_interrupted_preparation_keeps_reserved_identity(round_campaign, monkeypatch):

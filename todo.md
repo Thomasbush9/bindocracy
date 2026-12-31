@@ -3,6 +3,24 @@
 Status: planned; no inference server or scientific campaign is launched by this plan.
 Current usage: [agent run guide](docs/agent-runs.md).
 
+The [library and harness simplification plan](docs/library-harness-simplification-plan.md)
+owns the proposed shared scientific interface, native compute policy, configuration
+migration and direct agent tools. Its milestones supply the library prerequisites
+for the orchestration work below; this checklist retains inference deployment and
+model qualification.
+
+## Library onboarding feedback
+
+Fresh-install feedback from `/n/netscratch/kempner_bsabatini_lab/Lab/tbush/testing_api`.
+Keep that installation, its local `.cache`, the user's configuration and installed CLI unchanged.
+Develop and verify in isolated environments; publish repository changes only.
+
+- [x] Batch acquisition: select several tools/model downloads before launch, choose the number of concurrent independent jobs, and show per-job progress, failures and cancellation without blocking the whole manager. Preserve every successful registration when jobs finish concurrently.
+- [x] Storage overview: show estimated download/storage requirements for each selection and the selected batch, alongside available cache space. Distinguish known sizes from unknown image, extraction and build requirements; do not present missing estimates as zero.
+- [x] Installed inventory: make `bindocracy tools list` a readable view of configured, installed, file-validated tools, rather than the full plugin catalog. Keep discovery in `tools catalog` and distinguish file validation from GPU/model qualification.
+- [x] Verify the three changes through focused tests and the actual terminal interface without upgrading the installation under evaluation.
+- [x] Provide the current commands for target preparation, campaign creation and run authoring using the user's installed tools.
+
 ## Branch and environment
 
 - [ ] Create `feature/agentic-open-models` from the integrated default branch (`master`). Keep ongoing campaign environments unchanged; use a separate editable installation and fresh test campaign.

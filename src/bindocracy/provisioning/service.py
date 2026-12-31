@@ -37,7 +37,7 @@ def install_recipe(recipe: Recipe, *, project_path: Path | None,
         raise ValueError(f"License acceptance required: {recipe.license.name} ({recipe.license.url}); "
                          "review the terms and pass --accept-license. Acceptance does not grant access.")
     if building and not allow_build:
-        raise ValueError("Recipe builds execute trusted code; review tools-catalog RECIPE, then pass --allow-build")
+        raise ValueError("Recipe builds execute trusted code; review tools catalog RECIPE, then pass --allow-build")
     if building and not local_build and not os.environ.get("SLURM_JOB_ID"):
         from .compute import install_on_compute
 

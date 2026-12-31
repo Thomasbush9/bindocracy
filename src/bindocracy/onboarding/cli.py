@@ -100,34 +100,6 @@ def setup_command(
     ))
 
 
-def tools_command(
-    project: ProjectOption = None,
-    tui: Annotated[bool, typer.Option("--tui", help="Open the optional terminal tool manager.")] = False,
-) -> None:
-    """Browse or add tools using saved project settings; no cluster setup repetition."""
-    from bindocracy.provisioning.catalog import catalog_report, render_catalog
-    from bindocracy.provisioning.setup import setup_tools
-
-    try:
-        if tui and (not can_prompt() or not sys.stdout.isatty()):
-            raise ValueError("--tui requires an interactive terminal; use tools-list or tools-catalog for scripts")
-        _, path = load_project(project, validate_installation=False)
-        if tui:
-            from bindocracy.provisioning.tui import run_setup_tui
-
-            _, path, installations = run_setup_tui(config=path)
-        elif can_prompt():
-            installations = setup_tools(path, interactive=True)
-        else:
-            report = catalog_report(path)
-            emit(report, text=render_catalog(report))
-            return
-        emit({"project": path, "installations": installations},
-             text=f"Tool settings saved: {path}\nRun bindocracy tools to add tools or review registrations.")
-    except (OSError, HTTPException, ValueError, KeyError, yaml.YAMLError, subprocess.SubprocessError) as error:
-        fail(error, code="setup_error")
-
-
 def target_add_command(
     name: Annotated[str, typer.Argument(help="Unique target name within this project.")],
     directory: Annotated[Path, typer.Option(help="Directory holding target structures, FASTA and optional MSA.")],
@@ -161,8 +133,8 @@ def new_campaign(
     tools: Annotated[str | None, typer.Option(help="Comma-separated configured generators; omit for an empty campaign.")] = None,
     binder_length: Annotated[int | None, typer.Option(min=1, help="Explicit designed binder length when generators are selected.")] = None,
     hotspots: Annotated[str | None, typer.Option(help="Override target hotspots: comma-separated author IDs or residue numbers; empty clears them.")] = None,
-    interactive: Annotated[bool, typer.Option(help="Prompt for target, generators and binder length.")] = False,
-    config: Annotated[Path | None, typer.Option(help="Partial campaign overrides: cluster, site, resources, tools.")] = None,
+    interactive: Annotated[bool, typer.Option("--interactive", "--tui", help="Prompt for target, optional generators and binder length.")] = False,
+    config: Annotated[Path | None, typer.Option(help="Campaign YAML: target name and optional cluster, site, resources, tools.")] = None,
     account: Annotated[str | None, typer.Option(help="Override the GPU workers' Slurm account.")] = None,
     partition: Annotated[str | None, typer.Option(help="Override the GPU workers' partition, not the CPU controller.")] = None,
     site: Annotated[Path | None, typer.Option(help="Partial site YAML overriding controller/concurrency settings.")] = None,
@@ -172,10 +144,11 @@ def new_campaign(
     walltime: Annotated[str | None, typer.Option(help="Override worker walltime, HH:MM:SS.")] = None,
     non_interactive: Annotated[bool, typer.Option(help="Report missing selections instead of prompting.")] = False,
 ) -> None:
-    """Create a target-scoped campaign with optional generator launch configurations."""
+    """Create a campaign's target configuration, empty database and runs directory."""
     try:
         settings, project_path = load_project(project, validate_installation=False)
         overrides = read_overrides(config)
+        target = target or overrides.target
         if interactive and (non_interactive or not can_prompt()):
             raise ValueError("--interactive requires an interactive terminal and cannot use --non-interactive.")
         if interactive:
@@ -217,7 +190,8 @@ def new_campaign(
     lines = [
         human_style(f"Campaign created: {result['directory']}", fg=typer.colors.GREEN, bold=True),
         f"Target: {target}; generators: {', '.join(selected) or 'none (empty campaign)'}",
-        "Target and project defaults: campaign.yaml. Launch settings: launches/<config>/config.yaml.",
+        "Target and defaults: campaign.yaml. Database: campaign.duckdb. Runs: runs/<name>/.",
+        "Optional native launch settings: launches/<config>/config.yaml.",
         "Native model inputs are regenerated from the campaign target and launch binder_length.",
         "Existing generator launches retain campaign defaults. Nothing submitted.",
         f"Static readiness: {report['static_status']}. Scheduler/GPU execution: not tested.",
@@ -230,9 +204,9 @@ def new_campaign(
     lines.extend([
         "", "Review your configuration and resources before launch:",
         f"  cd {shlex.quote(str(result['directory']))}",
-        *(["  bindocracy launch-check " + shlex.quote(selected[0]), "  bindocracy run"]
-          if selected else ["  bindocracy launch-add NAME --tool TOOL --binder-length N"]),
-        "Automated launch: launch-plan CONFIG, then launch-submit RUN with a reviewed --approve digest.",
+        "  bindocracy new-run NAME",
+        "  bindocracy run all",
+        "  bindocracy results",
     ])
     emit(result, text="\n".join(lines))
 
@@ -294,7 +268,6 @@ def scorer_add_command(
 
 def register(root: typer.Typer) -> None:
     root.command("setup")(setup_command)
-    root.command("tools")(tools_command)
     root.command("target-add")(target_add_command)
     root.command("new-campaign")(new_campaign)
     root.command("scorer-add")(scorer_add_command)

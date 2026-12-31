@@ -46,8 +46,9 @@ def snapshot(tool: str, project: Project, config: Path) -> dict:
                                   "mtime_ns": info.st_mtime_ns, "ctime_ns": info.st_ctime_ns}
     return {"bindocracy_version": __version__, "project": str(config), "tool": tool,
             "settings": json.loads(json.dumps(settings, default=str)), "assets": identities,
-            "account": project.cluster.account, "partition": project.cluster.default_partition,
-            "qos": project.site.worker_qos}
+            "account": project.cluster.account if project.cluster else None,
+            "partition": project.cluster.default_partition if project.cluster else None,
+            "qos": project.site.worker_qos if project.site else None}
 
 
 def receipt_path(config: Path, tool: str) -> Path:

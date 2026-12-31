@@ -121,6 +121,7 @@ def gpu_test_plan(tool: str, project_path: Path | None = None) -> dict:
     issues = validate_tool_settings(tool, project.tools[tool])
     if issues:
         raise ValueError("Fix this tool's installation first:\n" + "\n".join(issues))
+    project.require_execution()
     if project.cluster.executor != "slurm":
         raise ValueError("GPU runtime tests currently require a Slurm project")
     if project.site.max_total_gpus < 1:
@@ -223,7 +224,7 @@ def _interrupt(signum: int, frame: object) -> None:
 def run_gpu_test(plan_data: dict) -> dict:
     plan = Plan.model_validate(plan_data)
     if os.environ.get("SLURM_JOB_ID") or os.environ.get("SLURM_JOBID"):
-        raise ValueError("Run tools-test outside a Slurm allocation; no nested allocation submitted")
+        raise ValueError("Run tools test outside a Slurm allocation; no nested allocation submitted")
     srun = shutil.which("srun")
     if srun is None:
         raise ValueError("srun is unavailable; no local GPU test fallback")
@@ -298,7 +299,7 @@ def run_gpu_test(plan_data: dict) -> dict:
 
 
 def tools_test(
-    tool: Annotated[str, typer.Argument(help="Registered tool ID from tools-catalog.")],
+    tool: Annotated[str, typer.Argument(help="Registered tool ID from tools catalog.")],
     project: Annotated[Path | None, typer.Option(help="Project directory or bindocracy.yaml.")] = None,
     approve: Annotated[bool, typer.Option("--approve", help="Explicitly submit the displayed bounded GPU test.")] = False,
     expected_plan: Annotated[str | None, typer.Option(hidden=True)] = None,

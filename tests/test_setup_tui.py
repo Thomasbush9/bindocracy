@@ -11,10 +11,113 @@ import yaml
 from test_provisioning import SIF, mock_download
 from test_provisioning import project as project  # noqa: PLC0414 -- expose pytest fixture
 from test_weights import bundle
-from textual.widgets import Button, Checkbox, Collapsible, Input, Select, Static
+from textual.widgets import Button, Checkbox, Collapsible, Input, Select, Static, Tabs
 
 from bindocracy.onboarding.project import load_project
 from bindocracy.provisioning import tui, weights
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
+def test_user_environment_save_keeps_global_config_without_scheduler(tmp_path, monkeypatch, size):
+    from bindocracy.onboarding.environment import initialize
+
+    config = tmp_path / "user" / "config.yaml"
+    monkeypatch.setenv("BINDOCRACY_CONFIG", str(config))
+    monkeypatch.delenv("BINDOCRACY_CACHE", raising=False)
+    image = tmp_path / "existing.sif"
+    image.write_bytes(SIF)
+    initialize(cache=tmp_path / "cache", overrides={"tools.boltzgen.runtime.container": str(image)})
+
+    async def exercise():
+        app = tui.SetupApp(config=config)
+        async with app.run_test(size=size) as pilot:
+            await pilot.pause()
+            assert app.step == "project", app.status_text
+            assert app.query_one("#sections", Tabs).active == "general-tab"
+            assert not app.query_one("#project-location").display
+            await pilot.press("ctrl+f")
+            await pilot.pause()
+            set_input(app, "search", "rfd4")
+            await pilot.pause()
+            assert app.step == "browse", app.status_text
+            assert app.selected_tool == "rfd4_proteina"
+            await pilot.click("#general-tab")
+            await pilot.pause()
+            set_input(app, "images-dir", tmp_path / "new-cache")
+            await press_button(app, pilot, "save-project")
+            assert app.project_path == config
+            assert app.step == "project", app.status_text
+            await pilot.click("#tools-tab")
+            await pilot.pause()
+            assert app.step == "browse", app.status_text
+            assert app.query_one("#root", Input).value == str(tmp_path / "new-cache" / "tools")
+            await press_button(app, pilot, "done")
+
+        reopened = tui.SetupApp(config=config)
+        async with reopened.run_test(size=size) as pilot:
+            assert reopened.query_one("#images-dir", Input).value == str(tmp_path / "new-cache")
+            await pilot.press("escape")
+        assert reopened.return_value is not None
+
+    asyncio.run(exercise())
+    saved, _ = load_project(config)
+    assert saved.images_dir == tmp_path / "new-cache"
+    assert saved.cluster is None and saved.site is None
+    assert saved.tools["boltzgen"]["runtime"]["container"] == str(image)
+    assert not (config.parent / "bindocracy.yaml").exists()
+
+
+def test_general_cache_override_is_visible_and_not_editable(tmp_path, monkeypatch):
+    from bindocracy.onboarding.environment import initialize
+
+    config = tmp_path / "user" / "config.yaml"
+    monkeypatch.setenv("BINDOCRACY_CONFIG", str(config))
+    monkeypatch.delenv("BINDOCRACY_CACHE", raising=False)
+    initialize(cache=tmp_path / "original")
+    monkeypatch.setenv("BINDOCRACY_CACHE", str(tmp_path / "override"))
+
+    async def exercise():
+        app = tui.SetupApp(config=config)
+        async with app.run_test(size=(80, 24)) as pilot:
+            cache = app.query_one("#images-dir", Input)
+            assert cache.disabled
+            assert cache.value == str(tmp_path / "override")
+            assert "BINDOCRACY_CACHE" in str(app.query_one("#cache-override", Static).render())
+            await press_button(app, pilot, "save-project")
+        assert load_project(config)[0].images_dir == tmp_path / "override"
+
+    asyncio.run(exercise())
+
+
+def test_general_scheduler_defaults_persist_and_can_be_disabled(tmp_path, monkeypatch):
+    from bindocracy.onboarding.environment import initialize
+
+    config = tmp_path / "user" / "config.yaml"
+    monkeypatch.setenv("BINDOCRACY_CONFIG", str(config))
+    monkeypatch.delenv("BINDOCRACY_CACHE", raising=False)
+    initialize(cache=tmp_path / "cache")
+
+    async def exercise():
+        app = tui.SetupApp(config=config)
+        async with app.run_test(size=(100, 30)) as pilot:
+            app.query_one("#execution-settings", Collapsible).collapsed = False
+            set_input(app, "account", "workers")
+            set_input(app, "partition", "gpu")
+            set_input(app, "controller-partition", "cpu")
+            await press_button(app, pilot, "save-project")
+            saved, _ = load_project(config)
+            assert saved.cluster is not None, app.status_text
+            assert saved.cluster.account == "workers"
+            assert saved.site.controller.account == "workers"
+            assert saved.cluster.default_partition == "gpu"
+            assert saved.site.controller.partition == "cpu"
+            for identifier in ("account", "partition", "controller-account", "controller-partition"):
+                set_input(app, identifier, "")
+            await press_button(app, pilot, "save-project")
+            saved, _ = load_project(config)
+            assert saved.cluster is None and saved.site is None
+
+    asyncio.run(exercise())
 
 
 def set_input(app, identifier, value):
@@ -686,7 +789,7 @@ def test_license_gate_then_real_install_of_local_assets(project, tmp_path):
             await finish_operation(app)
             assert app.step == "success", app.status_text
             assert load_project(project)[0].tools["boltzgen"]["runtime"]["container"] == str(image)
-            assert "tools-install" in app.last_command
+            assert app.last_command[4:6] == ["tools", "install"]
             assert "--accept-license" in app.last_command
             assert "--local-build" not in app.last_command
 
@@ -754,7 +857,7 @@ def test_build_approval_cancel_process_and_return_to_search(project, tmp_path, m
 
         async def spawn(*args, **kwargs):
             nonlocal child
-            assert args[:5] == (sys.executable, "-m", "bindocracy.cli", "--json", "tools-install")
+            assert args[:6] == (sys.executable, "-m", "bindocracy.cli", "--json", "tools", "install")
             assert "--allow-build" in args and "--local-build" not in args
             assert kwargs["start_new_session"] is True
             child = await real_spawn(sys.executable, "-c",

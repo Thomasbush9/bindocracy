@@ -1,16 +1,24 @@
 # Bindocracy
 
-Bindocracy runs campaign jobs and records their outputs in DuckDB. Start with
-[Install on Slurm and run your first job](docs/install-slurm.md) for pip/uv installation,
-YAML-driven setup, target registration and multi-generator campaign templates.
+Bindocracy runs campaign jobs and records their outputs in DuckDB. Start with the
+[library-first walkthrough](docs/library-quickstart.md): persistent user tools,
+target registration, editable runs and incremental scoring. This interface is on
+`feature/library-first-api`; it is not in the previously released alpha wheel.
+The [Slurm reference](docs/install-slurm.md) covers advanced native execution.
 Contributors can also run the
 [CPU example from a checkout](examples/manual_cpu/README.md).
 
 ## Start here
 
+- **[Library API feature checklist](docs/library-first-api.md)** — requested behavior,
+  retained correctness checks and acceptance evidence, before harness changes
+
 - **[Manual job contract](docs/manual-job-contract.md)** — installation, site and
   experiment boundaries; what counts as a successful, failed or cancelled job
 
+- **[Library and harness simplification plan](docs/library-harness-simplification-plan.md)**
+  — proposed shared edit → run → inspect → revise interface, with configuration
+  ownership, repairable errors, analysis, budgets and migration milestones
 - **[Reviewed agent runs](docs/agent-runs.md)** — add goals, roles and bounded
   iteration to an existing campaign with `agent init`; preview, execute, inspect,
   resume and report through the installed CLI
@@ -50,13 +58,13 @@ Contributors can also run the
 - [Weights and offline-readiness report](docs/weights.md)
 - [Container catalog](docs/containers/README.md)
 
-The fresh-user workflow is `check-install` → `setup` (optionally `--config setup.yaml`)
-→ `tools-link` or `tools-install` → `target-add NAME --directory DIR`
-→ `new-campaign DIR --target NAME --tools TOOL,... --binder-length N`
-→ edit `launches/NAME/config.yaml` → `run NAME` or `run --all` → `status`.
-A campaign owns one target; each launch owns its hotspots, model settings and
-worker resources. Each execution gets immutable inputs, plan and results under
-`runs/rNNNN/`. `launch-add` creates more configurations.
+The library-first workflow is `tools init` → `tools link` or `tools install`
+→ `target-add` or `create-target` → `new-campaign DIR --target NAME`
+→ `new-run NAME` → edit `runs/NAME/*.yaml` → `run NAME` or `run all` → `results`.
+A campaign owns one target and an initialized `campaign.duckdb`. Each authored run
+has generators, scorers and orchestration; each tool owns its settings and worker
+resources. Native execution identities and immutable inputs remain recorded
+internally. Repeating an execution command attaches to existing work.
 
 After linking or installing the scorer runtime, `pipeline-init review --source-run
 r0001 --preset boltz2-smoke` creates editable prediction, geometry and ranking
@@ -77,17 +85,16 @@ remain in the campaign database; reports retain public rationales and histories.
 See the [agent guide](docs/agent-runs.md) for admission limits, recovery and the
 explicit bounded RFD4 regression workflow.
 
-Setup saves paths and Slurm defaults once, without runtime environment-variable
-setup or manual native template copying. The [installation guide](docs/install-slurm.md)
-covers public recipes, shared assets, editable protocols and the noninteractive
-JSON planning/submission interface.
+`tools init` saves user settings at `$HOME/.bindocracy/config.yaml`; model assets
+live in a campaign-independent cache selected with `--cache` or `BINDOCRACY_CACHE`.
+The [walkthrough](docs/library-quickstart.md) covers shared assets and editable
+protocols without a separate check/plan/approve sequence.
 
-`bindocracy setup` offers a compact Rich tool store. After setup,
-`bindocracy tools` reopens it to add existing or new installations; append `--tui`
-to either command for an optional full-screen manager. `bindocracy tools-list`
+`bindocracy tools` opens the terminal tool manager; `tools --tui` selects its
+full-screen view. `bindocracy tools list`
 shows one row per tool, with installation health and acquisition availability.
 A container alone may still require weights, wrappers or revision metadata.
-For example, `bindocracy tools-describe rfdiffusion` identifies the
+For example, `bindocracy tools describe rfdiffusion` identifies the
 historical `rfd.sif`; that listing does not check local installation or enable
 RFdiffusion in a campaign.
 RFD4-Proteina is a separate, registered plugin named `rfd4_proteina`; see
@@ -497,8 +504,8 @@ readiness inspection or qualification can report `unknown`, `blocked` or
 `--json` is rejected with a structured argument error.
 
 ```bash
-uv run bindocracy --json tools-list
-uv run bindocracy --json tools-describe mosaic
+uv run bindocracy --json tools list
+uv run bindocracy --json tools describe mosaic
 uv run bindocracy --json config schema --tool mosaic
 uv run bindocracy --json config schema --kind site
 uv run bindocracy --json config check \
@@ -539,7 +546,7 @@ without writing a design set; an empty preview is valid.
 
 ## Container guides
 
-Use `bindocracy tools-list` for the installed harness connectors. This table is
+Use `bindocracy tools list` for the installed harness connectors. This table is
 a container catalog, not an exhaustive registry. A new core connector follows
 [the tool contract](docs/adding-a-tool.md); benchmark agents instead extend
 permitted scientific behavior through configurations and locked kits.

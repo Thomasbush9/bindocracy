@@ -141,7 +141,7 @@ def test_score_cli_requires_one_source_but_authoring_does_not(round_campaign):
                   "--selection", "name", "--plan-only").exit_code == 2
     authored = result_of(invoke("score-run", "--directory", root, "--scorer", "sequence", "--author-only"))
     assert Path(authored["config"]).is_file()
-    assert not (root / "runs").exists()
+    assert not list((root / "runs").iterdir())
 
 
 def test_preparation_key_never_replaces_selected_membership(round_campaign):

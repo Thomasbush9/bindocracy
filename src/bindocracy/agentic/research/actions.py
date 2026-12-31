@@ -22,9 +22,9 @@ _RESOURCE = "account partition gpus cpus memory-gb walltime"
 _QUERY = "source-run tool hotspot evaluator metric replicate min-score max-score min-length max-length sequences-only order"
 _SAFE = {
     "version": "",
-    "tools-list": "project",
-    "tools-describe": "",
-    "tools-catalog": "project schema definition",
+    "tools list": "project",
+    "tools describe": "",
+    "tools catalog": "project schema definition",
     "config schema": "tool kind",
     "config check": "general model preflight no-preflight",
     "launch-add": "directory tool binder-length hotspots config " + _RESOURCE,
@@ -49,10 +49,10 @@ _PRIVILEGED = {
     "launch-submit": "directory approve",
     "score-run": "directory scorer selection plan-only author-only",
     "target-msa": "project output cpus memory-gb walltime account partition",
-    "tools-install": "project asset set root accept-license replace-registration allow-build builder fakeroot build-cpus build-memory-gb build-walltime",
-    "tools-link": "project asset set root directory accept-license replace-registration",
+    "tools install": "project asset set root accept-license replace-registration allow-build builder fakeroot build-cpus build-memory-gb build-walltime",
+    "tools link": "project asset set root directory accept-license replace-registration",
 }
-_CAMPAIGN = {key for key, value in {**_SAFE, **_PRIVILEGED}.items() if "directory" in value.split()} - {"tools-link"}
+_CAMPAIGN = {key for key, value in {**_SAFE, **_PRIVILEGED}.items() if "directory" in value.split()} - {"tools link"}
 _PROJECT = {key for key, value in {**_SAFE, **_PRIVILEGED}.items() if "project" in value.split()}
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
@@ -93,7 +93,8 @@ def instructions(config: dict) -> str:
         "Scientific config/output paths must be in this project, campaign, or run work directory.",
         "Provisioning --asset/--root/--directory may name existing external shared assets; native",
         "install/link permission and collision/replace rules apply. Shared assets need not be copied.",
-        "Discover every registered plugin with tools-list/tools-describe or config schema --tool TOOL.",
+        "Discover every registered plugin with tools catalog/tools describe or config schema --tool TOOL.",
+        "Use tools list for configured installations whose required files validate.",
         "Author full upstream YAML settings; plugin/scorer/metric choices are not restricted by this adapter.",
         "Scoring path: scorer-add NAME --config FILE; score-run --scorer NAME --author-only;",
         "then pipeline-init NAME --source-run RUN_ID --scorer NAME, or review results-select,",
@@ -157,7 +158,7 @@ def _parse(command, config, work):
     if (not isinstance(command, list) or not command or not command[0]
             or any(not isinstance(arg, str) or "\0" in arg or "\n" in arg for arg in command)):
         raise ValueError("native command must be a nonempty argv list without an executable")
-    key = " ".join(command[:2]) if command[0] == "config" else command[0]
+    key = " ".join(command[:2]) if command[0] in {"config", "tools"} else command[0]
     allowed = {**_SAFE, **_PRIVILEGED}
     if key not in allowed:
         raise ValueError(f"Unsupported managed native command: {key}; executable/shell/direct scheduler commands are forbidden")
@@ -199,15 +200,15 @@ def _parse(command, config, work):
         name = parameter.name
         value = params.get(name)
         if value is not None and getattr(parameter.type, "name", None) == "path" and name not in {"directory", "project"}:
-            params[name] = _asset_path(value, work) if key in {"tools-install", "tools-link"} else _inside(value, roots)
-    if key == "tools-link" and params.get("directory") is not None:
+            params[name] = _asset_path(value, work) if key in {"tools install", "tools link"} else _inside(value, roots)
+    if key == "tools link" and params.get("directory") is not None:
         params["directory"] = _asset_path(params["directory"], work)
     for field in ("name", "source_run", "selection_name", "run_id", "scorer", "design"):
         value = params.get(field)
         for identity in value if isinstance(value, (list, tuple)) else (value,):
             if identity is not None and (not _NAME.fullmatch(identity) or identity in {".", ".."}):
                 raise ValueError(f"Invalid native identity {field}: {identity}")
-    if key == "tools-catalog" and params.get("recipe") is not None:
+    if key == "tools catalog" and params.get("recipe") is not None:
         _registered_recipe(params["recipe"])
     return key, leaf, context
 
@@ -221,7 +222,7 @@ def _registered_recipe(name):
     from bindocracy.provisioning.cli import _recipes
     recipes = _recipes()
     if name not in recipes:
-        raise ValueError("Managed provisioning accepts only registered tools-catalog recipe IDs, not executable local recipes")
+        raise ValueError("Managed provisioning accepts only registered tools catalog recipe IDs, not executable local recipes")
     return recipes[name]
 
 
@@ -360,7 +361,7 @@ def prepare(action: dict, config: dict, work: Path) -> dict:
             from bindocracy.onboarding.msa import prepare_project_msa
             native = _preflight(prepare_project_msa, **{name: value for name, value in p.items() if name != "dry_run"})
             prepared.update(kind="msa", native=native, costs=native["costs"])
-        elif key in {"tools-install", "tools-link"}:
+        elif key in {"tools install", "tools link"}:
             from bindocracy.provisioning.cli import _pairs
             recipe = _preflight(_registered_recipe, p["recipe"])
             consent = _preflight(_install_permissions, p, config, recipe)
@@ -369,7 +370,7 @@ def prepare(action: dict, config: dict, work: Path) -> dict:
             kwargs = {"project_path": Path(prepared["project"]), "local_assets": {name: Path(value) for name, value in assets.items()},
                       "text_settings": settings, "root": p.get("root"), "accept_license": consent,
                       "replace": p["replace_registration"]}
-            if key == "tools-install":
+            if key == "tools install":
                 from bindocracy.provisioning.compute import prepare_install_job
                 building = any(asset.type == "build" for asset in recipe.assets)
                 if building and (not config["permissions"]["allow_build"] or not p["allow_build"]):

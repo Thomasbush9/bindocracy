@@ -1,5 +1,10 @@
 # Install Bindocracy on Slurm
 
+For the simplified tools → campaign → run → results interface on
+`feature/library-first-api`, start with the [library-first walkthrough](library-quickstart.md).
+The native single-stage launch and frozen-plan interfaces below remain available
+for advanced use; they are not prerequisites for authored runs.
+
 Bindocracy 0.2.0a26 requires Python 3.12+, Slurm and Singularity. The wheel includes
 plugins, generator and scoring drivers, default configuration profiles and the
 execution backend. Containers, external weights and legacy binary runtime
@@ -93,15 +98,15 @@ filename cannot. Missing inputs appear in the requirements checklist.
 
 ### Readiness and the optional GPU test
 
-`tools-catalog` and the setup TUI distinguish **available**, **files valid** and
+`tools catalog` and the setup TUI distinguish **available**, **files valid** and
 **GPU runtime OK**. Invalid assets, failed/cancelled tests and stale test receipts
 are shown separately. Merely linking or building a container never grants GPU
 readiness.
 
 ```bash
-bindocracy tools-test freebindcraft           # review only; no submission
-bindocracy tools-test freebindcraft --approve # explicitly submit one GPU test
-bindocracy tools-catalog freebindcraft-local # inspect readiness and receipt
+bindocracy tools test freebindcraft           # review only; no submission
+bindocracy tools test freebindcraft --approve # explicitly submit one GPU test
+bindocracy tools catalog freebindcraft-local # inspect readiness and receipt
 ```
 
 The test uses the project's GPU account, partition and optional worker QoS:
@@ -133,7 +138,7 @@ Only external model assets or ambiguous installations require further input.
 For example, no driver, filter or advanced-settings paths are needed:
 
 ```bash
-bindocracy tools-link freebindcraft-local --directory /path/to/freebindcraft.sif
+bindocracy tools link freebindcraft-local --directory /path/to/freebindcraft.sif
 ```
 
 FreeBindCraft's filter and advanced profiles are copied into each new launch for
@@ -187,7 +192,7 @@ After initial setup, open either manager from the project directory:
 ```bash
 bindocracy tools          # Rich prompts; add tools or review registrations
 bindocracy tools --tui    # optional full-screen tool manager
-bindocracy tools-list    # compact read-only inventory, no prompts
+bindocracy tools list    # compact read-only inventory, no prompts
 ```
 
 Both managers can be reopened at any time; there is no need to repeat cluster
@@ -236,8 +241,8 @@ overrides win. Frozen runs never change. Setup recognizes
 `images_dir/TOOL.sif` and `images_dir/TOOL/TOOL.sif`; an explicit
 `runtime.container` supports differently named shared images. It validates paths,
 SIF headers and plugin-specific requirements such as RFD4 checkpoint staging and
-revision. `tools-list` separates registered plugins from locally validated assets.
-`tools-describe TOOL` explains model fields; `config schema project` exports the
+revision. `tools list` separates registered plugins from locally validated assets.
+`tools describe TOOL` explains model fields; `config schema project` exports the
 project schema.
 
 Setup's validation does not execute model inference or test CUDA. Explicitly
@@ -268,7 +273,7 @@ bindocracy setup --install rfd4-cu13 --root /path/to/new-installations \
   --allow-build --fakeroot --non-interactive
 
 # Inspect what is registered and whether its paths are still usable.
-bindocracy tools-catalog
+bindocracy tools catalog
 bindocracy check-install
 ```
 
@@ -289,7 +294,7 @@ or site. Build requests, results and logs live under
 
 All model-backed tools have a shipped installer. A recipe defines a supported
 installation path; it is **not** evidence that a build or inference has passed on
-your hardware. `tools-catalog RECIPE --definition` shows the exact source,
+your hardware. `tools catalog RECIPE --definition` shows the exact source,
 container definition, assets, licenses and required inputs.
 
 | Tool | Fresh-install recipe | Additional requirements |
@@ -324,10 +329,10 @@ partition for a CPU build allocation.
 For example, inspect and then request a new BoltzGen installation:
 
 ```bash
-bindocracy tools-catalog boltzgen-source --definition
-bindocracy tools-install boltzgen-source --allow-build --fakeroot \
+bindocracy tools catalog boltzgen-source --definition
+bindocracy tools install boltzgen-source --allow-build --fakeroot \
   --build-cpus 8 --build-memory-gb 64 --build-walltime 12:00:00
-bindocracy tools-list
+bindocracy tools list
 bindocracy check-install
 ```
 
@@ -360,7 +365,7 @@ during initial setup):
    downloads and destination, approve the source build, then choose **Install
    and register**. Builds use the saved CPU controller account/partition, not
    the GPU worker partition.
-5. After success, run `bindocracy tools-list` and `bindocracy check-install`.
+5. After success, run `bindocracy tools list` and `bindocracy check-install`.
    These check registration and paths, not GPU inference.
 
 The recipe builds the Boltz2-only Mosaic image and downloads the execution
@@ -371,9 +376,9 @@ Other Mosaic models are **not** installed by this recipe.
 Equivalent non-TUI commands for users and agents:
 
 ```bash
-bindocracy tools-catalog scorer-mosaic-boltz2 --definition
-bindocracy tools-install scorer-mosaic-boltz2 --allow-build --fakeroot
-bindocracy tools-list
+bindocracy tools catalog scorer-mosaic-boltz2 --definition
+bindocracy tools install scorer-mosaic-boltz2 --allow-build --fakeroot
+bindocracy tools list
 bindocracy check-install
 ```
 
@@ -389,7 +394,7 @@ must also exist. **Check installation** exposes missing or ambiguous paths.
 Linking does not download missing weights or establish model compatibility.
 
 ```bash
-bindocracy tools-link scorer-local --directory /path/to/existing-installation \
+bindocracy tools link scorer-local --directory /path/to/existing-installation \
   --accept-license
 ```
 
@@ -482,19 +487,19 @@ Plugins are shipped Python interfaces; installations supply their images,
 weights and wrappers. Discover recipes and inspect their requirements:
 
 ```bash
-bindocracy tools-catalog
-bindocracy tools-catalog scorer-local
-bindocracy tools-catalog rfd4-cu13 --definition
-bindocracy tools-catalog --schema
+bindocracy tools catalog
+bindocracy tools catalog scorer-local
+bindocracy tools catalog rfd4-cu13 --definition
+bindocracy tools catalog --schema
 ```
 
 Link an existing installation without copying it:
 
 ```bash
-bindocracy tools-link rfd4-local --directory /path/to/previous-bindocracy-project
-bindocracy tools-link scorer-local --directory /shared/assets --accept-license
-bindocracy tools-list
-bindocracy tools-describe rfd4_proteina
+bindocracy tools link rfd4-local --directory /path/to/previous-bindocracy-project
+bindocracy tools link scorer-local --directory /shared/assets --accept-license
+bindocracy tools list
+bindocracy tools describe rfd4_proteina
 bindocracy check-install
 ```
 
@@ -519,7 +524,7 @@ instruction rather than choosing arbitrarily. Relative asset paths use the
 working directory. For nonstandard layouts:
 
 ```bash
-bindocracy tools-link rfd4-local \
+bindocracy tools link rfd4-local \
   --asset image=/shared/rfd4-proteina-cu13.sif --asset weights=/shared/rfd4-weights \
   --set runtime.checkpoint_revision=YOUR_ACTUAL_CHECKPOINT_COMMIT
 ```
@@ -533,16 +538,16 @@ overrides that default. `chai1-0.6.1` also supports directory linking.
 For a missing RFD4 checkpoint, download verified public weights and reuse an image:
 
 ```bash
-bindocracy tools-catalog rfd4-weights
-bindocracy tools-install rfd4-weights --asset image=/path/to/rfd4-proteina-cu13.sif
+bindocracy tools catalog rfd4-weights
+bindocracy tools install rfd4-weights --asset image=/path/to/rfd4-proteina-cu13.sif
 ```
 
 For a missing RFD4 image and checkpoint, download the pinned public runtime
 and weights (about 5.8 GB; no container-building permissions needed):
 
 ```bash
-bindocracy tools-catalog rfd4-cu13-runtime
-bindocracy tools-install rfd4-cu13-runtime
+bindocracy tools catalog rfd4-cu13-runtime
+bindocracy tools install rfd4-cu13-runtime
 ```
 
 This is the shortest public installation route on a compatible Linux x86_64 GPU
@@ -553,22 +558,22 @@ Alternatively, inspect the pinned source-build recipe. Bindocracy requests the
 CPU build allocation, so these commands can be run from a login shell:
 
 ```bash
-bindocracy tools-catalog rfd4-cu13
-bindocracy tools-install rfd4-cu13 --allow-build --fakeroot
+bindocracy tools catalog rfd4-cu13
+bindocracy tools install rfd4-cu13 --allow-build --fakeroot
 ```
 
 CUDA 13 execution needs a compatible host driver. Building requires your site's
 Singularity/Apptainer build permissions; an allocation does not grant them. The
 source commit and checkpoint hashes are pinned, but upstream build dependencies
 are resolved at build time: this is not a bit-reproducible container. A reviewed
-custom recipe can be used in the same way: `tools-install recipe.yaml`.
+custom recipe can be used in the same way: `tools install recipe.yaml`.
 
 For a new public Boltz2 scoring installation, inspect `scorer-mosaic-boltz2`.
 Bindocracy also manages its CPU build allocation:
 
 ```bash
-bindocracy tools-catalog scorer-mosaic-boltz2
-bindocracy tools-install scorer-mosaic-boltz2 --allow-build --fakeroot
+bindocracy tools catalog scorer-mosaic-boltz2
+bindocracy tools install scorer-mosaic-boltz2 --allow-build --fakeroot
 ```
 
 This builds a Boltz2-only runtime from public, pinned Mosaic, Boltz and Joltz
@@ -588,10 +593,10 @@ weights are MIT-licensed; bundled dependencies retain their own terms. Build-tim
 imports do not qualify GPU prediction; execution needs a compatible CUDA 12 host
 driver and a separate real scoring run.
 
-`tools-install` obtains declared assets and registers their validated settings
+`tools install` obtains declared assets and registers their validated settings
 with the predefined plugin. `--root DIRECTORY` selects installation storage.
 `--asset ID=PATH` supplies assets declared as `local`. To link all of a recipe's
-assets instead of acquiring them, use `tools-link` with a previous project, the
+assets instead of acquiring them, use `tools link` with a previous project, the
 installed content directory, or explicit assets. Grouped weights must retain the
 recipe's relative layout under one directory; use a local-directory recipe such
 as `scorer-local` for a different layout.
@@ -600,7 +605,7 @@ License-gated recipes require the user's explicit `--accept-license`.
 Source builds additionally require `--allow-build`. Outside an existing Slurm
 allocation, Bindocracy requests a CPU allocation and waits for its result. The
 environment and installation storage must be visible on compute nodes. An
-explicitly selected non-Slurm build host can use `tools-install --allow-build
+explicitly selected non-Slurm build host can use `tools install --allow-build
 --local-build`; this is not a local campaign executor.
 `--builder singularity|apptainer` selects the builder and `--fakeroot` explicitly
 requests its supported unprivileged build mode. Bindocracy does not run `sudo`
@@ -630,8 +635,8 @@ project instead; `--root` explicitly selects another writable library.
 Replacing a project's registered tool requires explicit approval. In the TUI,
 select the replacement option, check the new installation, and review the old
 and proposed settings before confirming. For scripts, use
-`tools-install RECIPE --replace-registration` or
-`tools-link RECIPE --directory DIRECTORY --replace-registration`.
+`tools install RECIPE --replace-registration` or
+`tools link RECIPE --directory DIRECTORY --replace-registration`.
 This changes future project defaults only: old assets and frozen run inputs are
 not deleted or rewritten. Existing campaigns retain their captured settings.
 
@@ -651,7 +656,7 @@ Never substitute guessed URLs or hashes.
 
 ### Recipe contract for users and agents
 
-`tools-catalog --schema` is the authoritative versioned JSON Schema. A recipe has
+`tools catalog --schema` is the authoritative versioned JSON Schema. A recipe has
 `schema_version: 1`, an `id`, `version`, registered `tool`, description, license,
 assets, bindings and optional runtime settings.
 
@@ -839,27 +844,26 @@ defaults → campaign tool settings → explicit CLI options. Worker `--account`
 
 ```bash
 bindocracy launch-check rfd4_proteina
-bindocracy run rfd4_proteina
+bindocracy launch-run rfd4_proteina
 # Or launch every generation configuration under shared campaign limits:
 bindocracy generate-all
-# Existing spelling remains supported: bindocracy run --all
 bindocracy status
 bindocracy status --tool rfd4_proteina --config rfd4_proteina
 ```
 
 `launch-check` validates generated native inputs and resource requests without
 submitting. It does not certify scheduler access or model execution.
-`run` uses the inherited CPU controller partition for a small planning allocation,
-then displays the workload and asks before submitting target jobs. Within an
-existing allocation it prepares locally. With one configuration, plain `run`
-selects it; with several, it asks which to use. No SHA copying is needed.
+`launch-run NAME` uses the inherited CPU controller partition for a small planning
+allocation, then displays the workload and asks before submitting target jobs.
+Within an existing allocation it prepares locally. No SHA copying is needed.
+This is the advanced single-stage interface, not the authored `run NAME` workflow.
 
 Each invocation prepares a **new** run, even for the same configuration. Declining
 submission leaves that run `WAITING`: prepared, **not queued in Slurm**. Status
-rather than repeating `run` is the way to inspect an existing execution.
+rather than repeating `launch-run` is the way to inspect an existing execution.
 Campaign-wide concurrency/GPU admission refuses another submission while capacity
 is occupied or uncertain. Prepared standalone runs are not automatically queued
-for later. `generate-all` (also `run --all`) creates a persistent generation
+for later. `generate-all` creates a persistent generation
 pipeline: independent generator configurations can run together, including every
 job requested by their `settings.sampling.jobs`. When capacity is occupied,
 the batch waits and admits the remaining configurations automatically. It survives
@@ -923,7 +927,7 @@ editable settings. The smoke protocol explicitly disables target MSA and saves
 predicted structures. It is a small integration test, not a validated binding
 criterion or a production scoring recommendation.
 
-Configure the required scorer assets through project setup or `tools-link`
+Configure the required scorer assets through project setup or `tools link`
 before planning. Structural scoring drivers ship in the wheel; no source checkout
 or manual `driver.script` path is required for a built-in preset.
 

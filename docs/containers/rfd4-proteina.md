@@ -73,7 +73,7 @@ inference. `settings.sampling.jobs` and campaign-wide concurrency control indepe
 `compile_lengths: null` avoids compiling unused buckets for a small run.
 
 ```bash
-bindocracy tools-describe rfd4_proteina
+bindocracy tools describe rfd4_proteina
 bindocracy launch-check rfd4_proteina
 ```
 
@@ -94,12 +94,12 @@ walltimes and optional worker QoS to your site's actual limits. Do not apply wor
 QoS to the CPU controller.
 
 ```bash
-bindocracy run
+bindocracy launch-run rfd4_proteina
 ```
 
 Review account, partitions, GPU request and concurrency before approving. This
 prepares on the inherited CPU partition and submits target jobs only after approval.
-Repeating `run` creates a new execution; use status to inspect an existing one:
+Repeating this native `launch-run` creates a new execution; use status to inspect an existing one:
 
 ```bash
 bindocracy status --tool rfd4_proteina

@@ -40,8 +40,8 @@ class CampaignDocument(ConfigModel):
     name: str
     target: TargetConfig
     project_config: Path
-    site: Site
-    cluster: ClusterConfig
+    site: Site | None = None
+    cluster: ClusterConfig | None = None
     resources: CPUResourceConfig
     tools: dict[str, dict] = Field(default_factory=dict)
 
@@ -63,10 +63,19 @@ class CampaignDocument(ConfigModel):
 
     @field_validator("site")
     @classmethod
-    def cpu_controller(cls, value: Site) -> Site:
-        if value.controller.gpus != 0:
+    def cpu_controller(cls, value: Site | None) -> Site | None:
+        if value is not None and value.controller.gpus != 0:
             raise ValueError("The campaign controller must request zero GPUs; configure worker GPUs separately.")
         return value
+
+    def require_execution(self) -> None:
+        if self.cluster is None or self.site is None:
+            raise ValueError(
+                "Configure cluster and site in campaign.yaml or your user configuration before creating "
+                "or executing runs: cluster.account, cluster.default_partition and site.controller "
+                "must name real Slurm resources. Empty campaign creation and results inspection "
+                "do not need scheduler settings."
+            )
 
 
 class LaunchConfig(ConfigModel):

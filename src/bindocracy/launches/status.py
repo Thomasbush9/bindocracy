@@ -239,6 +239,49 @@ def _pipelines(root: Path, filters: dict, scheduler, executions: dict) -> list[d
     return rows
 
 
+def _authored(root: Path, filters: dict, scheduler, executions: dict, pipelines: list[dict]) -> list[dict]:
+    from bindocracy.launches.runs import RunDocument, _completion_state
+    from bindocracy.pipelines.execution import pipeline_status
+
+    # Filtered pipeline rows omit stages and cannot establish whole-run completion.
+    observations = {row["plan"]: row for row in pipelines} if filters["tool"] is None and filters["config"] is None else {}
+    campaign = None
+    rows = []
+    for path in sorted((root / "runs").glob("*/run.yaml")):
+        row = {"name": path.parent.name, "config": str(path), "campaign_directory": str(root),
+               "campaign": None, "target": None, "state": "UNKNOWN", "plan": None}
+        try:
+            if campaign is None:
+                campaign = _mapping(root / "campaign.yaml")
+            row.update(campaign=campaign["name"], target=campaign["target"]["name"])
+            document = RunDocument.model_validate(_mapping(path))
+            if document.name != path.parent.name:
+                raise ValueError("Authored run name differs from its directory")
+            if any(filters[key] is not None and row[key] != filters[key] for key in ("campaign", "target")):
+                continue
+            if filters["config"] not in (None, document.name):
+                continue
+            if filters["tool"] is not None and not any(
+                _mapping(path.parent / filename).get("tool") == filters["tool"]
+                for filename in (*document.generators.values(), *document.scorers.values())
+            ):
+                continue
+            row.update(enabled=document.enabled, state="EDITABLE" if document.enabled else "DISABLED")
+            receipt = path.parent / "execution.json"
+            if receipt.exists():
+                saved = json.loads(receipt.read_text())
+                row["plan"] = saved["plan"]
+                observed = observations.get(saved["plan"])
+                if observed is None:
+                    observed = pipeline_status(Path(saved["plan"]), scheduler=scheduler, executions=executions)
+                row["state"] = _completion_state(root, observed)
+                row["stages"] = observed["stages"]
+        except (OSError, ValueError, KeyError, TypeError, control.CampaignError) as error:
+            row.update(state="UNKNOWN", error=str(error))
+        rows.append(row)
+    return rows
+
+
 def status_report(directory: Path, *, campaign: str | None = None, target: str | None = None,
                   tool: str | None = None, config: str | None = None, scheduler=None,
                   include_pipelines: bool = True) -> dict:
@@ -248,13 +291,17 @@ def status_report(directory: Path, *, campaign: str | None = None, target: str |
     filters = {"campaign": campaign, "target": target, "tool": tool, "config": config}
     rows = []
     pipelines = []
+    authored = []
     for root in roots:
         if not (root / "campaign.yaml").is_file():
             errors.append(f"Registered campaign is unavailable: {root}")
             continue
         try:
             runs = root / "runs"
-            manifests = sorted(path / "manifest.json" for path in runs.iterdir() if path.is_dir()) if runs.exists() else []
+            manifests = sorted(
+                path / "manifest.json" for path in runs.iterdir()
+                if path.is_dir() and not (path / "run.yaml").is_file()
+            ) if runs.exists() else []
             executions = {}
             for path in manifests:
                 row = _run(path, root, scheduler)
@@ -264,12 +311,14 @@ def status_report(directory: Path, *, campaign: str | None = None, target: str |
                 if all(value is None or row[key] in (None, value) for key, value in filters.items()):
                     rows.append(row)
             if include_pipelines:
-                pipelines.extend(_pipelines(root, filters, scheduler, executions))
+                observed = _pipelines(root, filters, scheduler, executions)
+                pipelines.extend(observed)
+                authored.extend(_authored(root, filters, scheduler, executions, observed))
         except OSError as error:
             errors.append(f"Cannot inspect campaign {root}: {error}")
     rows.sort(key=lambda row: tuple(row.get(key) or "" for key in ("target", "campaign", "run_id", "manifest")))
     return {"schema_version": 1, "directory": str(directory), "filters": filters,
-            "runs": rows, "pipelines": pipelines, "errors": errors}
+            "runs": rows, "authored_runs": authored, "pipelines": pipelines, "errors": errors}
 
 
 def render_status(report: dict) -> str:
@@ -284,6 +333,15 @@ def render_status(report: dict) -> str:
     for row in report["runs"]:
         groups.setdefault((row.get("target"), row.get("campaign"), row["campaign_directory"]), []).append(row)
     lines = []
+    for run in report.get("authored_runs", []):
+        lines.append(style(
+            f"Run {run['name']}: {run['state']} "
+            f"(Target: {run.get('target') or '?'} / Campaign: {run.get('campaign') or '?'})",
+            bold=True,
+        ))
+        lines.append(f"  Config: {run['config']}")
+        if run.get("error"):
+            lines.append(f"  {run['error']}")
     headers = ("TOOL", "CONFIG", "RUN", "STAGE", "JOB STATE", "SLURM ID", "GPUs", "ELAPSED")
     for (target, campaign, directory), rows in groups.items():
         if lines:
@@ -353,7 +411,7 @@ def render_status(report: dict) -> str:
                 lines.append(f"  Controller {job['id'] or 'unconfirmed'}: {job['state']} (CPU orchestration)")
         if pipeline.get("error"):
             lines.append(f"  {pipeline['error']}")
-    if not groups and not report.get("pipelines"):
+    if not groups and not report.get("pipelines") and not report.get("authored_runs"):
         lines.append("No recorded runs match the filters.")
     lines.extend(style(f"Error: {error}", fg="yellow") for error in report.get("errors", []))
     return "\n".join(lines)

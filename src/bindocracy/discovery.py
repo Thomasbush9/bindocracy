@@ -21,13 +21,12 @@ from bindocracy.filters.config import FilterConfig
 from bindocracy.functions.run import FunctionRunConfig
 from bindocracy.kits.models import KIT_MANIFEST_ADAPTER
 from bindocracy.kits.resolve import KitLock
+from bindocracy.onboarding.inventory import inventory_report, render_inventory
 from bindocracy.onboarding.project import Project
-from bindocracy.onboarding.templates import generator_tools
-from bindocracy.provisioning.catalog import catalog_report, render_catalog
 from bindocracy.ranking.models import RankingPolicy
 from bindocracy.runs.index import WorkflowIndex
 from bindocracy.store.query import DesignQuery
-from bindocracy.tools import load_configs, plugin_for, registered_tools
+from bindocracy.tools import load_configs, plugin_for
 
 
 class SchemaKind(str, Enum):
@@ -66,8 +65,6 @@ _SCHEMAS = {
 
 
 def register(app: typer.Typer, config_app: typer.Typer) -> None:
-    app.command("tools-list")(list_tools)
-    app.command("tools-describe")(describe_tool)
     config_app.command("schema")(config_schema)
     config_app.command("check")(check_config)
 
@@ -79,28 +76,13 @@ _LEGACY_IMAGES = {"rfdiffusion": "rfd.sif"}
 def list_tools(
     project: Annotated[Path | None, typer.Option(help="Project directory or config; otherwise discover from here.")] = None,
 ) -> None:
-    """Show registered plugins, generator templates and configured installation paths."""
-    names = registered_tools()
+    """Show configured, filesystem-validated tools; use tools catalog for discovery."""
     try:
-        report = catalog_report(project)
-        generators = generator_tools()
-        installations = {
-            row["id"]: {
-                "configured": row["configured"],
-                "paths_valid": row["paths_valid"],
-                "issues": row["issues"],
-                "generator_template": row["id"] in generators,
-            }
-            for row in report["tools"]
-        }
+        report = inventory_report(project)
     except (ValueError, OSError, KeyError) as error:
-        fail(error, code="project_error")
-    legacy = {name: image for name, image in _LEGACY_IMAGES.items() if name not in names}
-    text = render_catalog(report)
-    if legacy:
-        text += "\nHistorical images without a registered plugin: " + ", ".join(legacy)
-    emit({"tools": names, "legacy_images": legacy, "project": report["project"],
-          "installations": installations}, text=text)
+        fail(f"{error}\nInspect configured entries with bindocracy tools validate.",
+             code="project_error")
+    emit(report, text=render_inventory(report))
 
 
 def describe_tool(tool: str) -> None:
@@ -184,7 +166,7 @@ def _describe_text(tool: str, schema: dict) -> str:
         "  bindocracy run NAME",
         "",
         f"Full schema:  bindocracy config schema --tool {tool}",
-        f"Agent output: bindocracy --json tools-describe {tool}",
+        f"Agent output: bindocracy --json tools describe {tool}",
     ]
     return "\n".join(lines)
 

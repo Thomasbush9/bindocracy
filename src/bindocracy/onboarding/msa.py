@@ -1,4 +1,4 @@
-"""Project-local configuration and explicit, reusable target MSA preparation."""
+"""User or project configuration and explicit, reusable target MSA preparation."""
 from __future__ import annotations
 
 import fcntl
@@ -13,6 +13,7 @@ import yaml
 
 from bindocracy.cli_output import _MACHINE, emit, fail, human_style
 from bindocracy.config.models import ClusterConfig, ResourceConfig
+from bindocracy.onboarding.environment import initialize, user_config_path
 from bindocracy.onboarding.project import load_project, setup
 from bindocracy.onboarding.targets import _manifest, load_target
 from bindocracy.runs.msa import (
@@ -40,7 +41,7 @@ def msa_setup(
     memory_gb: Annotated[int | None, typer.Option(min=1)] = None,
     walltime: Annotated[str | None, typer.Option()] = None,
 ) -> None:
-    """Link existing MSA assets and save reusable project defaults; no jobs submitted."""
+    """Link existing MSA assets and save reusable defaults; no jobs submitted."""
     try:
         settings, path = load_project(project, validate_installation=False)
         data = settings.msa.model_dump(mode="json") if settings.msa is not None else {}
@@ -56,7 +57,14 @@ def msa_setup(
             ("cpus", cpus), ("memory_gb", memory_gb), ("walltime", walltime)) if value is not None}}
         config = MsaConfig.model_validate(data)
         validate_msa_installation(config)
-        setup(config=path, overrides={"msa": config.model_dump(mode="json")})
+        overrides = {"msa": config.model_dump(mode="json")}
+        if path.resolve() == user_config_path().resolve():
+            initialize(config=path, overrides=overrides)
+        else:
+            from bindocracy.provisioning.install import _lock
+
+            with _lock(path.parent, ".tools-install.lock", wait=True):
+                setup(config=path, overrides=overrides)
     except (OSError, ValueError, yaml.YAMLError) as error:
         fail(error, code="msa_setup_error")
     emit({"project": path, "msa": config, "jobs_submitted": False}, text=(
@@ -109,8 +117,12 @@ def prepare_project_msa(
         key: value for key, value in (("cpus", cpus), ("memory_gb", memory_gb), ("walltime", walltime))
         if value is not None}})
     config = settings.msa.model_copy(update={"resources": resources})
-    cluster = ClusterConfig.model_validate({**settings.cluster.model_dump(), **{
-        key: value for key, value in (("account", account), ("default_partition", partition)) if value is not None}})
+    if settings.cluster is None and (account is None or partition is None):
+        raise ValueError("Configure cluster in your user settings or supply --account and --partition before preparing an MSA search")
+    cluster = ClusterConfig.model_validate({
+        **(settings.cluster.model_dump() if settings.cluster is not None else {"executor": "slurm"}),
+        **{key: value for key, value in (("account", account), ("default_partition", partition)) if value is not None},
+    })
     manifest = _manifest(settings, name)
     original = manifest.read_bytes()
     if manifest.is_symlink():

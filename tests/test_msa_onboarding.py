@@ -44,6 +44,68 @@ def configure(project, preparation, *args):
                      "--chain", "A", "--non-interactive"))
 
 
+def test_msa_setup_waits_for_registration_and_preserves_new_tool(project, msa_preparation, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from threading import Event
+
+    from bindocracy.onboarding.project import setup
+    from bindocracy.provisioning import install
+
+    config = msa_preparation[1]
+    attempted = Event()
+    lock = install._lock
+
+    @contextmanager
+    def observed_lock(*args, **kwargs):
+        attempted.set()
+        with lock(*args, **kwargs):
+            yield
+
+    monkeypatch.setattr(install, "_lock", observed_lock)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with lock(project, ".tools-install.lock"):
+            pending = pool.submit(
+                invoke, "msa-setup", "--project", project, "--container", config.container,
+                "--database", config.database, "--cache", config.cache,
+            )
+            assert attempted.wait(3), "MSA setup did not coordinate with the active registration"
+            assert not pending.done()
+            setup(config=project / "bindocracy.yaml", overrides={
+                "tools.boltzgen.runtime.container": str(config.container),
+            })
+        result_of(pending.result(timeout=5))
+    saved, _ = load_project(project)
+    assert saved.msa == config
+    assert saved.tools["boltzgen"]["runtime"]["container"] == str(config.container)
+
+
+def test_user_msa_configuration_persists_without_scheduler(tmp_path, monkeypatch, msa_preparation):
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("BINDOCRACY_CONFIG", raising=False)
+    monkeypatch.delenv("BINDOCRACY_CACHE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    result_of(invoke("tools", "init", "--cache", tmp_path / "tool-cache"))
+    target, config, _, submitted, _ = msa_preparation
+    result_of(invoke("msa-setup", "--container", config.container,
+                     "--database", config.database, "--cache", config.cache))
+    settings, path = load_project(validate_installation=False)
+    assert path == home / ".bindocracy/config.yaml"
+    assert settings.msa == config
+    assert settings.cluster is None and settings.site is None
+    assert not (path.parent / "bindocracy.yaml").exists()
+    result_of(invoke("target-add", "target", "--directory", target.sequence_fasta.parent,
+                     "--fasta", target.sequence_fasta, "--chain", "A", "--non-interactive"))
+    missing = invoke("target-msa", "target", "--dry-run")
+    assert missing.exit_code != 0 and "--account and --partition" in missing.output
+    planned = result_of(invoke("target-msa", "target", "--dry-run",
+                              "--account", "explicit-account", "--partition", "explicit-gpu"))
+    assert planned["cluster"]["account"] == "explicit-account"
+    assert planned["cluster"]["default_partition"] == "explicit-gpu"
+    assert submitted == []
+
+
 def test_fresh_setup_prepare_reuse_and_campaign_inheritance(project, msa_preparation):
     configure(project, msa_preparation)
     settings, _ = load_project(project)

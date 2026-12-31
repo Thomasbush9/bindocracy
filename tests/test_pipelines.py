@@ -140,7 +140,7 @@ def test_editable_configs_preserve_scorers_and_never_submit_before_approval(camp
     plan = result_of(invoke("pipeline-plan", "screen", "--directory", campaign))
     assert plan["launches"]["sequence"]["resources"]["memory_gb"] == 3
     assert scorer.read_bytes() == before
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
     status = result_of(invoke("pipeline-status", "screen", "--directory", campaign))
     assert status["state"] == "WAITING" and status["attempts"] == []
     refused = invoke("pipeline-run", "screen", "--directory", campaign, input="y\n")
@@ -168,7 +168,7 @@ def test_approval_binds_config_and_script_bytes(campaign, tmp_path, kind):
         Path(snapshot).write_text("changed archived script\n")
     with pytest.raises(ValueError, match="drift"):
         submit_pipeline(path, plan["digest"], scheduler=scheduler.transport)
-    assert not scheduler.jobs and not (campaign / "runs").exists()
+    assert not scheduler.jobs and not list((campaign / "runs").iterdir())
 
 
 @pytest.mark.parametrize("problem", ["alias", "deadline", "gpu", "cycle"])
@@ -184,7 +184,7 @@ def test_invalid_pipeline_cannot_request_even_controller_resources(campaign, tmp
         change(pipeline_path(campaign), lambda document: document["stages"][1].update(source="objective"))
     with pytest.raises(ValueError):
         plan_pipeline(campaign, "screen")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_controller_submission_reconciles_lost_reply_and_never_duplicates(campaign, tmp_path):
@@ -636,7 +636,7 @@ def test_structure_dependencies_reject_unusable_predictions_before_generation(ca
     change(pipeline_path(campaign), dependencies)
     with pytest.raises(ValueError, match="hotspots" if invalid == "no-hotspots" else "complex predictions"):
         plan_pipeline(campaign, "screen")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_epitope_requires_explicit_structure_dependency_before_generation(campaign, tmp_path):
@@ -650,4 +650,4 @@ def test_epitope_requires_explicit_structure_dependency_before_generation(campai
     change(pipeline_path(campaign), lambda document: document["stages"][1].update(launch="geometry"))
     with pytest.raises(ValueError, match="structures_from"):
         plan_pipeline(campaign, "screen")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())

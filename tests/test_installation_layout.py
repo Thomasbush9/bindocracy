@@ -138,14 +138,14 @@ def test_link_replacement_preserves_science_other_tools_and_old_assets(project, 
     second_image.write_bytes(SIF + b"second")
     recipe_file = tmp_path / "recipe.yaml"
     recipe_file.write_text(yaml.safe_dump(recipe_data))
-    first = invoke("tools-link", recipe_file, "--project", project, "--asset", f"image={first_image}")
+    first = invoke("tools", "link", recipe_file, "--project", project, "--asset", f"image={first_image}")
     assert first.exit_code == 0, first.output
     original = yaml.safe_load(project.read_text())
     original["tools"]["boltzgen"]["sampling"] = {"num_designs": 7}
     original["tools"]["chai1"] = {"runtime": {"container": str(first_image), "scratch": "/tmp/chai-fixture"}}
     project.write_text(yaml.safe_dump(original))
     before = project.read_bytes()
-    args = ["tools-link", recipe_file, "--project", project, "--asset", f"image={second_image}"]
+    args = ["tools", "link", recipe_file, "--project", project, "--asset", f"image={second_image}"]
     refused = invoke(*args)
     assert refused.exit_code != 0 and "--replace-registration" in refused.output
     assert project.read_bytes() == before
@@ -167,12 +167,12 @@ def test_download_replaces_only_registration_with_explicit_flag(project, recipe_
     image.write_bytes(SIF)
     recipe_file = tmp_path / "recipe.yaml"
     recipe_file.write_text(yaml.safe_dump(recipe_data))
-    linked = invoke("tools-link", recipe_file, "--project", project, "--asset", f"image={image}")
+    linked = invoke("tools", "link", recipe_file, "--project", project, "--asset", f"image={image}")
     assert linked.exit_code == 0, linked.output
     calls = mock_download(monkeypatch)
-    refused = invoke("tools-install", recipe_file, "--project", project)
+    refused = invoke("tools", "install", recipe_file, "--project", project)
     assert refused.exit_code != 0 and not calls
-    installed = invoke("tools-install", recipe_file, "--project", project, "--replace-registration")
+    installed = invoke("tools", "install", recipe_file, "--project", project, "--replace-registration")
     assert installed.exit_code == 0, installed.output
     result = json.loads(installed.stdout)["result"]
     assert Path(result["assets"]["image"]).read_bytes() == SIF

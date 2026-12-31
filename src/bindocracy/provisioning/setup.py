@@ -307,7 +307,7 @@ def setup_tools(project_path: Path, *, links: list[str] | None = None,
                     if interactive:
                         Console(markup=False).print(f"Registered {recipe.tool}: paths validated; GPU execution not tested.",
                                                     style="green")
-                        typer.echo(f"Optional: bindocracy tools-test {recipe.tool} (preview; --approve submits).")
+                        typer.echo(f"Optional: bindocracy tools test {recipe.tool} (preview; --approve submits).")
                     break
             except typer.Abort:
                 typer.echo("Cancelled; no further tools registered.")

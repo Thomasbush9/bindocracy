@@ -1,0 +1,210 @@
+# Library-first walkthrough
+
+This guide describes the `feature/library-first-api` branch, not the previously published alpha wheel. The implementation and acceptance checklist are in [the API plan](library-first-api.md). Agent orchestration is deliberately not part of this walkthrough.
+
+For a worked example with observed outputs, follow the [netscratch tools tutorial](netscratch-tools-tutorial.md), derived from an actual initialization and linking attempt.
+
+## 1. Install once
+
+From this branch's checkout, install into a new Python environment:
+
+```bash
+uv venv --python 3.12 bindocracy-env
+uv pip install --python bindocracy-env/bin/python .
+source bindocracy-env/bin/activate
+bindocracy version
+```
+
+A release wheel can replace `.` when this branch is packaged. Do not install an older wheel or assume these new commands are already on PyPI. The installed CLI does not need the source checkout for its drivers or templates.
+
+If the uv cache and environment are on different filesystems, add `--link-mode copy` to the install command. Let installation finish before using the CLI; repair an interrupted installation with `uv pip install --reinstall --link-mode copy --python bindocracy-env/bin/python .`.
+
+## 2. Select user storage and tools
+
+```bash
+bindocracy tools --tui
+```
+
+Start in **General configuration**: choose the shared asset cache and **Save settings**. The config location is shown, and optional scheduler defaults are grouped separately. Open **Tools** to manage installations; return to General configuration whenever you need to change the defaults. Changing the cache does not move existing assets or modify campaigns. If `BINDOCRACY_CACHE` is set, its override is shown and the cache field is read-only.
+
+To install several tools, review each tool's recipe and settings, then choose **Add reviewed tool to queue**. For model weights, open **Select multiple models**, select the models, and choose **Review selected models**; approve each model's terms before adding it. Nothing starts until you open **Queue** and choose **Start queue / apply limit**. Set the maximum concurrent jobs there; you can keep browsing while they run. Select a queue row for its settings, logs or error, or cancel individual/all jobs. Quitting stops queued/running jobs; completed assets remain.
+
+The queue shows estimated download bytes and cache-filesystem free space. Unknown image/build/extraction sizes stay explicitly unknown; overlapping model bundles may show only a lower bound. Free space is not a user-quota or peak-storage guarantee.
+
+For scripts, the equivalent initialization is `bindocracy tools init --cache /path/to/shared-or-private/cache`. `bindocracy tools list` shows only configured tools whose required files validate, including configured MSA assets. Invalid entries are reported separately. A valid scorer runtime does not mean every model or weight bundle is installed. Use `bindocracy tools catalog` to discover all supported tools.
+
+Configuration lives at `$HOME/.bindocracy/config.yaml`; installations are independent of campaigns. `BINDOCRACY_CONFIG` selects a different user config. `BINDOCRACY_CACHE` overrides the asset-cache location without changing registered external paths. A shared cache is storage, not a shared user identity: other users' configuration and campaigns must not be modified.
+
+Choose **one** acquisition route:
+
+```bash
+# Reuse registered tools from an existing Bindocracy directory, without copying assets.
+bindocracy tools link /path/to/previous-bindocracy-directory
+
+# Or inspect a supported recipe, then install it into the selected cache.
+bindocracy tools catalog boltzgen-source --definition
+bindocracy tools install boltzgen-source --allow-build --fakeroot
+```
+
+The source cache directory need not still exist when the registered assets are elsewhere; those asset paths must remain readable.
+
+Individual installations can also be linked using their recipe, for example:
+
+```bash
+bindocracy tools link scorer-local --directory /path/to/scorer --accept-license
+bindocracy tools list
+bindocracy tools validate
+```
+
+Recipe linking also accepts an existing user environment directory (`config.yaml` or `.bindocracy/config.yaml`), a legacy project (`bindocracy.yaml`), or its exact YAML path via `--directory`. When several configurations coexist, pass the exact YAML rather than relying on an arbitrary choice.
+
+Only pass `--accept-license` after reviewing the recipe's license. Builds require a supported container builder and the appropriate site permissions. `tools validate` checks assets, not scientific execution or GPU compatibility. It is an optional diagnostic; do not put it before every run.
+
+`bindocracy tools` opens a terminal menu; `bindocracy tools --tui` opens the full-screen manager. Subcommands and `--config` inputs work without terminal prompts. Put `--json` before the command for machine-readable results and errors.
+
+### Scheduler defaults
+
+Listing/linking tools, importing a target and creating an empty campaign need no Slurm configuration. Before remote builds or model execution, supply real scheduler settings in the user config. They become defaults for new campaigns:
+
+```yaml
+cluster:
+  executor: slurm
+  account: YOUR_ACCOUNT
+  default_partition: YOUR_GPU_PARTITION
+site:
+  controller:
+    account: YOUR_ACCOUNT
+    partition: YOUR_CPU_PARTITION
+    cpus: 1
+    memory_gb: 2
+    walltime: '01:00:00'
+    gpus: 0
+  max_workers: 2
+  max_total_gpus: 2
+resources:
+  gpus: 1
+  cpus: 8
+  memory_gb: 64
+  walltime: '01:00:00'
+```
+
+These are field examples, not approved resource requests. Replace the account/partition names and choose your site's limits. For noninteractive initialization, put the settings in `environment.yaml` and use `bindocracy tools init --config environment.yaml --cache PATH`. A controller uses CPUs; workers use the GPUs in each tool's configuration. Configured installation paths must be accessible from compute nodes.
+
+## 3. Register or create a monomer target
+
+Import prepared files:
+
+```bash
+bindocracy target-add monomer --directory /path/to/target-files --chain A
+```
+
+The directory must contain actual target inputs, not renamed placeholders. FASTA can be derived from a supplied structure. Imports currently require a standard amino-acid chain; chemically capped or nonstandard-residue structures need a suitable prepared protein target. Use `target-add --help` to select explicit files when multiple candidates exist.
+
+Alternatively, generate a target using installed MSA software/databases and an installed MSA-capable scorer backend. First configure the existing MSA assets once for your user environment:
+
+```bash
+bindocracy msa-setup --container /shared/images/msa.sif \
+  --database /shared/mmseq2_db --cache /shared/msa-cache
+```
+
+The database and alignment-cache directories must already exist. The image must provide GPU-capable `colabfold_search`, and the database must contain prepared UniRef/environmental components. Bindocracy does not download these databases or call a public MSA server. **MSA setup** in `tools --tui` configures the same settings. See [MSA asset requirements](install-slurm.md#optional-generate-or-reuse-the-target-msa) for database prefixes and resource options.
+
+Then save `target.yaml`:
+
+```yaml
+sequence: MKKLAVALAVALAGALA
+output: ./monomer
+predictor:
+  name: boltz2
+  recycling_steps: 3
+  sampling_steps: 25
+  num_samples: 1
+  seed: 42
+  use_target_msa: true
+resources:
+  gpus: 1
+  cpus: 8
+  memory_gb: 64
+  walltime: '01:00:00'
+```
+
+The sequence is an input-format example, not a scientifically qualified target. Replace it with your monomer, or use `fasta: PATH` instead. Runtime, MSA and scheduler settings inherit from your user configuration; choose predictor settings supported by the installed backend.
+
+```bash
+bindocracy create-target monomer --config target.yaml --wait
+# Interactive alternative: bindocracy create-target monomer --tui --wait
+```
+
+Without `--wait`, repeat the same command to resume the recorded job state. It does not manufacture an alignment or structure when prerequisites are missing. Successful creation publishes matching `.fasta`, `.a3m`, `.pdb`, `.cif`, `.yaml` files and a creation receipt, then registers the target in the selected user environment. An entirely standalone configuration can instead publish files for subsequent `target-add`.
+
+## 4. Create the campaign
+
+```bash
+bindocracy new-campaign campaign --target monomer
+cd campaign
+bindocracy results
+```
+
+Creation immediately initializes `campaign.yaml`, `campaign.duckdb` and `runs/`. The empty database is valid. The campaign has one target; importing another target means creating another campaign. A YAML input can select the target and override defaults: `bindocracy new-campaign campaign --config campaign-input.yaml` with `target: monomer`.
+
+## 5. Author a run
+
+```bash
+bindocracy new-run screen --generator boltzgen --scorer sequence --binder-length 80
+# Or choose installed tools in the terminal:
+# bindocracy new-run screen --tui
+```
+
+`sequence` computes CPU sequence metrics using a bundled function; it needs no separate model weights. It is not a binding-quality score. Use an existing campaign scorer name or a supported preset for other measurements.
+
+The equivalent configuration route is `bindocracy new-run screen --config run-input.yaml`:
+
+```yaml
+generators:
+  design:
+    tool: boltzgen
+    binder_length: 80
+scorers:
+  sequence: sequence
+orchestration:
+  concurrency: 2
+```
+
+Paths inside a referenced tool YAML resolve beside that YAML. The generated files contain the complete editable configuration, including inherited resources.
+
+Edit `runs/screen/run.yaml` and the per-tool YAML files beside it. The orchestration document lists at least one generator and one scorer. Each tool owns its settings and resources. Use `enabled: false` in `run.yaml` to skip a draft when dispatching all runs. Keep each stage's YAML separate, even when two stages use the same plugin.
+
+## 6. Run, inspect and revise
+
+```bash
+bindocracy run screen
+# Or dispatch all enabled drafts:
+bindocracy run all
+bindocracy status
+bindocracy results
+```
+
+The command handles native planning and submission internally. There is no manual SHA-copying or separate approval command in this path. Multiple runs share `campaign.yaml`'s worker/GPU ceilings; each tool still has its own job resources.
+
+Repeating a run command attaches to the existing execution rather than generating a duplicate. The authored name identifies the workflow; native generation/scoring attempts have their own database IDs, exposed with the stage results. Completion requires all relevant outputs to be parsed and committed. `DONE` is library-owned evidence, not a user-controlled skip flag.
+
+`status` shows unsubmitted named runs as `EDITABLE` or `DISABLED`, separately from native execution records. Disabling a draft prevents dispatch; it does not cancel jobs already submitted.
+
+Inspect the DuckDB data with your preferred read-only analysis tool, or use `results` and the existing selection commands. There is no mandated ranking metric. Fix invalid draft YAML and rerun the same command. Once submitted inputs have been frozen, create a new named run for a changed scientific protocol rather than mutating execution history.
+
+## 7. Score existing candidates
+
+```bash
+bindocracy add-scorer review --preset boltz2-smoke
+# Edit scorers/review/config.yaml if needed before execution.
+bindocracy score all --scorer review
+bindocracy results
+```
+
+Install or link the Boltz2 scorer runtime before using this example. `boltz2-smoke` is an explicit lightweight prediction protocol, not a binding recommendation. `add-scorer --config FILE` accepts an explicit scorer configuration; the command can also prompt in a terminal. Scoring requires a nonempty candidate database and evaluates missing measurements for the exact protocol/metric/replica, not merely a missing display name. It does not regenerate candidates. Repeating the command must not submit duplicate work or duplicate committed measurements.
+
+## What still counts as an error
+
+Malformed configuration, missing model assets, incompatible target inputs, unavailable scheduler accounts, exceeded budgets and ambiguous submission ownership are errors. Their diagnostics belong to the command that needs the information. Internal locks, content identities and ingestion transactions remain necessary even though users no longer copy hashes or run a checklist of validation commands.
+
+For advanced single-stage native commands, frozen plans and scheduler diagnostics, see the [Slurm reference](install-slurm.md). Those interfaces are not prerequisites for this workflow.

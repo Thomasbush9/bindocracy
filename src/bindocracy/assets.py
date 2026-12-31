@@ -23,17 +23,11 @@ Root = Annotated[Path | None, typer.Option("--root", envvar="BINDOCRACY_IMAGE_RO
 
 
 def register_assets(parent: typer.Typer) -> None:
-    from bindocracy.provisioning.cli import tools_catalog, tools_install, tools_link
-    from bindocracy.provisioning.gpu_test import tools_test
     from bindocracy.provisioning.weights import weights_install, weights_list
 
     parent.command("weights-list")(weights_list)
     parent.command("weights-install")(weights_install)
     parent.add_typer(app, name="assets")
-    parent.command("tools-catalog")(tools_catalog)
-    parent.command("tools-install")(tools_install)
-    parent.command("tools-link")(tools_link)
-    parent.command("tools-test")(tools_test)
 
 
 def _root(root: Path | None) -> Path:

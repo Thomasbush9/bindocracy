@@ -166,11 +166,13 @@ def test_filtering_preserves_scope_and_read_only_database(populated):
     assert invoke("results", "--directory", root, "--source-run", "missing").exit_code == 2
 
 
-def test_empty_campaign_is_helpful_without_creating_database(campaign):
+def test_empty_campaign_is_helpful_without_modifying_database(campaign):
+    database = campaign / "campaign.duckdb"
+    before = database.read_bytes()
     report = result_of(invoke("results", "--directory", campaign))
-    assert not report["database_exists"] and report["candidate_count"] == 0
+    assert report["database_exists"] and report["candidate_count"] == 0
     assert "No committed results" in render_results(report)
-    assert not (campaign / "campaign.duckdb").exists()
+    assert database.read_bytes() == before
 
 
 def test_nonfinite_values_are_not_successful_scores(populated):

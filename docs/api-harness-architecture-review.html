@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="An architectural review of Bindocracy's proposed shared scientific API and its interaction with the agent harness.">
+<title>The API is the boundary · Bindocracy architecture review</title>
+<style>
+:root{color-scheme:light dark;--page:#f7f7f2;--fg:#172d31;--muted:#435b5d;--border:#c5d1cd;--surface:#fff;--accent:#006754;--wash:#e7f1ec;--warning:#805017;--error:#a12b35;--success:#006754;--code:#eef2ef}
+@media(prefers-color-scheme:dark){:root{--page:#101c20;--fg:#edf4ed;--muted:#b5c7c9;--border:#405354;--surface:#17292c;--accent:#92e2c7;--wash:#1e3836;--warning:#f0c58a;--error:#ffb3b7;--success:#92e2c7;--code:#102124}}
+*{box-sizing:border-box}html{scroll-padding-top:2rem}body{margin:0;background:var(--page);color:var(--fg);font:16px/1.65 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:var(--accent);text-underline-offset:.2em;overflow-wrap:anywhere}a:hover{text-decoration-thickness:2px}a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--accent);outline-offset:4px}.skip{position:absolute;left:1rem;top:-6rem;padding:.7rem 1rem;background:var(--surface);z-index:10}.skip:focus{top:1rem}.layout{display:grid;grid-template-columns:218px minmax(0,1fr);gap:52px;max-width:1390px;margin:auto;padding:0 40px}.sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto;padding:40px 0 28px;border-right:1px solid var(--border)}.brand{font-size:1rem;font-weight:750;letter-spacing:-.025em}.brand span{display:block;font:11px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-top:4px}.sidebar nav{margin:32px 16px 30px 0}.sidebar nav a{display:flex;gap:12px;text-decoration:none;color:var(--muted);padding:9px 8px;border-radius:5px;font-size:13px;line-height:1.5}.sidebar nav a:hover{background:var(--wash);color:var(--fg)}.sidebar nav span{color:var(--accent);font:11px/1.8 ui-monospace,monospace;min-width:20px}.sidebar-note{font-size:12px;color:var(--muted);padding:20px 22px 0 0;border-top:1px solid var(--border)}main{min-width:0;max-width:1010px;padding:54px 0 60px}.eyebrow,.section-number,.label{font:11px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;text-transform:uppercase;letter-spacing:.13em;color:var(--accent)}.hero{padding-bottom:42px;border-bottom:1px solid var(--border)}.hero-top{display:flex;align-items:center;flex-wrap:wrap;gap:14px}.pill{border:1px solid var(--border);border-radius:100px;padding:4px 10px;font:11px/1.5 ui-monospace,monospace;color:var(--muted)}h1,h2,h3{line-height:1.16;text-wrap:balance;letter-spacing:-.035em}h1{font-size:clamp(2.5rem,5.3vw,4.5rem);font-weight:650;margin:24px 0;max-width:15ch}h1 em{font-family:Georgia,serif;font-weight:400;color:var(--accent)}.lead{font-size:1.2rem;line-height:1.6;max-width:66ch;color:var(--muted)}.hero .principle{font-size:1.05rem;margin-top:25px;max-width:72ch}.meta{display:flex;gap:20px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:28px}section{scroll-margin-top:28px;padding:42px 0;border-bottom:1px solid var(--border)}.section-heading{display:flex;gap:20px;align-items:baseline}.section-number{min-width:24px}h2{font-size:clamp(1.6rem,3vw,2.25rem);margin:0 0 19px}h3{font-size:1.1rem;margin:0 0 13px}p{margin:0 0 16px}p:last-child{margin-bottom:0}.intro{color:var(--muted);max-width:76ch;margin-bottom:24px}.two,.three{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.three{grid-template-columns:repeat(3,minmax(0,1fr))}.card{padding:24px;border:1px solid var(--border);border-radius:9px;background:var(--surface);min-width:0}.card .label{display:block;margin-bottom:12px}.card p,.card li{font-size:14px}.card ul{padding-left:18px;margin:12px 0 0}.callout{padding:19px 22px;margin:22px 0;border-left:3px solid var(--accent);background:var(--wash);border-radius:0 7px 7px 0}.callout p{font-size:14px}.callout.warning{border-left-color:var(--warning);background:var(--surface)}.small{font-size:13px;color:var(--muted)}.sources{font-size:12px;color:var(--muted);margin-top:18px}.sources a{margin-right:12px}.scroll{max-width:100%;overflow:auto;border:1px solid var(--border);border-radius:8px;margin:22px 0;background:var(--surface)}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;min-width:650px}th{font-weight:650;font-size:11px;text-transform:uppercase;letter-spacing:.055em;color:var(--muted);background:var(--wash)}th,td{vertical-align:top;padding:15px 17px;border-bottom:1px solid var(--border)}tr:last-child td{border-bottom:0}td:first-child{font-weight:600}td p{margin-bottom:8px}code{font: .88em/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;background:var(--code);border-radius:3px;padding:.1em .25em}pre{margin:0;padding:20px;overflow:auto;font-size:12px;line-height:1.65;background:var(--code);border-radius:6px;max-width:100%;tab-size:2}pre code{font:inherit;padding:0;background:none;white-space:pre;overflow-wrap:normal}.code-caption{font-size:11px;color:var(--muted);margin:14px 0 8px;text-transform:uppercase;letter-spacing:.06em}.diagram{padding:18px}.diagram svg{display:block;width:100%;min-width:660px;height:auto}.diagram svg text{font-family:system-ui,sans-serif;fill:var(--fg)}.diagram svg .dim{fill:var(--muted);font-size:12px}.diagram svg .node{fill:var(--surface);stroke:var(--border);stroke-width:1.5}.diagram svg .shared{fill:var(--wash);stroke:var(--accent);stroke-width:1.6}.diagram svg .arrow{fill:none;stroke:var(--accent);stroke-width:1.6}.steps{list-style:none;padding:0;margin:0;counter-reset:step}.steps li{position:relative;padding:0 0 23px 42px;counter-increment:step;font-size:14px}.steps li:before{content:counter(step,decimal-leading-zero);position:absolute;left:0;top:0;font:12px/1.8 ui-monospace,monospace;color:var(--accent)}.steps li:last-child{padding-bottom:0}.steps strong{display:block;font-size:15px;margin-bottom:4px}.steps p{color:var(--muted);margin:0}.transition{display:flex;align-items:center;justify-content:center;gap:16px;border-top:1px solid var(--border);border-bottom:1px solid var(--border);padding:18px;margin:22px 0;font-size:13px;flex-wrap:wrap}.transition .arrow{color:var(--accent)}details{border:1px solid var(--border);border-radius:8px;margin:14px 0;background:var(--surface);overflow:hidden}summary{cursor:pointer;padding:18px 22px;font-size:14px;font-weight:600}summary::marker{color:var(--accent)}.detail-body{padding:0 22px 22px;font-size:14px}.detail-body ul{padding-left:20px}details[open] summary{padding-bottom:14px}.decision{display:grid;grid-template-columns:46px minmax(0,1fr);gap:16px;padding:22px 0;border-top:1px solid var(--border)}.decision:first-of-type{border-top:0}.decision-id{font:12px/1.6 ui-monospace,monospace;color:var(--accent);padding-top:3px}.decision h3{margin-bottom:10px}.decision p{font-size:14px}.decision .tradeoff{color:var(--muted)}.checklist{list-style:none;padding:0;margin:20px 0}.checklist li{padding:13px 0 13px 26px;position:relative;border-bottom:1px solid var(--border);font-size:14px}.checklist li:before{content:"";position:absolute;left:0;top:19px;width:9px;height:9px;border:1px solid var(--accent)}.checklist li:last-child{border-bottom:0}footer{padding-top:28px;font-size:12px;color:var(--muted)}footer p{max-width:90ch}.wide-label{display:block;margin-bottom:12px}.nobreak{white-space:nowrap}
+@media(max-width:1100px){.layout{grid-template-columns:185px minmax(0,1fr);gap:30px;padding:0 26px}.three{grid-template-columns:1fr}.sidebar nav a{font-size:12px}.card{padding:20px}}
+@media(max-width:760px){.layout{display:block;padding:0 20px}.sidebar{position:static;height:auto;padding:22px 0 18px;border-right:0;border-bottom:1px solid var(--border)}.brand span{display:inline;margin-left:12px}.sidebar nav{display:flex;overflow:auto;gap:8px;margin:18px 0 0;padding-bottom:5px}.sidebar nav a{white-space:nowrap;padding:7px 9px;border:1px solid var(--border);flex-shrink:0}.sidebar-note{display:none}main{padding-top:30px}.hero{padding-bottom:30px}h1{font-size:2.9rem}.lead{font-size:1.05rem}.two{grid-template-columns:1fr}section{padding:32px 0}.section-heading{gap:12px}.card{padding:20px}.meta{gap:10px 18px}.decision{grid-template-columns:32px minmax(0,1fr);gap:10px}.diagram{padding:10px}th,td{padding:12px}pre{padding:16px}.detail-body{padding:0 16px 18px}summary{padding:16px}}
+@media print{:root{color-scheme:light;--page:#fff;--fg:#172d31;--muted:#435b5d;--border:#c5d1cd;--surface:#fff;--accent:#006754;--wash:#edf3ef;--code:#f3f4f2}.layout{display:block;padding:0}.sidebar,.skip{display:none}main{max-width:none;padding:0}h1{font-size:38pt}.hero{padding-bottom:20px}section{padding:24px 0;break-inside:auto}h2,h3,summary{break-after:avoid}.card,.decision,pre,tr{break-inside:avoid}.scroll{overflow:visible}table{min-width:0;font-size:10px}.diagram svg{min-width:0}.two{grid-template-columns:repeat(2,minmax(0,1fr))}details{overflow:visible}details::details-content{content-visibility:visible;display:block}details>.detail-body{display:block}a{text-decoration:none}footer{break-inside:avoid}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to review</a>
+<div class="layout">
+<aside class="sidebar">
+<div class="brand">Bindocracy<span>Architecture review / 01</span></div>
+<nav aria-label="Review contents">
+<a href="#position"><span>01</span>Review position</a>
+<a href="#boundary"><span>02</span>The shared boundary</a>
+<a href="#api"><span>03</span>API contract</a>
+<a href="#cycle"><span>04</span>One research cycle</a>
+<a href="#recovery"><span>05</span>Errors &amp; recovery</a>
+<a href="#configuration"><span>06</span>Configuration</a>
+<a href="#evidence"><span>07</span>Evidence &amp; analysis</a>
+<a href="#transport"><span>08</span>Harness transport</a>
+<a href="#decisions"><span>09</span>Decisions for review</a>
+<a href="#delivery"><span>10</span>First implementation</a>
+</nav>
+<div class="sidebar-note"><strong>Proposal, not implementation.</strong><p>Concrete API names, payloads and identifiers on this page are illustrative.</p><p><a href="library-harness-simplification-plan.md">Full implementation plan →</a></p></div>
+</aside>
+<main id="main">
+<header class="hero">
+<div class="hero-top"><span class="eyebrow">Library × agent harness</span><span class="pill">Draft for architectural review</span></div>
+<h1>The API is<br>the <em>boundary.</em></h1>
+<p class="lead">The model decides what to try. The library makes it run. The harness carries the conversation—not a second execution engine.</p>
+<p class="principle">Make <strong>edit → run → inspect → revise</strong> the ordinary interface for both humans and agents. Keep scientific freedom above the boundary; put resource admission, execution identity and recovery below it.</p>
+<div class="meta"><span>Focus: API contracts &amp; harness interaction</span><span>Static architectural review</span><a href="library-harness-simplification-plan.md">Implementation roadmap</a></div>
+</header>
+
+<section id="position">
+<div class="section-heading"><span class="section-number">01</span><h2>What this review recommends</h2></div>
+<p class="intro">The simplification should happen in the library first. A cleaner prompt around a fragmented API would leave humans with the same problem—and keep the harness responsible for too much.</p>
+<div class="two">
+<article class="card"><span class="label">Current boundary</span><h3>The agent operates a command protocol.</h3><p>Many native requests require a decision file, controller routing, command parsing, a library call and a new activation. Some execution paths already combine planning, submission and ingestion.</p><p>The issue is not that every run requires every step manually. It is that the public surface exposes too many internal distinctions and inconsistent failure boundaries.</p></article>
+<article class="card"><span class="label">Proposed boundary</span><h3>The agent uses scientific operations.</h3><p>Typed calls expose discovery, execution and evidence. CLI and harness invoke the same services. Inspection and repair happen inside an activation; long-running compute is monitored by code.</p><p>The native executor remains authoritative. This is a consolidation of existing capabilities, not a new scheduler, database or workflow framework.</p></article>
+</div>
+<div class="callout"><p><strong>Review criterion:</strong> can a human operate the library without an agent explaining it? Can the agent use that same API without learning journal layouts, approval-digest choreography or scheduler reconciliation?</p></div>
+<p class="sources">Current implementation: <a href="../src/bindocracy/agentic/research/actions.py">native action gateway</a><a href="../src/bindocracy/agentic/research/harness.py">activation protocol</a><a href="../src/bindocracy/pipelines/execution.py">existing pipeline executor</a></p>
+</section>
+
+<section id="boundary">
+<div class="section-heading"><span class="section-number">02</span><h2>One service layer. Two clients.</h2></div>
+<p class="intro">The CLI is not the API server. Both adapters call typed library services; only the agent adapter needs a model-tool transport. A network service is not required for the library itself.</p>
+<div class="scroll diagram" tabindex="0" aria-label="Architecture diagram; horizontally scrollable on narrow screens">
+<svg viewBox="0 0 880 375" role="img" aria-labelledby="architecture-title architecture-description">
+<title id="architecture-title">Human and model clients share the same native service boundary</title>
+<desc id="architecture-description">Human CLI and TUI call the service API directly. The agent harness calls it through a scoped tool adapter. The shared API accesses configuration, evidence and durable execution. Native execution returns events to the harness. Model inference accounting belongs to the harness; scientific accounting belongs to native execution.</desc>
+<defs><marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)"/></marker></defs>
+<rect class="node" x="20" y="20" width="240" height="66" rx="8"/><text x="140" y="47" text-anchor="middle" font-size="16">Human CLI / TUI</text><text class="dim" x="140" y="68" text-anchor="middle">Presentation + explicit user consent</text>
+<rect class="node" x="520" y="20" width="340" height="66" rx="8"/><text x="690" y="47" text-anchor="middle" font-size="16">Agent harness + scoped tool adapter</text><text class="dim" x="690" y="68" text-anchor="middle">Context · model turns · inference allowance</text>
+<path class="arrow" d="M140 86 V120 H320 V150" marker-end="url(#arrowhead)"/><path class="arrow" d="M640 86 V150" marker-end="url(#arrowhead)"/>
+<rect class="shared" x="180" y="150" width="520" height="66" rx="8"/><text x="440" y="177" text-anchor="middle" font-size="17" font-weight="600">Shared typed service API</text><text class="dim" x="440" y="198" text-anchor="middle">Same request semantics · structured outcomes · actor scope</text>
+<path class="arrow" d="M270 216 V248 H140 V278" marker-end="url(#arrowhead)"/><path class="arrow" d="M440 216 V278" marker-end="url(#arrowhead)"/><path class="arrow" d="M610 216 V248 H740 V278" marker-end="url(#arrowhead)"/>
+<rect class="node" x="20" y="278" width="240" height="76" rx="8"/><text x="140" y="307" text-anchor="middle" font-size="15">Configuration</text><text class="dim" x="140" y="330" text-anchor="middle">Drafts · schemas · resolved inputs</text>
+<rect class="node" x="320" y="278" width="240" height="76" rx="8"/><text x="440" y="307" text-anchor="middle" font-size="15">Evidence</text><text class="dim" x="440" y="330" text-anchor="middle">DuckDB · artifacts · provenance</text>
+<rect class="node" x="620" y="278" width="240" height="76" rx="8"/><text x="740" y="307" text-anchor="middle" font-size="15">Durable execution</text><text class="dim" x="740" y="330" text-anchor="middle">Policy · compute ledger · native engine</text>
+<path class="arrow" d="M860 312 H875 V108 H800 V86" marker-end="url(#arrowhead)"/><text class="dim" x="790" y="127" text-anchor="middle">Execution events</text>
+</svg>
+</div>
+<div class="scroll" tabindex="0" aria-label="Ownership matrix">
+<table><thead><tr><th>Owner</th><th>Owns</th><th>Must not own</th></tr></thead><tbody>
+<tr><td>Model</td><td>Hypotheses, tool choice, scientific settings, resource requests, metric interpretation and next experiment.</td><td>Increasing its grant, declaring a job complete, allocating execution IDs or inferring success from a scheduler ID.</td></tr>
+<tr><td>Harness</td><td>Model sessions, context, role permissions, tool delivery, bounded repair, inference accounting and public research history.</td><td>A second scientific scheduler, scientific compute ledger, metric store or configuration validator with divergent rules.</td></tr>
+<tr><td>Library</td><td>Configuration resolution, execution snapshots, scientific validation, admission, native ownership, ingestion and evidence queries.</td><td>Choosing the scientific hypothesis or requiring an LLM/reviewer to run a valid experiment.</td></tr>
+<tr><td>Operator</td><td>Registered target/installations, campaign identity, execution grant, model access and any explicit-review requirement.</td><td>Routine manual approval of every valid iteration when it is already inside a preauthorized grant.</td></tr>
+</tbody></table>
+</div>
+<p class="small">A tool allowlist or post-call integrity check is not an OS sandbox. The design assumes cooperative clients unless a separate process/filesystem isolation boundary is configured.</p>
+</section>
+
+<section id="api">
+<div class="section-heading"><span class="section-number">03</span><h2>A small, typed scientific API</h2></div>
+<p class="intro">Five capability groups, not one generic “execute anything” method. Typed request variants distinguish reads, persisted analysis and compute. The names below are proposed—not existing commands.</p>
+<div class="scroll" tabindex="0" aria-label="Proposed API operations">
+<table><thead><tr><th>Operation</th><th>Input and result</th><th>Side-effect boundary</th></tr></thead><tbody>
+<tr><td><code>describe</code></td><td>Tool/schema, experiment or campaign scope → schemas, effective configuration with origins, available assets and policy limits.</td><td>Read-only. No implicit GPU qualification, downloads or native-input rendering.</td></tr>
+<tr><td><code>run</code></td><td>Experiment reference; optional expected revision → accepted execution receipt, known capacity wait, or actionable rejection.</td><td>Validates, freezes and admits science under the existing grant. Also used for scoring, functions and refinement.</td></tr>
+<tr><td><code>inspect</code></td><td>Typed execution, candidate, metric-catalog, history or document query → bounded evidence with stable identifiers and source references.</td><td>Read-only. Status success does not imply scientific success.</td></tr>
+<tr><td><code>analyze</code></td><td>Explicit population and metric bindings → comparison; or an existing filter/rank policy → versioned decisions.</td><td>Read versus write declared by variant. Expensive custom functions go through <code>run</code>, not controller execution.</td></tr>
+<tr><td><code>control</code></td><td>Existing execution + reconcile, resume or cancel intent → current native lifecycle receipt.</td><td>Requires relevant capability. Resume is not “run the same science again.”</td></tr>
+</tbody></table>
+</div>
+<div class="two">
+<article class="card"><span class="label">Model-visible arguments</span><h3>Ask for science, not authority.</h3><p>The model supplies the experiment. An optional revision prevents accidentally executing a draft that changed after inspection.</p><pre><code class="language-json" data-example="model-run-request">{
+  "operation": "run",
+  "arguments": {
+    "experiment": "launches/trial/config.yaml",
+    "expected_revision": "rev_17"
+  }
+}</code></pre></article>
+<article class="card"><span class="label">Adapter-bound context</span><h3>Identity is not a model parameter.</h3><p>The adapter binds actor, campaign and policy. It persists a request ID before dispatch and reuses it on transport replay.</p><pre><code class="language-json" data-example="trusted-context">{
+  "request_id": "req_0042",
+  "actor": "lead",
+  "campaign": "campaign_A",
+  "policy": "grant_03",
+  "base_directory": "artifacts/turn_12"
+}</code></pre></article>
+</div>
+<p class="small" style="margin-top:14px">Illustrative opaque IDs throughout. In this example the experiment reference is campaign-relative; the adapter's base directory applies to explicitly supplied artifact paths. Paths inside YAML resolve beside the owning file. These path types must be distinct in the request schema.</p>
+<details open>
+<summary>Accepted does not mean submitted—and submitted does not mean successful</summary>
+<div class="detail-body">
+<pre><code class="language-json" data-example="waiting-receipt">{
+  "schema_version": 1,
+  "ok": true,
+  "request_id": "req_0042",
+  "execution": {
+    "id": "ex_0042",
+    "revision": "rev_17",
+    "state": "waiting_capacity",
+    "submission": "not_submitted"
+  },
+  "next": "native_admission_wait"
+}</code></pre>
+<p style="margin-top:14px"><code>ok</code> describes the API operation. The execution has its own lifecycle and scientific outcome. No model call is needed to wait for capacity. Repeated delivery of this request returns the same execution; an intentional new scientific rerun uses a new request ID.</p>
+</div>
+</details>
+<details>
+<summary>Contract details that should be settled before implementation</summary>
+<div class="detail-body"><ul>
+<li><strong>One execution identity, native children:</strong> the service receipt references existing launch/pipeline records and stage run IDs; it does not create an independent execution state machine.</li>
+<li><strong>Replay versus rerun:</strong> once bound to accepted inputs, a request ID cannot be reused with different inputs. Replaying an accepted request must not reread the current draft and freeze a new revision.</li>
+<li><strong>Rejected draft:</strong> preserve diagnostics under its request ID; a repaired draft is a fresh request. Rejection itself creates no scientific submission or compute charge.</li>
+<li><strong>Revision identity:</strong> cover all consumed draft files/defaults, not only the top-level YAML. A supplied stale revision fails before submission; omission means “freeze the current draft at this boundary.”</li>
+<li><strong>Cancellation scope:</strong> specify execution-wide cancellation, including downstream admission and owned active stages—not just the pipeline controller process.</li>
+<li><strong>Versioning:</strong> version the request/result envelope, derive scientific schemas from existing models, and migrate all first-party callers together.</li>
+</ul></div>
+</details>
+</section>
+
+<section id="cycle">
+<div class="section-heading"><span class="section-number">04</span><h2>One cycle, with fewer model turns</h2></div>
+<p class="intro">The significant boundary is long-running execution—not every API call. Repairable authoring errors and routine inspection should stay inside the same activation when inference limits permit.</p>
+<div class="two">
+<article class="card"><span class="label">Activation A · model active</span><ol class="steps">
+<li><strong>Inspect available evidence.</strong><p>Use the context catalog, previous results and tool schemas. Literature informs the scientific choice, not execution authority.</p></li>
+<li><strong>Edit scientific YAML.</strong><p>Choose tools, sampling, model settings and per-worker resources. Optional preview explains effective values and differences.</p></li>
+<li><strong>Call Run; repair if rejected.</strong><p>A field error returns immediately. Correct the draft and retry within a bounded repair allowance. No separate reviewer or planning turn.</p></li>
+<li><strong>Receive an execution receipt.</strong><p>The adapter records the native execution reference and ends the activation once managed long-running work is accepted.</p></li>
+</ol></article>
+<article class="card"><span class="label">Native execution · model inactive</span><ol class="steps">
+<li><strong>Wait and admit.</strong><p>Enforce campaign policy and shared capacity. Known-unsubmitted waiting is not ambiguous submission.</p></li>
+<li><strong>Execute the frozen specification.</strong><p>Use the existing pipeline/native executor. Data-dependent stage selections freeze at the ingestion barrier.</p></li>
+<li><strong>Collect and ingest.</strong><p>Scheduler exit is not sufficient. Preserve partial failures, exact membership and committed evidence.</p></li>
+<li><strong>Deliver a meaningful event.</strong><p>The harness resumes scientific reasoning with results, an actionable failure or an uncertainty requiring intervention.</p></li>
+</ol></article>
+</div>
+<div class="transition"><strong>Activation B</strong><span class="arrow" aria-hidden="true">→</span><span>Inspect measurements</span><span class="arrow" aria-hidden="true">→</span><span>Revise analysis or experiment</span><span class="arrow" aria-hidden="true">→</span><span>Run again—or finish</span></div>
+<div class="callout"><p><strong>Lifecycle delivery must survive a crash.</strong> Persist the native receipt before acknowledging tool success. Recover by request/execution identity if the reply is lost. Deliver events at least once with stable event IDs; the harness records consumed IDs so replay does not trigger duplicate scientific submissions.</p></div>
+<p class="small">The event can be produced by code-owned polling of native state; a message broker is not required. Keep event cursors in harness delivery history, and execution truth in native journals. The API/tool transport must actually support ending or suspending an activation; a prompt instruction alone does not establish that guarantee.</p>
+</section>
+
+<section id="recovery">
+<div class="section-heading"><span class="section-number">05</span><h2>Errors are observations, not dead ends</h2></div>
+<p class="intro">“Edit YAML → run → fix the error” is the default. The exception is an error where retry could duplicate or exceed authorized work.</p>
+<div class="scroll" tabindex="0" aria-label="Failure and recovery contract">
+<table><thead><tr><th>Outcome</th><th>Native guarantee</th><th>Next actor</th></tr></thead><tbody>
+<tr><td>Invalid draft</td><td>No scientific submission. Return file, field, code and actionable message. Preserve known model usage.</td><td>Model repairs in the same activation, within its allowance.</td></tr>
+<tr><td>Waiting for capacity</td><td>Prepared request is known unsubmitted. Admission may be retried for the same execution.</td><td>Library waits; no model polling.</td></tr>
+<tr><td>Policy or budget rejection</td><td>No automatic increase in permissions or allowance.</td><td>Model reduces the request or stops; operator can amend policy explicitly.</td></tr>
+<tr><td>Tool/runtime failure</td><td>Preserve logs, partial evidence and allocation charges. Report terminal evidence, not inferred success.</td><td>Model chooses a new execution or an eligible explicit resume.</td></tr>
+<tr><td>Submission uncertain</td><td>Retain reservation and reconcile native tags. Never infer “not submitted” from a missing reply.</td><td>Library reconciles; operator intervenes if unresolved.</td></tr>
+<tr><td>Harness stopped</td><td>Native work and inspection remain available. Stopping inference is not implicitly cancelling jobs.</td><td>Reattach using persisted receipts; no blind scientific rerun.</td></tr>
+</tbody></table>
+</div>
+<details>
+<summary>Example: a field error the model can act on</summary>
+<div class="detail-body"><pre><code class="language-json" data-example="validation-error">{
+  "schema_version": 1,
+  "ok": false,
+  "request_id": "req_0041",
+  "error": {
+    "code": "invalid_configuration",
+    "file": "launches/trial/config.yaml",
+    "field": "resources.gpus",
+    "message": "Expected an integer GPU count, received a string.",
+    "submission": "not_submitted",
+    "next": "edit_and_retry"
+  }
+}</code></pre><p style="margin-top:14px">Do not collapse this into a controller-integrity failure. Conversely, a modified authorization grant is not a scientific draft error the model may repair to gain access.</p></div>
+</details>
+<div class="callout warning"><p><strong>Two current boundaries need correction first.</strong> Static control-flow inspection suggests invalid project YAML can fail the integrity guard, and direct-launch capacity waits can become “unknown” in the gateway. These are inferred runtime consequences, not newly reproduced failures.</p></div>
+<p class="sources"><a href="../src/bindocracy/agentic/research/runtime.py">research integrity / project loading</a><a href="../src/bindocracy/agentic/research/actions.py">WAITING translation / error handling</a><a href="../src/bindocracy/launches/execution.py">native admission</a></p>
+</section>
+
+<section id="configuration">
+<div class="section-heading"><span class="section-number">06</span><h2>Editable science. Stable authority.</h2></div>
+<p class="intro">Do not make the researcher edit a shared installation file to tune a scientific model. Do not hide a budget grant in the same mutable document as the requested GPU count.</p>
+<div class="three">
+<article class="card"><span class="label">Operator-owned</span><h3>Campaign identity &amp; grant</h3><p>Registered target, database, installation access, permitted operations, cumulative compute limits and expiry. Freeze independently from scientific drafts.</p></article>
+<article class="card"><span class="label">Researcher-owned</span><h3>Experiment &amp; model YAML</h3><p>Campaign defaults, existing launch/pipeline documents, sampling, model settings, hotspots and requested resources. Invalid drafts are allowed to exist while being repaired.</p></article>
+<article class="card"><span class="label">Library-owned</span><h3>Execution snapshots</h3><p>Resolved settings, exact inputs, selections, policy identity and receipts. Subsequent edits never alter the experiment that already ran.</p></article>
+</div>
+<div class="callout"><p><strong>Keep the configuration graph small:</strong> campaign YAML is the entry point; existing launch and pipeline documents remain the scientific specifications. Add references and clearer ownership—not another “experiment framework” with duplicate files.</p></div>
+<p><code>describe</code> should explain <strong>effective settings and their origins</strong>. Defaults resolve in one documented order; explicit launch overrides win. Paths resolve before merge according to the file that introduced them. Omitted values and explicit empty lists must remain different.</p>
+<p>Consolidate validation inside Run, rather than requiring check → plan → approve calls. Still verify target compatibility and frozen identities at the boundaries where inputs can change. Do not trade away scientific correctness to remove a few local checks.</p>
+<details>
+<summary>Shared compute accounting belongs below both clients</summary>
+<div class="detail-body"><p>Native admission already shares campaign concurrency; cumulative research compute accounting is currently research-workspace-local. Human and agent submissions must consume the same native allowance after this refactor.</p><ul><li>Distinguish concurrent capacity, reserved resource-time and settled allocation charges.</li><li>Do not double-charge a pipeline allowance and its child allocations.</li><li>Unknown outcomes retain reservations; waiting is not consumed GPU-time.</li><li>Count controller/preparation/provisioning work when included in the grant. Keep model token accounting separate, and attribute any local inference allocation explicitly.</li><li>Recheck mutable capacity/policy at admission. This is not a cluster-enforced quota or a defense against unrelated external scheduler use.</li></ul></div>
+</details>
+<p class="sources"><a href="../src/bindocracy/launches/authoring.py">current inheritance</a><a href="../src/bindocracy/onboarding/campaign.py">copied campaign defaults</a><a href="../src/bindocracy/agentic/research/budget.py">research ledger</a><a href="../src/bindocracy/benchmark/budget.py">allocation-accounting foundation</a></p>
+</section>
+
+<section id="evidence">
+<div class="section-heading"><span class="section-number">07</span><h2>Freedom to analyze, not to lose provenance</h2></div>
+<p class="intro">The API must not prescribe a scientific score. It must make clear which population and measurements an analysis actually uses.</p>
+<div class="two">
+<article class="card"><span class="label">Routine comparison</span><h3>Exact inputs; flexible interpretation.</h3><pre><code class="language-json" data-example="analysis-request">{
+  "operation": "analyze",
+  "arguments": {
+    "kind": "compare",
+    "population": {"selection": "shortlist_07"},
+    "axes": {
+      "baseline": {
+        "evaluator_run": "eval_08",
+        "metric": "boltz2_iptm",
+        "replicate": 0
+      },
+      "revised": {
+        "evaluator_run": "eval_12",
+        "metric": "boltz2_iptm",
+        "replicate": 0
+      }
+    },
+    "missing": "retain",
+    "limit": 50
+  }
+}</code></pre><p style="margin-top:14px">Return two explicit axes, protocol/config identities, missingness and population counts—not an average across evaluator runs. This comparison schedules nothing.</p></article>
+<article class="card"><span class="label">Beyond routine queries</span><h3>Keep the scientific escape hatch.</h3><ul><li>Expose existing reports, metric catalogs, exports, filters and ranking policies.</li><li>Provide authorized, bounded SQL on consistent detached snapshots for questions the typed comparison cannot express.</li><li>Use existing managed function/optimizer contracts for new scientific code, with frozen inputs and resource accounting.</li><li>Record literature citations and rationale without pretending they validate the choice of metric or threshold.</li><li>Make previous experiment settings, failures and archived artifacts inspectable without reconstructing controller files.</li></ul></article>
+</div>
+<div class="scroll" tabindex="0" aria-label="Analysis versus computation">
+<table><thead><tr><th>Research decision</th><th>Required work</th></tr></thead><tbody>
+<tr><td>Change a threshold or ranking</td><td>Recompute decisions from stored measurements. No new prediction.</td></tr>
+<tr><td>Add a metric over saved poses</td><td>Run only the relevant function against attributed artifacts.</td></tr>
+<tr><td>Evaluate missing evidence</td><td>Check exact protocol × metric × replica coverage, then admit only explicit new measurements. A failed metric row is not completeness.</td></tr>
+<tr><td>Refine selected candidates</td><td>Freeze parents; run the existing optimizer; preserve child/parent lineage; rescore explicitly.</td></tr>
+</tbody></table>
+</div>
+<p class="small">The current optimizer resolves requested metric names with an average across matching rows, without evaluator-run binding. Correct this before making refinement easier to invoke. Snapshot-backed SQL also needs resource and filesystem controls: read-only DuckDB alone does not prevent external access.</p>
+<p class="sources"><a href="../src/bindocracy/tools/optimize/preflight.py">optimizer metric resolution</a><a href="../src/bindocracy/functions/freeze.py">exact function bindings</a><a href="../src/bindocracy/store/locking.py">DB reader/writer lock</a><a href="../src/bindocracy/campaign/report.py">existing reports / exports</a></p>
+</section>
+
+<section id="transport">
+<div class="section-heading"><span class="section-number">08</span><h2>The harness change is a real integration</h2></div>
+<p class="intro">A Python facade alone does not expose tools to the model. Current OMP activations use a fixed built-in tool list, disable extensions and hand off decisions through files.</p>
+<div class="two">
+<article class="card"><span class="label">Recommended shape</span><h3>A scoped adapter, not a second API.</h3><p>Use one supported tool-registration transport. Bind trusted actor/campaign context outside model arguments; pass typed requests to the library; return structured outcomes and durable references.</p><p>The transport may be a narrow extension or local RPC/MCP bridge. Select one only after verifying OMP registration, cancellation, end-of-activation and usage semantics.</p></article>
+<article class="card"><span class="label">Do not substitute</span><h3>Shell access is not the solution.</h3><p>Do not enable unrestricted commands to escape the gateway. Do not keep a parallel argv grammar, CLI-output capture and typed tools indefinitely.</p><p>Authorization stays explicit. Read-only tools are available to parallel specialists; shared edits and scientific submission require the relevant role capability.</p></article>
+</div>
+<details open><summary>The useful context packet</summary><div class="detail-body"><p>Supply the current goal and unresolved scientific question, active experiment references, recent configuration differences, result coverage/failures, remaining allowances and a catalog of prior runs/documents.</p><p>Keep full evidence outside the prompt and retrieve it by stable reference. Literature/tool output is evidence, not authorization. A resumed session may help, but session persistence is neither prompt caching nor guaranteed lower cost.</p><p>Default to one lead. Add specialists when they can answer independent scientific questions; do not launch a team just to explain the installed library.</p></div></details>
+<div class="callout warning"><p><strong>Transport acceptance must be end to end:</strong> the model performs an actual typed lookup, receives its result in the same activation, repairs a rejected configuration, requests execution, yields, and resumes from a persisted native receipt. Scripted adapter tests alone do not prove model-tool compatibility.</p></div>
+<p class="sources"><a href="../src/bindocracy/agentic/research/config.py">current tool allowlist</a><a href="../src/bindocracy/agentic/research/harness.py">OMP invocation</a><a href="../src/bindocracy/agentic/scaffold.py">default roles</a></p>
+</section>
+
+<section id="decisions">
+<div class="section-heading"><span class="section-number">09</span><h2>Decisions to settle in review</h2></div>
+<p class="intro">These are design choices, not a request to approve more runtime verification. The recommendations favor a small native API and an incremental migration.</p>
+<article class="decision"><div class="decision-id">D1</div><div><h3>Shared typed services, not a CLI wrapper</h3><p><strong>Recommend:</strong> put public scientific operations in the existing campaign domain; CLI and harness become adapters over it.</p><p class="tradeoff"><strong>Tradeoff:</strong> callers must migrate. Keeping CLI output as the integration contract costs less initially but preserves parsing, duplicated grammar and awkward concurrent inspection.</p></div></article>
+<article class="decision"><div class="decision-id">D2</div><div><h3>Automatic run under an explicit grant</h3><p><strong>Recommend:</strong> one Run performs resolve/freeze/admit. Preserve explicit reviewed-plan mode where the operator or benchmark requires it.</p><p class="tradeoff"><strong>Tradeoff:</strong> policy must be defined below the harness. Removing approval steps without moving authorization would hide risk rather than simplify it.</p></div></article>
+<article class="decision"><div class="decision-id">D3</div><div><h3>Expose lifecycle states; hide mechanical steps</h3><p><strong>Recommend:</strong> callers see accepted, waiting, running, completed, failed, cancelling/cancelled and uncertain outcomes. Preparation internals stay below the boundary; raw diagnostics remain available.</p><p class="tradeoff"><strong>Tradeoff:</strong> fewer operations do not mean a binary success/failure state. Compressing waiting and uncertainty would break safe recovery.</p></div></article>
+<article class="decision"><div class="decision-id">D4</div><div><h3>Retain launch/pipeline documents initially</h3><p><strong>Recommend:</strong> ship the shared API with current YAML first. Then clarify default ownership and campaign references with an explicit migration.</p><p class="tradeoff"><strong>Tradeoff:</strong> not the prettiest immediate file layout, but avoids coupling the first usable API to a new schema, executor and history migration at once.</p></div></article>
+<article class="decision"><div class="decision-id">D5</div><div><h3>Typed comparison plus snapshot analysis</h3><p><strong>Recommend:</strong> common reads get simple typed requests; unusual science gets authorized SQL/custom-function paths using existing infrastructure.</p><p class="tradeoff"><strong>Tradeoff:</strong> snapshots have visible freshness and storage costs. Unrestricted live DB access instead risks long reader locks, ambiguous provenance and uncontrolled external access.</p></div></article>
+<article class="decision"><div class="decision-id">D6</div><div><h3>One tool transport, chosen by compatibility evidence</h3><p><strong>Recommend:</strong> validate the available OMP integration before fixing the transport implementation. Keep services transport-independent.</p><p class="tradeoff"><strong>Unresolved:</strong> exact registration, suspension and usage-receipt mechanisms. This is a concrete implementation prerequisite, not proof that direct tools work today.</p></div></article>
+</section>
+
+<section id="delivery">
+<div class="section-heading"><span class="section-number">10</span><h2>Prove the boundary before expanding it</h2></div>
+<p class="intro">The first delivery should be a usable vertical slice, not a new collection of abstractions.</p>
+<ol class="steps">
+<li><strong>Correct the current error boundaries.</strong><p>Editable draft validity versus integrity; relative path bases; known capacity waiting versus uncertainty; exact optimizer evidence.</p></li>
+<li><strong>Implement Run + Inspect with native policy/accounting.</strong><p>Use an existing launch specification. Migrate the human CLI and current agent adapter to the same services; preserve native journals.</p></li>
+<li><strong>Connect one real model-tool transport.</strong><p>Support schema lookup, structured rejection, repair, execution yield and evidence delivery. Default to one lead.</p></li>
+<li><strong>Expand analysis and simplify authoring.</strong><p>Reuse reporting, filtering, ranking, functions and optimizer infrastructure. Add effective configuration and migrate defaults without changing historical science.</p></li>
+</ol>
+<h3 style="margin-top:30px">Acceptance scenarios</h3>
+<ul class="checklist">
+<li>A human and agent submit equivalent scientific requests and obtain equivalent native evidence.</li>
+<li>Invalid YAML returns a field error; correction succeeds without resetting controller state or losing known usage.</li>
+<li>Occupied capacity waits safely. A replayed request, including after a crash, produces no duplicate scientific submission.</li>
+<li>A lost scheduler reply remains uncertain until reconciled. Reservations are not silently released.</li>
+<li>Changing only an analysis policy schedules no prediction. Same-named measurements remain attributable to their evaluator runs.</li>
+<li>Parallel specialists can inspect but cannot submit or mutate shared scientific state without permission.</li>
+<li>Stopping the model leaves native jobs observable. Cancellation prevents new downstream admission.</li>
+<li>A human unfamiliar with internals completes edit → run → inspect → revise without maintainer guidance or an agent.</li>
+</ul>
+<div class="callout"><p><strong>Measure the reduction in overhead:</strong> completed scientific cycles, model activations, repeated reads, provider requests, preparation work and scheduler queries. Keep scientific outcomes and recovery correctness constant. No speedup is assumed merely because the API is smaller.</p></div>
+<details><summary>Code areas and test anchors for the first slice</summary><div class="detail-body"><p><strong>Native service:</strong> <a href="../src/bindocracy/launches/execution.py">launch execution</a>, <a href="../src/bindocracy/pipelines/execution.py">pipeline execution</a>, <a href="../src/bindocracy/campaign/control.py">scheduler ownership</a>.</p><p><strong>Harness cutover:</strong> <a href="../src/bindocracy/agentic/research/actions.py">actions</a>, <a href="../src/bindocracy/agentic/research/runtime.py">runtime</a>, <a href="../src/bindocracy/agentic/research/harness.py">model invocation</a>.</p><p><strong>Existing regression anchors:</strong> <a href="../tests/test_launch_execution.py">launch lifecycle</a>, <a href="../tests/test_campaign_control.py">native recovery</a>, <a href="../tests/test_research_actions.py">gateway</a>, <a href="../tests/test_research_runtime.py">research continuation</a>, <a href="../tests/test_result_inspection.py">evidence inspection</a>.</p><p>Extend consumer-visible scenarios in these areas. Test supported tool transport with the actual runtime separately; do not confuse scripted model responses with live model usability.</p></div></details>
+</section>
+<footer><p><strong>Review status:</strong> this document refines the API/harness boundary of the <a href="library-harness-simplification-plan.md">simplification plan</a>. Proposed methods, schemas, events and identifiers are not implemented interfaces. Source links describe the reviewed implementation; no new scientific run or performance benchmark is claimed.</p><p>Self-contained HTML: no external fonts, scripts, trackers or runtime dependencies. Relative source links work when the document stays in this repository. For current operational commands, see the <a href="agent-runs.md">agent guide</a> and <a href="manual-job-contract.md">manual contract</a>.</p></footer>
+</main>
+</div>
+</body>
+</html>

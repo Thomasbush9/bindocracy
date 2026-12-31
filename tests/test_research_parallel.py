@@ -447,7 +447,7 @@ def test_fanin_publication_is_idempotent_after_interrupt(discovery, monkeypatch)
 
 
 @pytest.mark.parametrize('value', [
-    response('native', command=['tools-list']),
+    response('native', command=['tools', 'list']),
     response('delegate', role='principal', task='Escape batch.'),
     response('delegate_parallel', tasks=[{'role': 'statistician', 'task': 'Escape batch.'}]),
     response('create_role', name='escape', prompt='Escape batch.', documents=[]),

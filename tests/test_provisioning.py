@@ -140,7 +140,7 @@ def test_local_link_uses_original_path_without_copying(project, recipe_data, tmp
     recipe_path = tmp_path / "recipe.yaml"
     recipe_path.write_text(yaml.safe_dump(recipe_data))
     monkeypatch.chdir(tmp_path)
-    response = invoke("tools-link", "recipe.yaml", "--project", project, "--asset", "image=existing shared image.sif")
+    response = invoke("tools", "link", "recipe.yaml", "--project", project, "--asset", "image=existing shared image.sif")
     assert response.exit_code == 0, response.output
     result = json.loads(response.stdout)["result"]
     assert result["mode"] == "link" and result["assets"]["image"] == str(image)
@@ -271,7 +271,7 @@ def test_unsafe_urls_are_rejected_without_echoing_credentials(recipe_data, tmp_p
     with pytest.raises(ValueError) as error:
         load_recipe(path)
     assert "TOPSECRET" not in str(error.value)
-    response = invoke("tools-catalog", path)
+    response = invoke("tools", "catalog", path)
     assert response.exit_code != 0 and "TOPSECRET" not in response.output
 
 
@@ -303,7 +303,7 @@ def test_shipped_scorer_recipe_links_license_gated_assets(project, tmp_path):
     wrapper = tmp_path / "wrapper.sh"
     wrapper.write_text("#!/bin/sh\nexit 0\n")
     wrapper.chmod(0o700)
-    response = invoke("tools-link", "scorer-local", "--project", project,
+    response = invoke("tools", "link", "scorer-local", "--project", project,
                       "--asset", f"image={image}", "--asset", f"weights={weights}", "--asset", f"wrapper={wrapper}",
                       "--set", "runtime.scratch=/tmp/scoring-fixture", "--accept-license")
     assert response.exit_code == 0, response.output
@@ -313,7 +313,7 @@ def test_shipped_scorer_recipe_links_license_gated_assets(project, tmp_path):
 
 
 def test_catalog_exposes_schema_and_honest_link_only_capabilities():
-    response = invoke("tools-catalog")
+    response = invoke("tools", "catalog")
     assert response.exit_code == 0, response.output
     result = json.loads(response.stdout)["result"]
     assert "registered_plugins" in result
@@ -323,7 +323,7 @@ def test_catalog_exposes_schema_and_honest_link_only_capabilities():
     assert not recipes["rfd4-weights"]["link_only"]
     assert not recipes["rfd4-cu13"]["link_only"]
     assert set(recipes) >= {"scorer-local", "chai1-0.6.1", "rfd4-local"}
-    schema = invoke("tools-catalog", "--schema")
+    schema = invoke("tools", "catalog", "--schema")
     assert schema.exit_code == 0, schema.output
     assert json.loads(schema.stdout)["result"]["additionalProperties"] is False
 
@@ -385,7 +385,7 @@ def test_grouped_assets_link_without_download_or_foreign_work_root(project, grou
             "work_root": "/old/project/work",
         }}}
         (source_directory / "bindocracy.yaml").write_text(yaml.safe_dump(prior))
-    response = invoke("tools-link", recipe, "--project", project, "--directory", source_directory,
+    response = invoke("tools", "link", recipe, "--project", project, "--directory", source_directory,
                       "--set", "runtime.work_root=/tmp/new-af3")
     assert response.exit_code == 0, response.output
     runtime = yaml.safe_load(project.read_text())["tools"]["af3"]["runtime"]
@@ -403,7 +403,7 @@ def test_grouped_link_refuses_incompatible_paths_without_registering(project, gr
     extra.parent.mkdir(parents=True, exist_ok=True)
     extra.write_bytes(b"weights")
     before = project.read_bytes()
-    response = invoke("tools-link", recipe, "--project", project, "--directory", assets,
+    response = invoke("tools", "link", recipe, "--project", project, "--directory", assets,
                       "--asset", f"extra={extra}", "--set", "runtime.work_root=/tmp/new-af3")
     assert response.exit_code != 0 and "Grouped asset" in response.output
     assert project.read_bytes() == before
@@ -458,7 +458,7 @@ def test_directory_link_discovers_scorer_and_defaults_private_scratch(project, t
     (assets / "weights").mkdir(parents=True)
     (assets / "mosaic.sif").write_bytes(SIF)
     (assets / "mosaic-exec.sh").write_text("#!/bin/sh\n")
-    response = invoke("tools-link", "scorer-local", "--project", project,
+    response = invoke("tools", "link", "scorer-local", "--project", project,
                       "--directory", assets, "--accept-license")
     assert response.exit_code == 0, response.output
     runtime = yaml.safe_load(project.read_text())["tools"]["scorer"]["runtime"]
@@ -473,7 +473,7 @@ def test_explicit_node_local_scratch_is_not_created_on_submit_host(project, tmp_
     image = tmp_path / "chai1.sif"
     image.write_bytes(SIF)
     scratch = tmp_path / "node-only/scratch"
-    response = invoke("tools-link", "chai1-0.6.1", "--project", project,
+    response = invoke("tools", "link", "chai1-0.6.1", "--project", project,
                       "--asset", f"image={image}", "--set", f"runtime.scratch={scratch}")
     assert response.exit_code == 0, response.output
     assert not scratch.parent.exists()
@@ -486,10 +486,10 @@ def test_directory_link_ambiguity_and_explicit_override_do_not_guess(project, tm
     (assets / "images").mkdir()
     (assets / "images/chai1.sif").write_bytes(SIF)
     original = project.read_bytes()
-    failed = invoke("tools-link", "chai1-0.6.1", "--project", project, "--directory", assets)
+    failed = invoke("tools", "link", "chai1-0.6.1", "--project", project, "--directory", assets)
     assert failed.exit_code != 0 and "ambiguous" in failed.output
     assert project.read_bytes() == original
-    chosen = invoke("tools-link", "chai1-0.6.1", "--project", project, "--directory", assets,
+    chosen = invoke("tools", "link", "chai1-0.6.1", "--project", project, "--directory", assets,
                     "--asset", f"image={assets / 'chai1.sif'}")
     assert chosen.exit_code == 0, chosen.output
     assert yaml.safe_load(project.read_text())["tools"]["chai1"]["runtime"]["container"] == str(assets / "chai1.sif")
@@ -501,7 +501,7 @@ def test_directory_link_deduplicates_shared_symlinks(project, tmp_path):
     image = assets / "chai1.sif"
     image.write_bytes(SIF)
     (assets / "images/chai1.sif").symlink_to(image)
-    response = invoke("tools-link", "chai1-0.6.1", "--project", project, "--directory", assets)
+    response = invoke("tools", "link", "chai1-0.6.1", "--project", project, "--directory", assets)
     assert response.exit_code == 0, response.output
     assert yaml.safe_load(project.read_text())["tools"]["chai1"]["runtime"]["container"] == str(image)
 
@@ -510,10 +510,10 @@ def test_directory_link_missing_or_invalid_assets_never_register(project, tmp_pa
     assets = tmp_path / "shared"
     assets.mkdir()
     original = project.read_bytes()
-    missing = invoke("tools-link", "chai1-0.6.1", "--project", project, "--directory", assets)
+    missing = invoke("tools", "link", "chai1-0.6.1", "--project", project, "--directory", assets)
     assert missing.exit_code != 0 and "--asset image=PATH" in missing.output
     (assets / "chai1.sif").write_text("not a container")
-    invalid = invoke("tools-link", "chai1-0.6.1", "--project", project, "--directory", assets)
+    invalid = invoke("tools", "link", "chai1-0.6.1", "--project", project, "--directory", assets)
     assert invalid.exit_code != 0 and "SIF" in invalid.output
     assert project.read_bytes() == original
 
@@ -527,7 +527,7 @@ def test_previous_project_links_assets_without_reusing_its_scratch(project, tmp_
     prior["project_dir"] = str(assets)
     prior["tools"] = {"chai1": {"runtime": {"container": str(image), "scratch": "/old/project/scratch"}}}
     (assets / "bindocracy.yaml").write_text(yaml.safe_dump(prior))
-    response = invoke("tools-link", "chai1-0.6.1", "--project", project, "--directory", assets)
+    response = invoke("tools", "link", "chai1-0.6.1", "--project", project, "--directory", assets)
     assert response.exit_code == 0, response.output
     runtime = yaml.safe_load(project.read_text())["tools"]["chai1"]["runtime"]
     assert runtime["container"] == str(image)
@@ -658,7 +658,7 @@ def test_tools_link_accepts_exact_image_and_bundled_defaults(project, tmp_path, 
     image.write_bytes(SIF)
     document = tmp_path / "recipe.yaml"
     document.write_text(yaml.safe_dump(recipe.model_dump(mode="json")))
-    response = invoke("tools-link", document, "--project", project, "--directory", image if direct else tmp_path)
+    response = invoke("tools", "link", document, "--project", project, "--directory", image if direct else tmp_path)
     assert response.exit_code == 0, response.output
     assert yaml.safe_load(project.read_text())["tools"]["freebindcraft"]["driver"]["script"] == str(driver)
 

@@ -29,7 +29,7 @@ def project(tmp_path, monkeypatch):
     assert response.exit_code == 0, response.output
     image = tmp_path / "chai.sif"
     image.write_bytes(bytes(32) + b"SIF_MAGIC\0fixture only")
-    response = runner.invoke(app, ["tools-link", "chai1-0.6.1", "--project", str(root),
+    response = runner.invoke(app, ["tools", "link", "chai1-0.6.1", "--project", str(root),
                                   "--asset", f"image={image}"])
     assert response.exit_code == 0, response.output
     return root / "bindocracy.yaml"
@@ -121,7 +121,7 @@ def scheduler(monkeypatch):
 def test_preview_is_read_only_and_does_not_submit(project, monkeypatch):
     monkeypatch.setattr(gpu_test.subprocess, "Popen", lambda *a, **k: pytest.fail("preview submitted"))
     before = project.read_bytes()
-    response = CliRunner().invoke(app, ["--json", "tools-test", "chai1", "--project", str(project)])
+    response = CliRunner().invoke(app, ["--json", "tools", "test", "chai1", "--project", str(project)])
     assert response.exit_code == 0, response.output
     payload = json.loads(response.stdout)["result"]
     assert not payload["submitted"] and payload["plan"]["gpus"] == 1
@@ -136,7 +136,7 @@ def test_changed_tui_approval_is_rejected_before_submission(project, monkeypatch
     plan = gpu_test.gpu_test_plan("chai1", project)
     plan["partition"] = "different"
     monkeypatch.setattr(gpu_test.subprocess, "Popen", lambda *a, **k: pytest.fail("must not submit"))
-    result = CliRunner().invoke(app, ["tools-test", "chai1", "--project", str(project), "--approve",
+    result = CliRunner().invoke(app, ["tools", "test", "chai1", "--project", str(project), "--approve",
                                      "--expected-plan", gpu_test.plan_digest(plan)])
     assert result.exit_code == 2
     assert "changed after review" in result.output
@@ -148,7 +148,7 @@ def test_passed_runtime_receipt_does_not_qualify_models_or_recipes(project, sche
     monkeypatch.setenv("SRUN_PARTITION", "wrong")
     monkeypatch.setenv("SLURM_QOS", "cpu_qos")
     monkeypatch.setenv("SLURM_CONF", "/site/slurm.conf")
-    response = CliRunner().invoke(app, ["--json", "tools-test", "chai1", "--project", str(project), "--approve"])
+    response = CliRunner().invoke(app, ["--json", "tools", "test", "chai1", "--project", str(project), "--approve"])
     assert response.exit_code == 0, response.output
     result = json.loads(response.stdout)["result"]
     assert result["status"] == "passed" and not result["model_inference_qualified"]

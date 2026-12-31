@@ -166,7 +166,7 @@ def render_results(report: dict) -> str:
     console = Console(file=stream, force_terminal=sys.stdout.isatty(), highlight=False)
     console.print(f"{report['target']} / {report['campaign']}", style="bold cyan", markup=False)
     console.print(f"Database: {report['database']}", markup=False)
-    if not report["database_exists"]:
+    if not report["database_exists"] or (not report["runs"] and report["candidate_count"] == 0):
         console.print("No committed results yet. Use bindocracy status to inspect generation and ingestion.")
         return stream.getvalue().rstrip()
 

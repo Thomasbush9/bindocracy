@@ -18,12 +18,14 @@ from bindocracy.onboarding.project import Project, _model_paths, _read_yaml
 from bindocracy.onboarding.targets import load_target
 from bindocracy.onboarding.templates import generator_tools, merge
 from bindocracy.publication import publish_directory
+from bindocracy.store import create_database
 from bindocracy.tools import plugin_for
 
 
 class CampaignOverrides(ConfigModel):
     """Partial values merged with the project's validated defaults."""
 
+    target: str | None = None
     cluster: dict = Field(default_factory=dict)
     site: dict = Field(default_factory=dict)
     resources: dict = Field(default_factory=dict)
@@ -88,7 +90,7 @@ def create_campaign(
     site_override: dict | None = None,
     resource_override: dict | None = None,
 ) -> dict:
-    """Atomically publish one target and zero or more generator launch configs."""
+    """Publish a target-scoped database, run directory and optional launch configs."""
     directory = directory.expanduser().absolute()
     directory = directory.parent.resolve() / directory.name
     if os.path.lexists(directory):
@@ -102,7 +104,7 @@ def create_campaign(
         raise ValueError(
             f"Unsupported generators: {', '.join(sorted(unsupported)) or 'none'}; "
             f"not configured by setup: {', '.join(sorted(unconfigured)) or 'none'}. "
-            "Use bindocracy setup and bindocracy tools-list."
+            "Use bindocracy tools to configure tools, or bindocracy tools list."
         )
     if binder_length is not None and (type(binder_length) is not int or binder_length < 1):
         raise ValueError("binder_length must be a positive integer.")
@@ -115,7 +117,7 @@ def create_campaign(
     target = load_target(project, target_name).model_dump(mode="json")
     if hotspots is not None:
         target["hotspots"] = hotspots
-    cluster = merge(project.cluster.model_dump(mode="json"), overrides.cluster)
+    cluster = merge(project.cluster.model_dump(mode="json") if project.cluster else {}, overrides.cluster)
     if account is not None:
         cluster["account"] = account
     if partition is not None:
@@ -123,8 +125,9 @@ def create_campaign(
     common_resources = merge(project.resources.model_dump(mode="json"), overrides.resources)
     campaign = CampaignDocument.model_validate({
         "name": directory.name, "target": target, "project_config": project_path.resolve(),
-        "cluster": cluster,
-        "site": merge(merge(project.site.model_dump(mode="json"), overrides.site), site_override or {}),
+        "cluster": cluster or None,
+        "site": merge(merge(project.site.model_dump(mode="json") if project.site else {},
+                            overrides.site), site_override or {}) or None,
         "resources": merge(common_resources, resource_override or {}),
     })
     snapshot = {}
@@ -152,12 +155,15 @@ def create_campaign(
         root = Path(staging)
         _write(root / "campaign.yaml", campaign.model_dump(mode="json", exclude_none=True))
         (root / "launches").mkdir()
+        (root / "runs").mkdir()
+        create_database(root / "campaign.duckdb")
         for tool, launch in launches.items():
             _write(root / "launches" / tool / "config.yaml", launch.model_dump(mode="json", exclude_none=True))
         with _registration(project.project_dir, directory):
             publish_directory(root, directory)
     return {
         "directory": directory, "campaign": directory / "campaign.yaml",
+        "database": directory / "campaign.duckdb", "runs": directory / "runs",
         "launches": {tool: directory / "launches" / tool / "config.yaml" for tool in launches},
         "tools": tools, "target": target_name, "source_project": project_path,
         "warnings": warnings,

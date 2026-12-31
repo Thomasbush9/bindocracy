@@ -24,8 +24,8 @@ class Project(ConfigModel):
     schema_version: Literal[1] = 1
     project_dir: Path
     images_dir: Path
-    cluster: ClusterConfig
-    site: Site
+    cluster: ClusterConfig | None = None
+    site: Site | None = None
     resources: ResourceConfig = ResourceConfig(gpus=1, cpus=8, memory_gb=64, walltime="01:00:00")
     tools: dict[str, dict[str, Any]] = Field(default_factory=dict)
     msa: MsaConfig | None = None
@@ -39,10 +39,18 @@ class Project(ConfigModel):
 
     @field_validator("site")
     @classmethod
-    def cpu_controller(cls, value: Site) -> Site:
-        if value.controller.gpus != 0:
+    def cpu_controller(cls, value: Site | None) -> Site | None:
+        if value is not None and value.controller.gpus != 0:
             raise ValueError("site.controller.gpus must be 0: the controller is CPU-only")
         return value
+
+    def require_execution(self) -> None:
+        """Require real scheduler settings only when execution is requested."""
+        if self.cluster is None or self.site is None:
+            raise ValueError(
+                "Execution requires cluster and site settings with actual Slurm accounts, "
+                "partitions and resource limits; configure them with bindocracy tools init --config YAML"
+            )
 
 
 def _read_yaml(path: Path) -> dict:
@@ -220,8 +228,14 @@ def find_project(path: Path | None = None) -> Path | None:
             raise FileNotFoundError(f"Project configuration not found: {candidate}; run bindocracy setup")
         return candidate
     cwd = Path.cwd()
-    return next((parent / CONFIG_NAME for parent in (cwd, *cwd.parents)
-                 if os.path.lexists(parent / CONFIG_NAME)), None)
+    local = next((parent / CONFIG_NAME for parent in (cwd, *cwd.parents)
+                  if os.path.lexists(parent / CONFIG_NAME)), None)
+    if local is not None:
+        return local
+    from .environment import user_config_path
+
+    global_config = user_config_path()
+    return global_config if os.path.lexists(global_config) else None
 
 
 def _prepare(data: dict, base: Path, *, interactive: bool, validate_installation: bool = True,
@@ -248,9 +262,12 @@ def _prepare(data: dict, base: Path, *, interactive: bool, validate_installation
             **Project.model_fields["resources"].default.model_dump(mode="json"),
             **data.get("resources", {}),
         }
-    if isinstance(data.setdefault("cluster", {}), dict):
+    if setup_defaults:
+        data.setdefault("cluster", {})
+        data.setdefault("site", {})
+    if isinstance(data.get("cluster"), dict):
         data["cluster"].setdefault("executor", "slurm")
-    if isinstance(data.setdefault("site", {}), dict):
+    if isinstance(data.get("site"), dict):
         controller = data["site"].setdefault("controller", {})
         if isinstance(controller, dict):
             controller.setdefault("gpus", 0)
@@ -323,8 +340,13 @@ def _prepare(data: dict, base: Path, *, interactive: bool, validate_installation
 def load_project(path: Path | None = None, *, validate_installation: bool = True) -> tuple[Project, Path]:
     config = find_project(path)
     if config is None:
-        raise FileNotFoundError("No bindocracy.yaml in this directory or its parents; run bindocracy setup")
-    return _prepare(_read_yaml(config), config.parent, interactive=False,
+        raise FileNotFoundError("No project or user environment; run bindocracy tools init --cache PATH")
+    data = _read_yaml(config)
+    from .environment import user_config_path
+
+    if config.resolve() == user_config_path().resolve() and os.environ.get("BINDOCRACY_CACHE"):
+        data["images_dir"] = Path(os.environ["BINDOCRACY_CACHE"]).expanduser().resolve()
+    return _prepare(data, config.parent, interactive=False,
                     validate_installation=validate_installation), config
 
 

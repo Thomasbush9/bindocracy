@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from bindocracy.onboarding.project import CONFIG_NAME, _node_local, _put, load_project
+from bindocracy.onboarding.project import CONFIG_NAME, _node_local, _put, _read_yaml, load_project
 from bindocracy.onboarding.templates import lookup, runtime_fields
 from bindocracy.paths import bundled_asset
 
@@ -157,10 +157,13 @@ def resolve_bundled_assets(recipe: Recipe, assets: dict[str, Path], root: Path,
 def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], *,
                     choose: Callable | None = None,
                     registered: dict | None = None) -> tuple[dict[str, Path], dict[str, str]]:
-    """Resolve a selected tool's directory or exact image without running containers."""
+    """Resolve a tool's directory, environment YAML or exact image without running containers."""
     root = directory.expanduser().resolve()
     assets = dict(explicit)
-    if root.is_file():
+    config = None
+    if root.is_file() and root.suffix.lower() in {".yaml", ".yml"}:
+        config, root = root, root.parent
+    elif root.is_file():
         from .install import _check_asset
 
         images = [asset for asset in recipe.assets if asset.kind == "sif"]
@@ -174,9 +177,20 @@ def discover_assets(recipe: Recipe, directory: Path, explicit: dict[str, Path], 
         root = root.parent
     elif not root.is_dir():
         raise ValueError(f"Asset directory or SIF does not exist: {root}")
+    if config is None:
+        candidates = [path for path in (root / CONFIG_NAME, root / ".bindocracy/config.yaml")
+                      if path.is_file()]
+        user_config = root / "config.yaml"
+        # A tool repository may have its own unrelated config.yaml.
+        if user_config.is_file() and "images_dir" in _read_yaml(user_config):
+            candidates.append(user_config)
+        if len(candidates) > 1:
+            raise ValueError("Multiple Bindocracy configurations in the source directory; "
+                             "pass the exact YAML path with --directory")
+        config = candidates[0] if candidates else None
     registrations = []
-    if (root / CONFIG_NAME).is_file():
-        project, _ = load_project(root / CONFIG_NAME, validate_installation=False)
+    if config is not None:
+        project, _ = load_project(config, validate_installation=False)
         if recipe.tool in project.tools:
             registrations.append(project.tools[recipe.tool])
     if not registrations:

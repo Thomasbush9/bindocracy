@@ -10,8 +10,8 @@ import yaml
 from pydantic import ValidationError
 
 from bindocracy import __version__
-from bindocracy.assets import register_assets
 from bindocracy.agentic.cli import app as agent_app
+from bindocracy.assets import register_assets
 from bindocracy.benchmark.cli import app as benchmark_app
 from bindocracy.benchmark.submission_cli import app as submission_app
 from bindocracy.benchmark.workspace_cli import app as workspace_app
@@ -34,9 +34,12 @@ from bindocracy.functions.run import FunctionRunConfig
 from bindocracy.kits.cli import app as kit_app
 from bindocracy.launches.cli import register as register_launches
 from bindocracy.launches.inspection_cli import register as register_inspection
+from bindocracy.launches.runs_cli import register as register_runs
 from bindocracy.maintenance.cli import register as register_maintenance
 from bindocracy.onboarding.cli import register as register_onboarding
+from bindocracy.onboarding.environment_cli import register as register_environment
 from bindocracy.onboarding.msa import register as register_msa
+from bindocracy.onboarding.target_cli import register as register_target_creation
 from bindocracy.pipelines.cli import register as register_pipelines
 from bindocracy.ranking.cli import app as rank_app
 from bindocracy.runs import ingest_bundle, ingest_collected, write_collected
@@ -83,7 +86,10 @@ register_discovery(app, config_app)
 register_assets(app)
 register_experiment(app)
 register_onboarding(app)
+register_environment(app)
+register_target_creation(app)
 register_launches(app)
+register_runs(app)
 register_inspection(app)
 register_pipelines(app)
 register_maintenance(app)

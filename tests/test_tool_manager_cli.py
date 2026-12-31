@@ -24,7 +24,9 @@ def test_tui_requires_terminal_before_creating_project(tmp_path, options):
     assert not (tmp_path / "new").exists()
 
 
-def test_tools_noninteractive_does_not_open_wizard(tmp_path):
+def test_tools_noninteractive_does_not_open_wizard(tmp_path, monkeypatch):
+    monkeypatch.setenv("BINDOCRACY_CONFIG", str(tmp_path / "user.yaml"))
+    monkeypatch.setenv("BINDOCRACY_CACHE", str(tmp_path / "cache"))
     runner = CliRunner()
     project = tmp_path / "project"
     setup = runner.invoke(app, ["--json", "setup", "--project-dir", str(project),
@@ -32,12 +34,14 @@ def test_tools_noninteractive_does_not_open_wizard(tmp_path):
                                "--cpu-partition", "cpu", "--non-interactive"])
     assert setup.exit_code == 0, setup.output
     before = (project / "bindocracy.yaml").read_bytes()
-    result = runner.invoke(app, ["--json", "tools", "--project", str(project)])
+    result = runner.invoke(app, ["--json", "tools", "list", "--project", str(project)])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)["result"]
-    assert any(tool["id"] == "rfd4_proteina" for tool in payload["tools"])
+    assert payload["tools"] == []
+    assert payload["installations"] == {}
+    assert payload["project"] == str(project / "bindocracy.yaml")
     assert (project / "bindocracy.yaml").read_bytes() == before
-    refused = runner.invoke(app, ["tools", "--project", str(project), "--tui"])
+    refused = runner.invoke(app, ["tools", "--tui"])
     assert refused.exit_code == 2
     assert "interactive terminal" in refused.output
 

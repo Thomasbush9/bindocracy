@@ -141,6 +141,12 @@ def _bind(plan, journal, stage):
     bindings = {}
     scientific, references = _dependencies(stage)
     for reference in sorted(references):
+        if reference == "source" and plan["pipeline"].get("selection_name"):
+            from bindocracy.launches.selections import load_frozen_selection, selection_target
+            selection = load_frozen_selection(root, plan["pipeline"]["selection_name"])
+            if selection_target(selection).model_dump(mode="json") != plan["targets"][stage["name"]]:
+                raise ValueError("Frozen database selection target differs from the stage context")
+            continue
         if reference == "source":
             run_id = plan["pipeline"]["source_run"]
             expected = plan.get("source_identity")
@@ -160,7 +166,7 @@ def _bind(plan, journal, stage):
     saved = journal["stages"][stage["name"]]
     if "bindings" in saved and saved["bindings"] != bindings:
         raise ValueError("Frozen stage dependency bindings changed")
-    candidates = [bindings[reference] for reference in _sources(stage)]
+    candidates = [bindings[reference] for reference in _sources(stage) if reference in bindings]
     for reference in scientific - set(_sources(stage)) - {"source"}:
         upstream = journal["stages"][reference].get("candidate_sources")
         if upstream is not None and {item["database_run_id"]: item for item in upstream} != {
@@ -173,9 +179,10 @@ def _bind(plan, journal, stage):
         if stage["structures_from"]:
             settings["structures_from"] = bindings[stage["structures_from"]]["database_run_id"]
         settings["metric_inputs"] = {
-            alias: {"run_id": bindings[item["stage"]]["database_run_id"],
-                    "metric": item["metric"], "replicate": item["replicate"]}
-            for alias, item in stage["metric_inputs"].items()
+            **(settings.get("metric_inputs", {}) if plan["pipeline"].get("selection_name") else {}),
+            **{alias: {"run_id": bindings[item["stage"]]["database_run_id"],
+                       "metric": item["metric"], "replicate": item["replicate"]}
+               for alias, item in stage["metric_inputs"].items()},
         }
         launch = launch.model_copy(update={"settings": settings})
     return launch, candidates, bindings
@@ -284,7 +291,8 @@ def tick(plan_path: Path, attempt_id: str, *, scheduler=None, clock=time.time) -
                     _save(plan, journal)
                     record = prepare_launch(
                         root, stage["launch"], launch_override=launch,
-                        source_run=sources[0] if stage.get("source") else None,
+                        source_run=sources[0] if stage.get("source") and sources else None,
+                        selection_name=plan["pipeline"].get("selection_name") if stage.get("source") == "source" else None,
                         source_runs=sources if stage.get("sources") else None,
                         worker_limit=plan.get("stage_workers", {}).get(stage["name"]),
                         preparation_key=saved["preparation_key"],

@@ -105,7 +105,7 @@ class OutputGroup(TyperGroup):
         try:
             if "--help" in arguments:
                 raise typer.BadParameter(
-                    "Use --help without --json; tools-list and config schema provide JSON discovery"
+                    "Use --help without --json; tools catalog and config schema provide JSON discovery"
                 )
             result = super().main(args=arguments, standalone_mode=False, **kwargs)
             status = result if isinstance(result, int) else 0

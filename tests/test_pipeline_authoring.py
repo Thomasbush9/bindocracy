@@ -145,9 +145,9 @@ def test_model_preset_creates_editable_smoke_without_scorer_add(campaign, hotspo
 
 def test_missing_prediction_assets_explain_recipe_instead_of_manual_yaml(campaign):
     init_pipeline(campaign, "screen", [], preset="boltz2-smoke", design="rfd4_proteina")
-    with pytest.raises(ValueError, match="bindocracy tools-link scorer-local --directory PATH --accept-license"):
+    with pytest.raises(ValueError, match="bindocracy tools link scorer-local --directory PATH --accept-license"):
         plan_pipeline(campaign, "screen")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_preset_preserves_existing_prediction_protocol_and_objective(campaign):
@@ -256,7 +256,7 @@ def test_cross_generator_dependencies_rejected_before_any_run(campaign):
     ]))
     with pytest.raises(ValueError, match="different source target or design set"):
         plan_pipeline(campaign, "screen")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_epitope_validation_uses_generator_hotspots_not_campaign_default(campaign, tmp_path, scorer_configs):
@@ -272,7 +272,7 @@ def test_epitope_validation_uses_generator_hotspots_not_campaign_default(campaig
     init_pipeline(campaign, "screen", ["geometry", "fold"], design="rfd4_proteina")
     with pytest.raises(ValueError, match="epitope requires source target hotspots"):
         plan_pipeline(campaign, "screen")
-    assert not (campaign / "runs").exists()
+    assert not list((campaign / "runs").iterdir())
 
 
 def test_existing_source_context_overrides_current_campaign_and_scorer_hotspots(campaign):

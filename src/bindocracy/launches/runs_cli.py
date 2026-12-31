@@ -1,0 +1,116 @@
+"""Human prompts and machine flags call the same authored-run services."""
+from pathlib import Path
+from typing import Annotated
+
+import duckdb
+import typer
+import yaml
+
+from bindocracy.cli_output import can_prompt, emit, fail
+from bindocracy.launches.authoring import load_campaign
+from bindocracy.launches.runs import (
+    add_campaign_scorer,
+    installed_tools,
+    new_run,
+    run_campaign,
+)
+from bindocracy.launches.scoring import score_database
+from bindocracy.onboarding.scorers import PRESETS, preset_settings
+
+_ERRORS = (OSError, ValueError, RuntimeError, KeyError, yaml.YAMLError, duckdb.Error)
+
+
+def new_run_command(
+    name: Annotated[str, typer.Argument(help="Stable authored run name.")],
+    directory: Annotated[Path, typer.Option(help="Campaign directory.")] = Path("."),
+    config: Annotated[Path | None, typer.Option(help="Run YAML with generators, scorers and orchestration.")] = None,
+    generator: Annotated[list[str] | None, typer.Option(help="Installed generator tool; repeat for parallel generators.")] = None,
+    scorer: Annotated[list[str] | None, typer.Option(help="Campaign scorer name or explicit preset; repeat as needed.")] = None,
+    binder_length: Annotated[int | None, typer.Option(min=1)] = None,
+    interactive: Annotated[bool, typer.Option("--interactive", "--tui", help="Use terminal prompts (never in JSON mode).")] = False,
+) -> None:
+    """Author a generator+scorer run with independent editable tool YAML files."""
+    try:
+        if interactive and not can_prompt():
+            raise ValueError("--interactive/--tui requires a terminal and cannot be used with --json")
+        if config is not None and (generator or scorer or binder_length is not None):
+            raise ValueError("Use --config or tool-selection flags, not both")
+        if config is None:
+            if not generator or not scorer:
+                if not can_prompt():
+                    raise ValueError("Supply --config RUN.yaml or both --generator TOOL and --scorer NAME")
+                choices = installed_tools(directory)
+                typer.echo("Installed generators: " + ", ".join(choices["generators"]))
+                typer.echo("Installed scorer plugins: " + ", ".join(choices["scorers"]))
+                if not generator:
+                    generator = [item.strip() for item in typer.prompt("Generators (comma-separated)").split(",")]
+                if not scorer:
+                    _, root = load_campaign(directory)
+                    local = sorted(path.parent.name for path in (root / "scorers").glob("*/config.yaml"))
+                    presets = [preset for preset in PRESETS if preset_settings(preset)[0] in choices["scorers"]]
+                    typer.echo("Choose a campaign scorer or explicit preset: " + ", ".join(dict.fromkeys([*local, *presets])))
+                    scorer = [item.strip() for item in typer.prompt("Scorers (comma-separated)").split(",")]
+            if binder_length is None and can_prompt():
+                binder_length = typer.prompt("Binder length", type=int)
+        result = new_run(directory, name, config=config, generators=generator or (),
+                         scorers=scorer or (), binder_length=binder_length)
+    except _ERRORS as error:
+        fail(error, code="run_config_error")
+    emit(result, text=f"Created {result['config']}\nEdit per-tool settings/resources there; launch with bindocracy run {name}.")
+
+
+def run_command(
+    name: Annotated[str, typer.Argument(help="Authored run name or 'all'.")],
+    directory: Annotated[Path, typer.Option()] = Path("."),
+) -> None:
+    """Dispatch enabled runs under shared campaign limits; repeat safely to attach."""
+    try:
+        result = run_campaign(directory, name)
+    except _ERRORS as error:
+        fail(error, code="run_error")
+    emit(result, text="\n".join(f"{run['name']}: {run['state']}" for run in result["runs"]))
+
+
+def add_scorer_command(
+    name: Annotated[str, typer.Argument(help="Campaign-local scorer configuration name.")],
+    directory: Annotated[Path, typer.Option()] = Path("."),
+    config: Annotated[Path | None, typer.Option(help="Explicit native model protocol or LaunchConfig YAML.")] = None,
+    preset: Annotated[str | None, typer.Option(help="Explicit scientific preset, e.g. sequence or boltz2-smoke.")] = None,
+) -> None:
+    """Add a scorer without generating any new candidates."""
+    try:
+        if config is None and preset is None and can_prompt():
+            typer.echo("Presets: " + ", ".join(PRESETS))
+            preset = typer.prompt("Scoring preset (or enter a YAML file path)")
+            if preset not in PRESETS:
+                config, preset = Path(preset), None
+        result = add_campaign_scorer(directory, name, config=config, preset=preset)
+    except _ERRORS as error:
+        fail(error, code="scorer_config_error")
+    emit(result, text=f"Created {result['config']}\nScore existing candidates: bindocracy score all --scorer {name}")
+
+
+def score_command(
+    scope: Annotated[str, typer.Argument(help="Use 'all' for campaign database candidates.")],
+    directory: Annotated[Path, typer.Option()] = Path("."),
+    scorer: Annotated[str | None, typer.Option(help="Campaign scorer; omitted means every configured campaign scorer.")] = None,
+) -> None:
+    """Score missing exact protocol/metric/replica measurements, without regeneration."""
+    try:
+        if scope != "all":
+            raise ValueError("Use bindocracy score all [--scorer NAME]")
+        result = score_database(directory, scorer=scorer)
+    except _ERRORS as error:
+        fail(error, code="score_error")
+    emit(result, text="\n".join(
+        f"{item['scorer']}: {item['complete']}/{item['candidates']} complete; "
+        f"{item['missing']} missing, {item['new_candidates']} newly dispatched"
+        for item in result["scorers"]
+    ))
+
+
+def register(root: typer.Typer) -> None:
+    root.command("new-run")(new_run_command)
+    root.command("run")(run_command)
+    root.command("add-scorer")(add_scorer_command)
+    root.command("score")(score_command)

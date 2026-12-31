@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from http.client import HTTPException
 from importlib.resources import files
@@ -81,6 +82,27 @@ def _atomic_text(path: Path, content: str) -> None:
             temporary.unlink(missing_ok=True)
 
 
+@contextmanager
+def _weight_path_lock(root: Path, relative: str):
+    # Shared ancestor locks allow distinct files in the same model library to
+    # download concurrently. An archive's exclusive leaf also excludes writes
+    # underneath it; equal/shared assets are verified and reused after waiting.
+    parts = relative_path(relative).split("/")
+    with ExitStack() as locks:
+        for index in range(1, len(parts) + 1):
+            key = sha256("/".join(parts[:index]).encode()).hexdigest()
+            locks.enter_context(_lock(root, f".bindocracy-weight-{key}.lock",
+                                      wait=True, shared=index < len(parts)))
+        yield
+
+
+def _check_refs(bundle: WeightBundle, root: Path) -> None:
+    for relative, text in bundle.files.items():
+        path = _safe_path(root, relative)
+        if path.exists() and (not path.is_file() or path.read_text() != text):
+            raise ValueError(f"Existing cache reference conflicts with this pinned model: {path}; use a new weights directory")
+
+
 def acquire_weights(bundle: WeightBundle, root: Path, *, accept_license: bool) -> dict:
     """Publish complete assets individually; retries reuse verified completed files.
 
@@ -95,15 +117,12 @@ def acquire_weights(bundle: WeightBundle, root: Path, *, accept_license: bool) -
     manifest = bundle.model_dump(mode="json")
     identity = sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
     reused = acquired = 0
-    with _lock(root, ".bindocracy-weights.lock"):
+    with _lock(root, ".bindocracy-weights.lock", wait=True):
         metadata = _safe_path(root, ".bindocracy-weights")
         metadata.mkdir(exist_ok=True)
-        # Ref conflicts must fail before downloading a second model revision.
-        for relative, text in bundle.files.items():
-            path = _safe_path(root, relative)
-            if path.exists() and (not path.is_file() or path.read_text() != text):
-                raise ValueError(f"Existing cache reference conflicts with this pinned model: {path}; use a new weights directory")
-        for asset in bundle.assets:
+        _check_refs(bundle, root)
+    for asset in bundle.assets:
+        with _weight_path_lock(root, asset.path):
             destination = _safe_path(root, asset.path)
             descriptor = asset.model_dump(mode="json", exclude={"id"})
             key = sha256(json.dumps(descriptor, sort_keys=True).encode()).hexdigest()
@@ -126,12 +145,22 @@ def acquire_weights(bundle: WeightBundle, root: Path, *, accept_license: bool) -
             with tempfile.TemporaryDirectory(prefix=".weights-stage-", dir=destination.parent) as temporary:
                 stage = Path(temporary) / "asset"
                 digest = download(asset, stage)
-                if isinstance(asset, ArchiveAsset):
-                    # Persist before publication so a crash never leaves an
-                    # installed tree without its verification provenance.
-                    _atomic_text(receipt, json.dumps({"asset": descriptor, "tree_sha256": digest}, sort_keys=True))
-                os.rename(stage, destination)
+                with _lock(root, ".bindocracy-weights.lock", wait=True):
+                    # Cache refs from another bundle can finish during this
+                    # download too. Publication must never overwrite them.
+                    destination = _safe_path(root, asset.path)
+                    if destination.exists():
+                        raise ValueError(f"Weight destination appeared during download: {destination}; no files overwritten")
+                    if isinstance(asset, ArchiveAsset):
+                        # Persist before publication so a crash never leaves an
+                        # installed tree without its verification provenance.
+                        _atomic_text(receipt, json.dumps({"asset": descriptor, "tree_sha256": digest}, sort_keys=True))
+                    os.rename(stage, destination)
             acquired += 1
+    with _lock(root, ".bindocracy-weights.lock", wait=True):
+        # Another model may have completed while this one downloaded. Recheck
+        # under the publication lock; never overwrite its cache references.
+        _check_refs(bundle, root)
         for relative, text in bundle.files.items():
             path = _safe_path(root, relative)
             if not path.exists():
@@ -194,7 +223,7 @@ def weights_list() -> None:
     console = Console()
     with console.capture() as capture:
         console.print(table)
-        console.print("Chai-1: weights and ESM2 are embedded by tools-install chai1-0.6.1-source.\n"
+        console.print("Chai-1: weights and ESM2 are embedded by tools install chai1-0.6.1-source.\n"
                       "Sequence, geometry and ranking: no weights. AF3: user-supplied authorized weights only.\n"
                       "Download: bindocracy weights-install MODEL --project PROJECT --accept-license\n"
                       "Human interface: bindocracy tools --tui → Model weights")
@@ -231,6 +260,7 @@ def weights_install(
         if old and str(Path(old).resolve()) != value and not replace_registration:
             raise ValueError(f"{tool} already uses {old}. Choose that directory, or explicitly approve --replace-registration for a different library; existing models are not copied.")
         result = acquire_weights(bundle, root, accept_license=accept_license)
+        config, config_path = load_project(config_path, validate_installation=False)
         registered = tool in config.tools
         if registered:
             _register(config_path, tool, {"runtime": {field.split(".")[1]: value}}, replace=replace_registration)

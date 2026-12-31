@@ -47,13 +47,13 @@ def advance(research, prepared):
     [], [""], ["version", None], ["version", "\0"], ["version", "\n"],
     ["bash", "-c", "sbatch"], ["bindocracy", "pipeline-run", "x"],
     ["launch-plan", "x", "--on-compute"], ["pipeline-run", "x", "--resume"],
-    ["tools-install", "boltzgen-local", "--local-build"],
+    ["tools", "install", "boltzgen-local", "--local-build"],
     ["launch-add", "x", "--tool", "function", "--", "--on-compute"],
     ["launch-add", "../elsewhere", "--tool", "function"],
     ["results", "--directory", "/tmp"],
-    ["tools-list", "--project", "/tmp"],
+    ["tools", "list", "--project", "/tmp"],
     ["results", "--directory=.", "--directory=.."],
-    ["tools-catalog", "/tmp/recipe.yaml"],
+    ["tools", "catalog", "/tmp/recipe.yaml"],
     ["config", "schema", "--help"],
     ["launch-add", "outside", "--tool", "function", "--config", "/tmp/model.yaml"],
     ["pipeline-results", "screen", "--output", "/tmp/export.json"],
@@ -258,7 +258,7 @@ def test_native_pipeline_authoring_preserves_repeated_scientific_choices(researc
 def test_source_build_reserves_native_cpu_allocation_without_building(research):
     config, _, scheduler = research
     config["permissions"].update(allow_build=True, accepted_licenses=["boltzgen-source"])
-    prepared = prepare(research, ["tools-install", "boltzgen-source", "--allow-build",
+    prepared = prepare(research, ["tools", "install", "boltzgen-source", "--allow-build",
         "--build-cpus", "3", "--build-walltime", "00:20:00"])
     assert prepared["costs"] == {"gpu_hours": 0, "cpu_hours": 1.0}
     assert not Path(prepared["native"]["directory"]).exists()
@@ -269,14 +269,14 @@ def test_install_and_license_permissions_precede_allocation(research):
     config, _, scheduler = research
     config["permissions"]["install_tools"] = False
     with pytest.raises(ValueError, match="install_tools"):
-        prepare(research, ["tools-link", "boltzgen-local"])
+        prepare(research, ["tools", "link", "boltzgen-local"])
     config["permissions"]["install_tools"] = True
     with pytest.raises(ValueError, match="cannot accept"):
-        prepare(research, ["tools-link", "boltzgen-local", "--accept-license"], "2")
+        prepare(research, ["tools", "link", "boltzgen-local", "--accept-license"], "2")
     recipe = actions._registered_recipe("boltzgen-source")
     config["permissions"]["accepted_licenses"] = [recipe.id]
     with pytest.raises(ValueError, match="allow_build"):
-        prepare(research, ["tools-install", recipe.id, "--allow-build"], "3")
+        prepare(research, ["tools", "install", recipe.id, "--allow-build"], "3")
     assert scheduler.args == []
 
 
@@ -284,7 +284,7 @@ def install_prepared(research, identifier="1"):
     _, work, _ = research
     image = work / "boltzgen.sif"
     image.write_bytes(b"\0" * 32 + b"SIF_MAGIC\0")
-    return prepare(research, ["tools-install", "boltzgen-local", "--asset", f"image={image}",
+    return prepare(research, ["tools", "install", "boltzgen-local", "--asset", f"image={image}",
         "--root", str(work / "library"), "--replace-registration", "--build-cpus", "2", "--build-walltime", "00:03:00"], identifier)
 
 
@@ -339,7 +339,7 @@ def test_link_requires_no_allocation_and_preserves_audited_registration(research
     config, work, scheduler = research
     image = work / "linked.sif"
     image.write_bytes(b"\0" * 32 + b"SIF_MAGIC\0")
-    prepared = prepare(research, ["tools-link", "boltzgen-local", "--asset", f"image={image}",
+    prepared = prepare(research, ["tools", "link", "boltzgen-local", "--asset", f"image={image}",
         "--root", str(work / "links"), "--replace-registration"])
     result = advance(research, prepared)
     assert result["state"] == "completed", result
@@ -354,7 +354,7 @@ def test_explicit_shared_provisioning_paths_keep_native_permission_boundary(rese
     shared.mkdir()
     image = shared / "boltzgen.sif"
     image.write_bytes(b"\0" * 32 + b"SIF_MAGIC\0")
-    command = ["tools-link", "boltzgen-local", "--directory", str(shared),
+    command = ["tools", "link", "boltzgen-local", "--directory", str(shared),
                "--root", str(shared / "registry"), "--replace-registration"]
     config["permissions"]["install_tools"] = False
     with pytest.raises(actions.PreflightRejected, match="install_tools"):
@@ -428,7 +428,7 @@ def test_rejected_preflight_is_distinct_from_reserved_identity_corruption(resear
         prepare(research, ["pipeline-run", "not-authored"])
     prepared = prepare(research, ["version"], "2")
     with pytest.raises(ValueError) as error:
-        prepare(research, ["tools-list"], "2")
+        prepare(research, ["tools", "list"], "2")
     assert not isinstance(error.value, actions.PreflightRejected)
     assert advance(research, prepared)["state"] == "completed"
 

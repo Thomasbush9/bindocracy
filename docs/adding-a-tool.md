@@ -63,7 +63,7 @@ Templates must use the selected target and explicit binder length, preserve
 scientific overrides, and reject unsupported numbering or missing assets. Never
 invent hotspots, download models or execute containers during authoring.
 
-`setup`, `tools-list`, and `new-campaign` discover this optional hook through the
+`setup`, `tools list`, and `new-campaign` discover this optional hook through the
 registry; no CLI special cases or second generator catalog are needed. Evaluators
 and utilities keep `authoring = None`. See `tools/rfd4_proteina/template.py` and
 `tests/test_generator_templates.py` for native-spec and preflight examples.
@@ -74,10 +74,10 @@ and utilities keep `authoring = None`. See `tools/rfd4_proteina/template.py` and
 
 1. Discover the registered plugin and its typed configuration before writing
    code. An installation recipe cannot register a new Python plugin.
-2. Inspect the installation catalog first. `tools-catalog` and `tools-list`
-   show one entry per tool; `tools-catalog RECIPE` shows descriptions, upstream
+2. Inspect the installation catalog first. `tools catalog` and `tools list`
+   show one entry per tool; `tools catalog RECIPE` shows descriptions, upstream
    URLs, resource requirements and local path validation. Use
-   `tools-catalog RECIPE --definition` to review exact acquisition inputs.
+   `tools catalog RECIPE --definition` to review exact acquisition inputs.
    A link-only entry is not a public image download. Never invent a download URL,
    digest, upstream commit or license entitlement to make a tool appear installable.
 3. Prefer a trusted prebuilt image. Pin downloads by SHA-256 and source builds
@@ -117,9 +117,9 @@ profiles as profiles, not minimums. Leave unknown requirements explicitly unknow
 Presentation changes must not change acquisition recipe fingerprints. Adapters
 stay in the installed wheel; do not copy plugin Python files into an environment.
 
-For the user workflow, prefer `setup`, `target-add`, `new-campaign`,
-`tools-link`/`tools-install`, `launch-add`, `run`, and `pipeline-init`.
-`generate-all` (also `run --all`) runs independent generation configurations in
+For the user workflow, prefer `tools init`, `tools link`/`tools install`,
+`target-add`/`create-target`, `new-campaign`, `new-run`, `run` and `score`.
+The advanced native `generate-all` command runs independent generation configurations in
 parallel within the campaign resource ceilings; it is not an autonomous research
 loop. `pipeline-init --preset MODEL-smoke` creates and
 wires standard scoring stages. Do not make the user write producer UUIDs or
@@ -127,7 +127,7 @@ hand-wire an unambiguous standard pipeline. Preserve each source run's frozen
 hotspots when scoring; do not reuse a subsequently edited generator's target.
 
 Recipe `local` assets may declare finite relative `locations` for
-`tools-link --directory`. Missing/ambiguous assets must require an explicit
+`tools link --directory`. Missing/ambiguous assets must require an explicit
 choice; do not recursively scan shared filesystems or silently select the first
 image. A previous project's registered paths may be linked, but its scratch
 directory must not become the new user's scratch. Public RFD4 runtime/download
@@ -153,9 +153,9 @@ requires explicit registration replacement; never silently drop the models
 already used by a project. Do not modify a shared read-only library.
 Chai-1 embeds weights during its source build. AlphaFold 3 weights
 require the user's authorization and supplied file, never an access workaround.
-Use `--json tools-catalog` for machine-readable acquisition options,
-`tools-catalog RECIPE --definition` to review sources, and explicit
-`tools-install`/`tools-link` commands rather than TUI automation for unattended
+Use `--json tools catalog` for machine-readable acquisition options,
+`tools catalog RECIPE --definition` to review sources, and explicit
+`tools install`/`tools link` commands rather than TUI automation for unattended
 agents. Registration is a file check, not model execution qualification.
 GPU execution still uses Slurm; provisioning on another machine does not
 introduce a local execution backend.
@@ -406,7 +406,7 @@ After installing the plugin, configuring its assets and registering a target,
 use the public campaign interface from the installed environment:
 
 ```bash
-bindocracy tools-describe yourtool
+bindocracy tools describe yourtool
 bindocracy new-campaign tool-smoke --target YOUR_REGISTERED_TARGET --tools yourtool
 cd tool-smoke
 # Edit launches/yourtool/config.yaml: one task, minimal supported output count,

@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from bindocracy.onboarding import target_cli
 from bindocracy.onboarding.project import Project
+from bindocracy.runs.msa import _job_result
 
 creation_request = target_fixtures.creation_request
 
@@ -175,3 +176,126 @@ def test_configure_preserves_existing_user_edits(target_command):
     assert "already exists" in result.output
     assert saved.read_text() == "sequence: MYEDIT\n"
     assert calls["msa"] == calls["submit"] == 0
+
+
+class PollClock:
+    def __init__(self, advance=lambda: None):
+        self.elapsed = 0
+        self.advance = advance
+
+    def monotonic(self):
+        return self.elapsed
+
+    def sleep(self, seconds):
+        self.elapsed += seconds
+        self.advance()
+
+
+def test_wait_collects_existing_job_through_live_queue_and_accounting_gaps(target_command, monkeypatch):
+    app, source, config, calls, _ = target_command
+    native = target_fixtures.creation.native_msa
+    original_scheduler = native._scheduler
+    phase = 0
+    accounting = ["", "", "200|UNKNOWN|\n", "200|COMPLETED|\n", "200|COMPLETED|0:0\n"]
+    queue = ["200|PENDING\n", "", "200|RUNNING\n", "", ""]
+
+    class LaggingScheduler(original_scheduler):
+        def submit(self, args):
+            job = super().submit(args)
+            target_fixtures.prediction(config)
+            return job
+
+        def _call(self, argv):
+            return accounting[phase] if argv[0] == "sacct" else queue[phase]
+
+    def advance():
+        nonlocal phase
+        # Even a usable structure is not published until successful accounting.
+        assert not config.output.exists()
+        phase += 1
+
+    monkeypatch.setattr(native, "_scheduler", LaggingScheduler)
+    monkeypatch.setattr(native, "_job_result", _job_result)
+    monkeypatch.setattr(target_cli, "time", PollClock(advance))
+    result = CliRunner().invoke(app, ["sample", "--config", str(source), "--wait"])
+    assert result.exit_code == 0, result.output
+    assert phase == 4 and calls["submit"] == 1 and calls["msa"] == 1
+    assert "Target sample: completed" in result.output
+    assert "Scheduler status unconfirmed" in result.stderr
+    for suffix in ("fasta", "yaml", "a3m", "pdb", "cif"):
+        assert (config.output / f"sample.{suffix}").is_file()
+    record = json.loads((config.output.parent / f".{config.output.name}.creation/creation.json").read_text())
+    assert record["prediction"]["job_id"] == "200" and "error" not in record
+
+
+@pytest.mark.parametrize("uncertain_submit", [False, True])
+def test_wait_is_bounded_and_does_not_resubmit_unknown_jobs(target_command, monkeypatch, uncertain_submit):
+    app, source, config, calls, _ = target_command
+    calls["state"] = "UNKNOWN"
+    calls["uncertain"] = uncertain_submit
+    clock = PollClock()
+    monkeypatch.setattr(target_cli, "time", clock)
+    result = CliRunner().invoke(app, ["sample", "--config", str(source), "--wait"])
+    assert result.exit_code == 1
+    assert clock.elapsed == target_cli._UNKNOWN_GRACE_SECONDS
+    assert "Rerun the same command to resume tracking" in result.output
+    assert calls["submit"] == 1 and not config.output.exists()
+    if not uncertain_submit:
+        target_fixtures.prediction(config)
+        calls["state"] = "COMPLETED"
+        collected = CliRunner().invoke(app, ["sample", "--config", str(source), "--wait"])
+        assert collected.exit_code == 0, collected.output
+        assert (config.output / "sample.pdb").is_file()
+        assert calls["submit"] == 1
+
+
+def test_nonwaiting_unknown_returns_immediately_and_can_be_resumed(target_command, monkeypatch):
+    app, source, config, calls, _ = target_command
+    calls["state"] = "UNKNOWN"
+    clock = PollClock()
+    monkeypatch.setattr(target_cli, "time", clock)
+    result = CliRunner().invoke(app, ["sample", "--config", str(source)])
+    assert result.exit_code == 1 and clock.elapsed == 0
+    assert "Rerun the same command" in result.output
+    assert not config.output.exists()
+    target_fixtures.prediction(config)
+    calls["state"] = "COMPLETED"
+    collected = CliRunner().invoke(app, ["sample", "--config", str(source)])
+    assert collected.exit_code == 0, collected.output
+    assert calls["submit"] == 1 and (config.output / "sample.cif").is_file()
+
+
+def test_known_failure_during_wait_stops_without_visibility_retry(target_command, monkeypatch):
+    app, source, config, calls, _ = target_command
+    calls["state"] = "FAILED"
+    clock = PollClock()
+    monkeypatch.setattr(target_cli, "time", clock)
+    result = CliRunner().invoke(app, ["sample", "--config", str(source), "--wait"])
+    assert result.exit_code == 1 and clock.elapsed == 0
+    assert "Prediction failed" in result.output
+    assert calls["submit"] == 1 and not config.output.exists()
+
+
+def test_wait_resets_visibility_grace_when_job_becomes_visible(target_command, monkeypatch):
+    app, source, config, calls, _ = target_command
+    native = target_fixtures.creation.native_msa
+    clock = PollClock()
+    grace = target_cli._UNKNOWN_GRACE_SECONDS
+
+    def observed(job):
+        elapsed = clock.elapsed
+        if elapsed == grace - 2:
+            state = "RUNNING"
+        elif elapsed >= 2 * grace - 4:
+            target_fixtures.prediction(config)
+            state = "COMPLETED"
+        else:
+            state = "UNKNOWN"
+        return {"state": state, "exit_code": "0:0" if state == "COMPLETED" else None}
+
+    monkeypatch.setattr(native, "_job_result", observed)
+    monkeypatch.setattr(target_cli, "time", clock)
+    result = CliRunner().invoke(app, ["sample", "--config", str(source), "--wait"])
+    assert result.exit_code == 0, result.output
+    assert clock.elapsed > grace
+    assert calls["submit"] == 1 and (config.output / "sample.pdb").is_file()

@@ -23,6 +23,7 @@ Develop and verify in isolated environments; publish repository changes only.
 - [x] Installed-list follow-up: compact green INSTALLED labels, only the selected project's installed tools, and locally available scorer weights/variants; keep catalog discovery separate.
 - [x] Target predictors/configuration: offer installed scorers, retain an editable target-generation YAML before launch, and propagate recycling/sampling settings to prediction.
 - [x] Pasted target input: accept long/wrapped sequences and single-record FASTA text without treating them as filenames; publish matching FASTA, YAML, searched MSA, PDB and CIF.
+- [x] Target monitoring: use the live Slurm queue when accounting lags, tolerate temporary unknown status with a bounded wait, and resume the recorded job without duplicate submission or premature publication.
 
 ## Branch and environment
 

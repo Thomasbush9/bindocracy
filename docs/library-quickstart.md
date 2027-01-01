@@ -118,7 +118,9 @@ Alternatively, `bindocracy create-target monomer --tui --wait` prompts and launc
 
 Generation needs configured MSA assets and scheduler settings. If they are missing, use **MSA setup** and **General configuration** in `bindocracy tools --tui` once. The MSA image must provide GPU-capable `colabfold_search`; its database must contain prepared UniRef/environmental components. Bindocracy does not download these databases or call a public MSA server. See [MSA asset requirements](install-slurm.md#optional-generate-or-reuse-the-target-msa). Backends that do not consume an MSA still generate and retain one for analysis.
 
-Without `--wait`, repeat the same command to resume the recorded job state. Successful creation publishes **`monomer.fasta`, `monomer.a3m` (MSA), `monomer.pdb`, `monomer.cif`, `monomer.yaml`** and a creation receipt, then registers the target in the selected environment. No alignment or structure is fabricated when prerequisites are missing. A fully standalone configuration can instead publish files for subsequent `target-add`.
+Without `--wait`, repeat the same command to resume the recorded job state. When Slurm accounting lags, Bindocracy also checks the live queue. `--wait` tolerates up to 60 seconds of continuously unconfirmed scheduler status before returning `unknown`; rerunning resumes the same job, never submits a replacement. A disappearing queue entry alone is not proof of success.
+
+Successful creation publishes **`monomer.fasta`, `monomer.a3m` (MSA), `monomer.pdb`, `monomer.cif`, `monomer.yaml`** and a creation receipt, then registers the target in the selected environment. The output directory appears only after successful collection; intermediate files remain in `.monomer.creation/`. No alignment or structure is fabricated when prerequisites are missing. A fully standalone configuration can instead publish files for subsequent `target-add`.
 
 ## 4. Create the campaign
 

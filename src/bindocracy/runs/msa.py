@@ -197,16 +197,42 @@ def _scheduler():
 
 
 def _job_result(job_id: str) -> dict:
-    """Only allocation accounting with a successful exit proves completion."""
-    output = _scheduler()._call([
-        "sacct", "--allocations", "--noheader", "--parsable2", "--jobs", job_id,
-        "--format=JobIDRaw,State%64,ExitCode",
-    ])
+    """Use live queue evidence during accounting gaps, never to prove success."""
+    from bindocracy.campaign.control import CampaignError
+
+    scheduler = _scheduler()
+    accounting_error = None
+    status = {"state": "UNKNOWN", "exit_code": None}
+    try:
+        output = scheduler._call([
+            "sacct", "--allocations", "--noheader", "--parsable2", "--jobs", job_id,
+            "--format=JobIDRaw,State%64,ExitCode",
+        ])
+    except CampaignError as error:
+        accounting_error = error
+        output = ""
     for line in output.splitlines():
         fields = line.strip().split("|")
         if len(fields) >= 3 and fields[0] == job_id and fields[1].strip():
-            return {"state": fields[1].split()[0].rstrip("+"), "exit_code": fields[2]}
-    return {"state": "UNKNOWN", "exit_code": None}
+            status = {"state": fields[1].split()[0].rstrip("+"), "exit_code": fields[2].strip()}
+            if (status["state"] in _ACTIVE or status["state"] in _FAILED
+                    or status["state"] == "COMPLETED" and status["exit_code"]):
+                return status
+            break
+    # A completed allocation may disappear between queries. Listing this user's
+    # queue avoids squeue --jobs turning that normal race into "Invalid job id".
+    queue = scheduler._call([
+        "squeue", "--user", str(os.getuid()), "--noheader", "--format=%i|%T",
+    ])
+    for line in queue.splitlines():
+        fields = line.strip().split("|")
+        if len(fields) >= 2 and fields[0] == job_id and fields[1].strip():
+            state = fields[1].split()[0].rstrip("+")
+            if state in _ACTIVE:
+                return {"state": state, "exit_code": None}
+    if accounting_error is not None:
+        raise accounting_error
+    return status
 
 
 def _plan_digest(plan: dict) -> str:
@@ -438,14 +464,6 @@ def _advance_locked(plan: dict, config: MsaConfig, namespace: Path) -> dict:
         scheduler = _job_result(record["job_id"])
         record["scheduler"] = scheduler
         state = scheduler["state"]
-        # Accounting can lag behind the queue. Neither an empty queue nor an
-        # unrecognized state is evidence of success, failure, or non-submission.
-        if state == "UNKNOWN":
-            matches = [row for row in _scheduler().snapshot(record["submitted_at"])
-                       if row["id"] == record["job_id"] and row["tag"] == record["marker"]]
-            if len(matches) == 1 and matches[0]["state"] in _ACTIVE:
-                state = matches[0]["state"]
-                record["scheduler"] = {"state": state, "exit_code": None}
     except CampaignError as error:
         record.update(status="unknown", error=str(error))
         _write_record(journal, record)

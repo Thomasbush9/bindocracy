@@ -22,6 +22,8 @@ from bindocracy.onboarding.target_creation import (
 from bindocracy.onboarding.targets import _manifest, add_target, load_target
 from bindocracy.tools.scorer.config import HAS_SAMPLER
 
+_UNKNOWN_GRACE_SECONDS = 60
+
 
 def _sequence_input(data: dict) -> None:
     typer.echo("Paste a protein sequence or single-record FASTA; finish with a blank line. "
@@ -185,9 +187,25 @@ def create_target_command(
                       "Edit predictor.recycling_steps and other settings before running.\n"
                       "No jobs submitted.")
             return
+        unknown_since = None
         while True:
             result = create_target(name, settings)
-            if not wait or result["state"] not in {"running", "submitting", "prepared"}:
+            if not wait:
+                break
+            if result["state"] == "unknown":
+                now = time.monotonic()
+                if unknown_since is None:
+                    unknown_since = now
+                    typer.echo(
+                        f"Scheduler status unconfirmed; waiting up to {_UNKNOWN_GRACE_SECONDS} seconds "
+                        "for visibility to recover. No job will be resubmitted.",
+                        err=True,
+                    )
+                elif now - unknown_since >= _UNKNOWN_GRACE_SECONDS:
+                    break
+            elif result["state"] in {"running", "submitting", "prepared"}:
+                unknown_since = None
+            else:
                 break
             time.sleep(2)
         if result["state"] == "completed":
@@ -206,7 +224,9 @@ def create_target_command(
     emit(result, text=f"Target {name}: {result['state']}\nReceipt: {result['receipt']}\nOutput: {result['output']}" +
          (f"\n{result['error']}" if result.get("error") else "") +
          (f"\nRegistered target: {name}" if result.get("registered_target") else "") +
-         (f"\nImport for campaigns: {result['import_hint']}" if result.get("import_hint") else ""))
+         (f"\nImport for campaigns: {result['import_hint']}" if result.get("import_hint") else "") +
+         ("\nRerun the same command to resume tracking; no job will be resubmitted."
+          if result["state"] == "unknown" else ""))
     if result["state"] in {"failed", "unknown"}:
         raise typer.Exit(1)
 

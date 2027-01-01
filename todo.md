@@ -20,6 +20,9 @@ Develop and verify in isolated environments; publish repository changes only.
 - [x] Installed inventory: make `bindocracy tools list` a readable view of configured, installed, file-validated tools, rather than the full plugin catalog. Keep discovery in `tools catalog` and distinguish file validation from GPU/model qualification.
 - [x] Verify the three changes through focused tests and the actual terminal interface without upgrading the installation under evaluation.
 - [x] Provide the current commands for target preparation, campaign creation and run authoring using the user's installed tools.
+- [x] Installed-list follow-up: compact green INSTALLED labels, only the selected project's installed tools, and locally available scorer weights/variants; keep catalog discovery separate.
+- [x] Target predictors/configuration: offer installed scorers, retain an editable target-generation YAML before launch, and propagate recycling/sampling settings to prediction.
+- [x] Pasted target input: accept long/wrapped sequences and single-record FASTA text without treating them as filenames; publish matching FASTA, YAML, searched MSA, PDB and CIF.
 
 ## Branch and environment
 

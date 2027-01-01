@@ -54,8 +54,6 @@ class TargetCreationConfig(ConfigModel):
     def scientific_contract(self):
         if (self.sequence is None) == (self.fasta is None):
             raise ValueError("Supply exactly one sequence or single-record FASTA")
-        if not self.predictor.use_target_msa:
-            raise ValueError("Target creation requires predictor.use_target_msa: true")
         if self.predictor.num_samples != 1:
             raise ValueError("Target creation predicts one monomer; num_samples must be 1")
         if self.predictor.name in DEPRECATED_MODELS:
@@ -67,11 +65,25 @@ class TargetCreationConfig(ConfigModel):
         return self
 
 
+def validate_target_name(name: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
+        raise ValueError("Target name must use letters, digits, underscores, and hyphens")
+
+
 def target_sequence(config: TargetCreationConfig) -> str:
+    """Normalize a FASTA file or literal sequence/FASTA text before writing state."""
     if config.fasta is not None:
         return _sequence(config.fasta)
-    sequence = "".join((config.sequence or "").split()).upper()
-    if not sequence or set(sequence) - set("ACDEFGHIKLMNPQRSTVWY"):
+    text = (config.sequence or "").strip()
+    if text.startswith(">"):
+        lines = text.splitlines()
+        if any(line.lstrip().startswith(">") for line in lines[1:]):
+            raise ValueError("Target FASTA text must contain exactly one sequence record")
+        text = "".join(lines[1:])
+    sequence = "".join(text.split()).upper()
+    if not sequence:
+        raise ValueError("Sequence must not be empty; supply protein residues after any FASTA header")
+    if set(sequence) - set("ACDEFGHIKLMNPQRSTVWY"):
         raise ValueError("Sequence must contain only the 20 standard protein amino acids")
     return sequence
 
@@ -115,10 +127,11 @@ def _prediction_command(config: TargetCreationConfig, work: Path) -> list[str]:
     model = config.predictor
     command = [str(config.runtime.exec_wrapper), "python", str(work / "score_designs.py"),
                "--design-set", str(work / "monomer.fasta"), "--target-fasta", str(work / "target.fasta"),
-               "--monomer-msa", str(work / "target.a3m"), "--model", model.name,
-               "--recycling", str(model.recycling_steps), "--num-samples", "1",
+               "--model", model.name, "--recycling", str(model.recycling_steps), "--num-samples", "1",
                "--seed", str(model.seed), "--readers", "monomer", "--save-structures",
                "--save-dir", str(work / "prediction")]
+    if model.use_target_msa:
+        command.extend(("--monomer-msa", str(work / "target.a3m")))
     if model.sampling_steps is not None:
         command.extend(("--sampling-steps", str(model.sampling_steps)))
     if model.variant is not None:
@@ -236,8 +249,7 @@ def _publish(config: TargetCreationConfig, work: Path, record: dict, sequence: s
 
 def create_target(name: str, config: TargetCreationConfig) -> dict:
     """Advance one explicit target request, attaching to existing work on replay."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
-        raise ValueError("Target name must use letters, digits, underscores, and hyphens")
+    validate_target_name(name)
     sequence = target_sequence(config)
     destination = config.output.expanduser().absolute()
     config = config.model_copy(update={"output": destination})

@@ -76,7 +76,7 @@ _LEGACY_IMAGES = {"rfdiffusion": "rfd.sif"}
 def list_tools(
     project: Annotated[Path | None, typer.Option(help="Project directory or config; otherwise discover from here.")] = None,
 ) -> None:
-    """Show configured, filesystem-validated tools; use tools catalog for discovery."""
+    """Show installed tools and local scorer weights for this project."""
     try:
         report = inventory_report(project)
     except (ValueError, OSError, KeyError) as error:

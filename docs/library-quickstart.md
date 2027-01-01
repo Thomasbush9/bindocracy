@@ -31,7 +31,7 @@ To install several tools, review each tool's recipe and settings, then choose **
 
 The queue shows estimated download bytes and cache-filesystem free space. Unknown image/build/extraction sizes stay explicitly unknown; overlapping model bundles may show only a lower bound. Free space is not a user-quota or peak-storage guarantee.
 
-For scripts, the equivalent initialization is `bindocracy tools init --cache /path/to/shared-or-private/cache`. `bindocracy tools list` shows only configured tools whose required files validate, including configured MSA assets. Invalid entries are reported separately. A valid scorer runtime does not mean every model or weight bundle is installed. Use `bindocracy tools catalog` to discover all supported tools.
+For scripts, the equivalent initialization is `bindocracy tools init --cache /path/to/shared-or-private/cache`. `bindocracy tools list` shows a compact table of installed tools marked **INSTALLED** in green, including MSA and the scorer models/Protenix variants whose required weight files are present. It uses the nearest project's configuration, falling back to your user configuration; the selected config is shown above the table. Missing/broken entries are reported separately, not mixed with installable tools. These are file checks, not proof of successful GPU inference. Use `bindocracy tools catalog` only to discover tools you could install.
 
 Configuration lives at `$HOME/.bindocracy/config.yaml`; installations are independent of campaigns. `BINDOCRACY_CONFIG` selects a different user config. `BINDOCRACY_CACHE` overrides the asset-cache location without changing registered external paths. A shared cache is storage, not a shared user identity: other users' configuration and campaigns must not be modified.
 
@@ -100,42 +100,25 @@ bindocracy target-add monomer --directory /path/to/target-files --chain A
 
 The directory must contain actual target inputs, not renamed placeholders. FASTA can be derived from a supplied structure. Imports currently require a standard amino-acid chain; chemically capped or nonstandard-residue structures need a suitable prepared protein target. Use `target-add --help` to select explicit files when multiple candidates exist.
 
-Alternatively, generate a target using installed MSA software/databases and an installed MSA-capable scorer backend. First configure the existing MSA assets once for your user environment:
+To generate a new target from your sequence:
 
 ```bash
-bindocracy msa-setup --container /shared/images/msa.sif \
-  --database /shared/mmseq2_db --cache /shared/msa-cache
+bindocracy create-target monomer --tui --configure
 ```
 
-The database and alignment-cache directories must already exist. The image must provide GPU-capable `colabfold_search`, and the database must contain prepared UniRef/environmental components. Bindocracy does not download these databases or call a public MSA server. **MSA setup** in `tools --tui` configures the same settings. See [MSA asset requirements](install-slurm.md#optional-generate-or-reuse-the-target-msa) for database prefixes and resource options.
+Paste the sequence or a single-record FASTA, including wrapped lines, then press Enter on a blank line to finish. A FASTA file path is also accepted. Choose from the scorer models installed in the selected configuration, then enter recycling steps, sampling settings and prediction resources. Protenix offers only installed variants.
 
-Then save `target.yaml`:
-
-```yaml
-sequence: MKKLAVALAVALAGALA
-output: ./monomer
-predictor:
-  name: boltz2
-  recycling_steps: 3
-  sampling_steps: 25
-  num_samples: 1
-  seed: 42
-  use_target_msa: true
-resources:
-  gpus: 1
-  cpus: 8
-  memory_gb: 64
-  walltime: '01:00:00'
-```
-
-The sequence is an input-format example, not a scientifically qualified target. Replace it with your monomer, or use `fasta: PATH` instead. Runtime, MSA and scheduler settings inherit from your user configuration; choose predictor settings supported by the installed backend.
+This writes **`monomer.creation.yaml`** without submitting jobs. Edit it to adjust `predictor.recycling_steps`, `predictor.sampling_steps`, the seed, or resources. Runtime, MSA and scheduler settings inherit from the current project/user configuration. Then launch:
 
 ```bash
-bindocracy create-target monomer --config target.yaml --wait
-# Interactive alternative: bindocracy create-target monomer --tui --wait
+bindocracy create-target monomer --config monomer.creation.yaml --wait
 ```
 
-Without `--wait`, repeat the same command to resume the recorded job state. It does not manufacture an alignment or structure when prerequisites are missing. Successful creation publishes matching `.fasta`, `.a3m`, `.pdb`, `.cif`, `.yaml` files and a creation receipt, then registers the target in the selected user environment. An entirely standalone configuration can instead publish files for subsequent `target-add`.
+Alternatively, `bindocracy create-target monomer --tui --wait` prompts and launches immediately. `--predictor esmfold2` preselects that installed model; it does not replace its scientific settings.
+
+Generation needs configured MSA assets and scheduler settings. If they are missing, use **MSA setup** and **General configuration** in `bindocracy tools --tui` once. The MSA image must provide GPU-capable `colabfold_search`; its database must contain prepared UniRef/environmental components. Bindocracy does not download these databases or call a public MSA server. See [MSA asset requirements](install-slurm.md#optional-generate-or-reuse-the-target-msa). Backends that do not consume an MSA still generate and retain one for analysis.
+
+Without `--wait`, repeat the same command to resume the recorded job state. Successful creation publishes **`monomer.fasta`, `monomer.a3m` (MSA), `monomer.pdb`, `monomer.cif`, `monomer.yaml`** and a creation receipt, then registers the target in the selected environment. No alignment or structure is fabricated when prerequisites are missing. A fully standalone configuration can instead publish files for subsequent `target-add`.
 
 ## 4. Create the campaign
 

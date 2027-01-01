@@ -27,6 +27,9 @@ Develop and verify in isolated environments; publish repository changes only.
 - [x] Run authoring: make `new-run --tui` an actual terminal form with multi-select tools, binder length, editable errors and cancellation; retain text prompts as `--interactive`.
 - [x] Run scorer selection: show only installed models and exact weight variants, including campaign scorer overrides; keep built-in CPU metrics separately identifiable.
 - [x] Generated target compatibility: publish complete monomer entity/polymer metadata for PXDesign, preserve author numbering and coordinates, and safely repair previously generated targets without another prediction.
+- [x] Per-tool run budgets: expose walltime, GPUs, CPUs, RAM and native design-count/attempt settings separately; explain accepted-design goals versus requested samples without estimating counts from walltime.
+- [x] Full run editing: configure each generator/scorer and orchestration before creation; reopen unsubmitted drafts through `edit-run --tui` or `--config`, preserving submitted runs and concurrent edits.
+- [x] Verify configuration editing through saved YAML, native tool inputs and actual terminal interaction; keep the installation under evaluation unchanged.
 
 ## Branch and environment
 

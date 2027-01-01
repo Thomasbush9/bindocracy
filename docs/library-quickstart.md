@@ -142,7 +142,16 @@ bindocracy new-run screen --generator boltzgen --scorer sequence --binder-length
 # bindocracy new-run screen --tui
 ```
 
-`--tui` opens a terminal form: select generators and scorers with Space, enter the binder length, then choose **Create run**. **Cancel** leaves the campaign unchanged. Configuration errors stay in the form so you can correct the selection. For sequential text prompts instead, use `--interactive`.
+`--tui` opens a terminal form: select generators and scorers with Space and enter the initial binder length. Open the configuration editor before creating the run to set **each tool's** walltime, GPUs, CPUs, RAM and scientific parameters. Tools keep separate settings; changing one does not change the others. Advanced YAML exposes the complete per-tool configuration, including nested model options, cluster settings and hotspots. Run-level configuration controls enablement and orchestration. Configuration errors stay in the editor for correction; cancelling does not save or submit anything. For sequential tool-selection prompts instead, use `--interactive`.
+
+**Walltime does not determine the number of binders.** It limits each worker's execution time; actual throughput and acceptance depend on the tool, target and protocol. Set the tool's native sampling budget separately:
+
+| Tool | Count settings | Meaning |
+| --- | --- | --- |
+| BindCraft2 | `sampling.jobs`, `sampling.designs_per_job`, `sampling.max_trajectories` | Independent jobs, accepted-design goal per job, and trajectory-attempt cap per job. Filters, the attempt cap or walltime can prevent reaching the goal; concurrent workers can overshoot it. |
+| PXDesign | `sampling.jobs`, `sampling.designs_per_job` | Independent jobs and requested samples per job. Its result table can include failed samples, so requested count is not successful-binder count. |
+
+Other native controls, such as PXDesign diffusion steps/preset and scorer recycling steps, remain independent of walltime and count.
 
 Scorer choices reflect installed model weights and their exact variants, not every backend supported by the scorer runtime. Named campaign scorers use their own effective runtime paths. `sequence`, `epitope` and `weighted-objective` are bundled CPU metrics, not downloaded prediction models. `sequence` is not a binding-quality score; smoke presets are lightweight test protocols, not scientific recommendations.
 
@@ -161,7 +170,15 @@ orchestration:
 
 Paths inside a referenced tool YAML resolve beside that YAML. The generated files contain the complete editable configuration, including inherited resources.
 
-Edit `runs/screen/run.yaml` and the per-tool YAML files beside it. The orchestration document lists at least one generator and one scorer. Each tool owns its settings and resources. Use `enabled: false` in `run.yaml` to skip a draft when dispatching all runs. Keep each stage's YAML separate, even when two stages use the same plugin.
+To reopen a saved **unsubmitted** run:
+
+```bash
+bindocracy edit-run screen --tui
+```
+
+For the same operation from a complete authored run-input YAML, use `bindocracy edit-run screen --config run-input.yaml`. You can also edit `runs/screen/run.yaml` and the per-tool YAML files beside it directly. Paths entered in the terminal editor resolve relative to the campaign directory; paths in imported YAML resolve relative to their source document.
+
+The orchestration document lists at least one generator and one scorer. Each tool owns its settings and resources. Use `enabled: false` in `run.yaml` to skip a draft when dispatching all runs. Keep each stage's YAML separate, even when two stages use the same plugin. The editor refuses to overwrite a submitted run or a draft changed since it was opened; use a new run name for changes to an already submitted experiment.
 
 ## 6. Run, inspect and revise
 

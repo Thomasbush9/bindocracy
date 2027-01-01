@@ -7,6 +7,7 @@ import typer
 import yaml
 
 from bindocracy.cli_output import can_prompt, emit, fail
+from bindocracy.launches.run_configuration import read_configuration, save_configuration
 from bindocracy.launches.runs import (
     add_campaign_scorer,
     installed_tools,
@@ -71,6 +72,34 @@ def new_run_command(
     emit(result, text=f"Created {result['config']}\nEdit per-tool settings/resources there; launch with bindocracy run {result['name']}.")
 
 
+def edit_run_command(
+    name: Annotated[str, typer.Argument(help="Saved, unsubmitted authored run name.")],
+    directory: Annotated[Path, typer.Option(help="Campaign directory.")] = Path("."),
+    config: Annotated[Path | None, typer.Option(help="Replacement run YAML; never opens an editor.")] = None,
+    tui: Annotated[bool, typer.Option("--tui", help="Edit all settings in a terminal (never in JSON mode).")] = False,
+) -> None:
+    """Edit a saved draft without submitting; submitted runs require a new named run."""
+    try:
+        if tui and config is not None:
+            raise ValueError("Use --config or --tui, not both")
+        if tui:
+            if not can_prompt():
+                raise ValueError("--tui requires a terminal and cannot be used with --json")
+            from bindocracy.launches.run_config_tui import run_edit_run_tui
+
+            result = run_edit_run_tui(directory, name)
+            if result is None:
+                return
+        else:
+            if config is None:
+                raise ValueError("Supply --tui or --config RUN.yaml to edit an unsubmitted run")
+            original = read_configuration(directory, name)
+            result = save_configuration(directory, name, config, original=original)
+    except _ERRORS as error:
+        fail(error, code="run_config_error")
+    emit(result, text=f"Saved {result['config']}\nNo jobs submitted.")
+
+
 def run_command(
     name: Annotated[str, typer.Argument(help="Authored run name or 'all'.")],
     directory: Annotated[Path, typer.Option()] = Path("."),
@@ -123,6 +152,7 @@ def score_command(
 
 def register(root: typer.Typer) -> None:
     root.command("new-run")(new_run_command)
+    root.command("edit-run")(edit_run_command)
     root.command("run")(run_command)
     root.command("add-scorer")(add_scorer_command)
     root.command("score")(score_command)

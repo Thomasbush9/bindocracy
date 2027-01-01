@@ -11,7 +11,9 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Footer, Header, Input, Label, SelectionList, Static
 
-from bindocracy.launches.runs import installed_tools, new_run
+from bindocracy.launches.run_config_tui import RunConfigurationScreen
+from bindocracy.launches.run_configuration import new_configuration, save_configuration
+from bindocracy.launches.runs import installed_tools
 
 
 class NewRunApp(App[dict | None]):
@@ -20,6 +22,7 @@ class NewRunApp(App[dict | None]):
     TITLE = "Bindocracy — new run"
     BINDINGS = (
         Binding("ctrl+s", "create", "Create run", priority=True),
+        Binding("ctrl+e", "configure", "Configure", priority=True),
         Binding("escape", "cancel", "Cancel", priority=True),
         Binding("ctrl+q", "cancel", "Cancel", show=False, priority=True),
     )
@@ -59,7 +62,8 @@ class NewRunApp(App[dict | None]):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(id="form"):
-            yield Static("Select tools with Space; Tab moves between fields. Create saves YAML only; no jobs are submitted.",
+            yield Static("Select tools with Space; Tab moves between fields. Configure edits each stage before saving; "
+                         "Create uses defaults. Neither submits jobs.",
                          id="instructions")
             with Horizontal(id="fields"):
                 with Vertical():
@@ -88,30 +92,51 @@ class NewRunApp(App[dict | None]):
                          id="models", markup=False)
             yield Static("", id="feedback", markup=False)
         with Horizontal(id="actions"):
-            yield Button("Create run", id="create", variant="primary")
+            yield Button("Configure…", id="configure", variant="primary")
+            yield Button("Create run", id="create")
             yield Button("Cancel", id="cancel")
         yield Footer()
 
     def on_mount(self) -> None:
         self.query_one("#generators", SelectionList).focus()
 
+    def configuration(self) -> dict:
+        generators = self.query_one("#generators", SelectionList).selected
+        scorers = self.query_one("#scorers", SelectionList).selected
+        if not generators or not scorers:
+            raise ValueError("Select at least one generator and one scorer.")
+        value = self.query_one("#binder-length", Input).value.strip()
+        if not value.isdecimal() or int(value) < 1:
+            raise ValueError("Binder length must be a positive integer.")
+        return new_configuration(
+            self.directory, self.query_one("#run-name", Input).value.strip(),
+            generators=generators, scorers=scorers, binder_length=int(value),
+        )
+
+    @on(Button.Pressed, "#configure")
+    def action_configure(self) -> None:
+        if isinstance(self.screen, RunConfigurationScreen):
+            return
+        try:
+            document = self.configuration()
+        except (OSError, ValueError, RuntimeError, KeyError, yaml.YAMLError, duckdb.Error) as error:
+            feedback = self.query_one("#feedback", Static)
+            feedback.update(str(error))
+            feedback.scroll_visible()
+            return
+        self.push_screen(RunConfigurationScreen(self.directory, document["name"], document))
+
     @on(Button.Pressed, "#create")
     def action_create(self) -> None:
         if self._saved:
             return
+        if isinstance(self.screen, RunConfigurationScreen):
+            self.screen.action_save()
+            return
         feedback = self.query_one("#feedback", Static)
         try:
-            generators = self.query_one("#generators", SelectionList).selected
-            scorers = self.query_one("#scorers", SelectionList).selected
-            if not generators or not scorers:
-                raise ValueError("Select at least one generator and one scorer.")
-            value = self.query_one("#binder-length", Input).value.strip()
-            if not value.isdecimal() or int(value) < 1:
-                raise ValueError("Binder length must be a positive integer.")
-            result = new_run(
-                self.directory, self.query_one("#run-name", Input).value.strip(),
-                generators=generators, scorers=scorers, binder_length=int(value),
-            )
+            document = self.configuration()
+            result = save_configuration(self.directory, document["name"], document)
         except (OSError, ValueError, RuntimeError, KeyError, yaml.YAMLError, duckdb.Error) as error:
             feedback.update(str(error))
             feedback.scroll_visible()

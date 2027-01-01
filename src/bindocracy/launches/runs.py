@@ -39,7 +39,6 @@ from bindocracy.pipelines.planning import (
     plan_pipeline,
 )
 from bindocracy.pipelines.wiring import wire
-from bindocracy.publication import publish_directory
 from bindocracy.store.records import canonical_json, sha256_text
 from bindocracy.tools import plugin_for
 
@@ -166,6 +165,12 @@ def _launch(campaign, value, stage, base, *, binder_length=None):
     if not isinstance(value, dict):
         raise ValueError("Each tool must be a configuration mapping, YAML path or installed tool name")  # noqa: TRY004 -- malformed YAML is a user configuration error
     value = copy.deepcopy(value)
+    if "settings" in value:
+        unknown = set(value) - LaunchConfig.model_fields.keys()
+        if unknown:
+            raise ValueError(f"Unknown launch configuration fields: {', '.join(sorted(unknown))}")
+        if value.get("schema_version", 1) != 1:
+            raise ValueError("Unsupported launch schema_version")
     tool = value.get("tool")
     choices = generator_tools() if stage == "design" else EVALUATOR_TOOLS
     if tool not in choices:
@@ -205,18 +210,20 @@ def _scorer_value(root, name):
 
 
 def new_run(directory, name, *, config=None, generators=(), scorers=(), binder_length=None):
-    campaign, root = load_campaign(directory)
-    campaign.require_execution()
-    base = _directory(root, name)
-    if base.exists():
-        raise ValueError(f"Run {name!r} already exists; edit its YAML or choose a new name")
+    from bindocracy.launches.run_configuration import _save_configuration
+
+    _, root = load_campaign(directory)
     if len(set(generators)) != len(generators) or len(set(scorers)) != len(scorers):
         raise ValueError("Repeated tool selections need distinct named entries in --config RUN.yaml")
-    source = Path(config).expanduser().resolve() if config else None
-    raw = _read_yaml(source) if source else {
+    raw = config if config is not None else {
         "generators": {tool: {"tool": tool, "binder_length": binder_length} for tool in generators},
         "scorers": {scorer: _scorer_value(root, scorer) for scorer in scorers},
     }
+    return _save_configuration(root, name, raw, binder_length=binder_length)
+
+
+def _prepare_run(campaign, name, raw, path_base, *, binder_length=None):
+    campaign.require_execution()
     if raw.get("name", name) != name:
         raise ValueError("Run name differs from the requested directory")
     if set(raw) - {"schema_version", "name", "enabled", "generators", "scorers", "orchestration"}:
@@ -232,8 +239,7 @@ def new_run(directory, name, *, config=None, generators=(), scorers=(), binder_l
             safe_name(label)
             if label in resolved:
                 raise ValueError("Generator and scorer stage names must be distinct")
-            resolved[label] = _launch(campaign, value, stage, source.parent if source else root,
-                                      binder_length=binder_length)
+            resolved[label] = _launch(campaign, value, stage, path_base, binder_length=binder_length)
             groups[role][label] = label + ".yaml"
     document = RunDocument.model_validate({
         **{key: value for key, value in raw.items() if key not in {"generators", "scorers"}},
@@ -242,16 +248,7 @@ def new_run(directory, name, *, config=None, generators=(), scorers=(), binder_l
     # Populate editable dependencies as well as per-tool defaults; ambiguity is
     # rejected before publication rather than silently choosing a scientific input.
     document = document.model_copy(update={"orchestration": _pipeline(campaign, document, resolved, name)})
-    base.parent.mkdir(exist_ok=True)
-    with authored_lock(root), tempfile.TemporaryDirectory(prefix=".run-", dir=base.parent) as temporary:
-        if base.exists():
-            raise ValueError(f"Run {name!r} already exists; edit its YAML or choose a new name")
-        staging = Path(temporary)
-        for label, launch in resolved.items():
-            (staging / f"{label}.yaml").write_text(yaml.safe_dump(launch.model_dump(mode="json"), sort_keys=False))
-        (staging / "run.yaml").write_text(yaml.safe_dump(document.model_dump(mode="json"), sort_keys=False))
-        publish_directory(staging, base)
-    return {"name": name, "config": str(base / "run.yaml"), "state": "EDITABLE", "submitted": False}
+    return document, resolved
 
 
 def _pipeline(campaign, document, launches, name):

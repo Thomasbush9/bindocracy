@@ -183,7 +183,7 @@ def test_parallel_authored_runs_share_native_campaign_capacity(campaign, tmp_pat
 
 def test_terminal_authoring_and_json_never_prompt(campaign, monkeypatch):
     monkeypatch.setattr(runs_cli, "can_prompt", lambda: True)
-    result = CliRunner().invoke(app, ["new-run", "terminal", "--tui", "--directory", str(campaign)],
+    result = CliRunner().invoke(app, ["new-run", "terminal", "--interactive", "--directory", str(campaign)],
                                 input="rfd4_proteina\nsequence\n12\n")
     assert result.exit_code == 0, result.output
     assert (campaign / "runs/terminal/sequence.yaml").is_file()

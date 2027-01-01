@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -20,6 +22,7 @@ from bindocracy.onboarding.target_creation import (
     validate_target_name,
 )
 from bindocracy.onboarding.targets import _manifest, add_target, load_target
+from bindocracy.onboarding.templates import merge
 from bindocracy.tools.scorer.config import HAS_SAMPLER
 
 _UNKNOWN_GRACE_SECONDS = 60
@@ -133,6 +136,20 @@ def create_target_command(
         data.setdefault("output", str((Path.cwd() / name).absolute()))
         if predictor is not None:
             data.setdefault("predictor", {})["name"] = predictor
+        destination = Path(data["output"]).expanduser().absolute()
+        work = destination.parent / f".{destination.name}.creation"
+        receipt = work / "creation.json"
+        replay = (
+            not configure and not work.is_symlink() and not receipt.is_symlink()
+            and receipt.is_file() and work.stat().st_uid == os.getuid()
+            and receipt.stat().st_uid == os.getuid()
+        )
+        if replay:
+            # Resume frozen science, including values originally entered at
+            # prompts. Explicit options still win; create_target checks the
+            # full request identity under its lock before doing any work.
+            frozen = json.loads(receipt.read_text())
+            data = merge(frozen["request"]["config"], data)
         # A complete standalone document needs no unrelated project or site.
         installation = None
         inherited = set()
@@ -154,9 +171,9 @@ def create_target_command(
                     raise ValueError("Missing scheduler settings: configure them with bindocracy tools --tui")
                 data["cluster"] = installation.cluster.model_dump(mode="json")
                 inherited.add("cluster")
-        available = {row["name"]: row for row in scorer_models(data["runtime"])}
+        available = {} if replay else {row["name"]: row for row in scorer_models(data["runtime"])}
         prompts = interactive or (config is None and sys.stdin.isatty())
-        if prompts:
+        if prompts and not replay:
             defaults = installation.resources.model_dump(mode="json") if installation is not None else {}
             _prompt(data, available, defaults)
         if "predictor" not in data:
@@ -165,9 +182,10 @@ def create_target_command(
             raise ValueError("Missing prediction resources: supply resources in YAML or use --interactive")
         settings = TargetCreationConfig.model_validate(data)
         normalized = target_sequence(settings)  # Validate before allocation or state writes.
-        installed = _installed_predictor(data["predictor"], available)
-        if settings.predictor.name == "protenix" and settings.predictor.variant not in installed["variants"]:
-            raise ValueError("Installed Protenix variants: " + ", ".join(installed["variants"]))
+        if not replay:
+            installed = _installed_predictor(data["predictor"], available)
+            if settings.predictor.name == "protenix" and settings.predictor.variant not in installed["variants"]:
+                raise ValueError("Installed Protenix variants: " + ", ".join(installed["variants"]))
         if installation is not None:
             _registered(installation, name, settings.output)
         if configure:

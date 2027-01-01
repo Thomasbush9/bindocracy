@@ -294,7 +294,9 @@ def _read_structure(
                 raise ConfigPreflightError(
                     "structure materialization requires exactly one model numbered 1"
                 )
-            atoms = pdbx.get_structure(document, model=1, altloc="all", extra_fields=extra)
+            atoms = pdbx.get_structure(
+                document, model=1, altloc="all", extra_fields=extra, use_author_fields=True,
+            )
     return document, atoms
 
 
@@ -344,8 +346,40 @@ def _validate_structure(atoms, sequence: str, chain: str) -> None:
         )
 
 
+def _monomer_cif_metadata(document, atoms, sequence: str, chain: str) -> None:
+    """Describe a sequence-validated predicted monomer, not an unknown user CIF."""
+    import numpy as np
+    from biotite.sequence import ProteinSequence
+    from biotite.structure.io import pdbx
+
+    if np.any(atoms.chain_id != chain) or np.any(atoms.hetero):
+        raise ConfigPreflightError("generated monomer must contain only its protein chain")
+    residues = {}
+    labels = np.empty(len(atoms), dtype=int)
+    for index, (number, insertion) in enumerate(zip(atoms.res_id, atoms.ins_code, strict=True)):
+        labels[index] = residues.setdefault((int(number), str(insertion)), len(residues) + 1)
+    block = document.block
+    # Replace, rather than mutate, the label column: Biotite initially shares it
+    # with auth_seq_id. Author numbers (including zero and insertions) stay intact.
+    block["atom_site"]["label_seq_id"] = pdbx.CIFColumn(labels)
+    block["atom_site"]["label_entity_id"] = pdbx.CIFColumn(np.ones(len(atoms), dtype=int))
+    block["entity"] = pdbx.CIFCategory({"id": ["1"], "type": ["polymer"]})
+    block["struct_asym"] = pdbx.CIFCategory({"id": [chain], "entity_id": ["1"]})
+    block["entity_poly"] = pdbx.CIFCategory({
+        "entity_id": ["1"], "type": ["polypeptide(L)"],
+        "nstd_linkage": ["no"], "nstd_monomer": ["no"], "pdbx_strand_id": [chain],
+        "pdbx_seq_one_letter_code": [sequence], "pdbx_seq_one_letter_code_can": [sequence],
+    })
+    block["entity_poly_seq"] = pdbx.CIFCategory({
+        "entity_id": ["1"] * len(sequence), "num": np.arange(1, len(sequence) + 1),
+        "mon_id": [ProteinSequence.convert_letter_1to3(letter) for letter in sequence],
+        "hetero": ["n"] * len(sequence),
+    })
+
+
 def _structure(
-    source: Path, source_kind: str, output: Path, kind: str, sequence: str, chain: str
+    source: Path, source_kind: str, output: Path, kind: str, sequence: str, chain: str,
+    *, generated_monomer: bool = False,
 ) -> None:
     import numpy as np
     from biotite.structure.io import pdb, pdbx
@@ -378,12 +412,15 @@ def _structure(
         target = pdbx.CIFFile()
         pdbx.set_structure(target, atoms)
         target.block["atom_site"]["id"] = pdbx.CIFColumn(atoms.atom_id)
-        # PDB without COMPND metadata declares no molecular entity assignments.
-        # Biotite otherwise invents one entity per chain; retain this uncertainty.
-        target.block["atom_site"]["label_entity_id"] = pdbx.CIFColumn(
-            np.zeros(len(atoms), dtype=int),
-            mask=np.full(len(atoms), pdbx.MaskValue.MISSING),
-        )
+        if generated_monomer:
+            _monomer_cif_metadata(target, atoms, sequence, chain)
+        else:
+            # Unknown coordinate inputs do not establish molecular entities.
+            # Keep the strict generic converter's lossless round-trip contract.
+            target.block["atom_site"]["label_entity_id"] = pdbx.CIFColumn(
+                np.zeros(len(atoms), dtype=int),
+                mask=np.full(len(atoms), pdbx.MaskValue.MISSING),
+            )
     else:
         target = pdb.PDBFile()
         target.set_structure(atoms, hybrid36=False)

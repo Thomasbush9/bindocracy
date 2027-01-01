@@ -13,6 +13,7 @@ from bindocracy.onboarding.project import Project
 from bindocracy.runs.msa import _job_result
 
 creation_request = target_fixtures.creation_request
+legacy_publication = target_fixtures.legacy_publication
 
 
 @pytest.fixture
@@ -133,6 +134,65 @@ def test_uninstalled_protenix_variant_is_rejected(target_command):
     assert "Installed Protenix variants: mini" in result.output
     assert not configured_path(config).exists()
     assert calls["msa"] == calls["submit"] == 0
+
+
+@pytest.mark.parametrize("from_config", [True, False])
+def test_repeat_command_repairs_legacy_cif_without_installed_predictor(
+    legacy_publication, tmp_path, from_config,
+):
+    config, calls, work, _ = legacy_publication
+    config.runtime.container.unlink()
+    config.runtime.exec_wrapper.unlink()
+    for path in config.runtime.weights.rglob("*.ckpt"):
+        path.unlink()
+    app = typer.Typer()
+    target_cli.register(app)
+    if from_config:
+        source = tmp_path / "replay.yaml"
+        source.write_text(yaml.safe_dump(config.model_dump(mode="json")))
+        arguments = ["sample", "--config", str(source)]
+    else:
+        # The original interactive command can recover its frozen scientific
+        # settings without presenting a now-empty installed-model menu.
+        arguments = ["sample", "--output", str(config.output), "--sequence", "AC", "--tui"]
+    before = {name: (config.output / name).read_bytes()
+              for name in ("sample.pdb", "sample.fasta", "sample.a3m", "sample.yaml")}
+    result = CliRunner().invoke(app, arguments)
+    assert result.exit_code == 0, result.output
+    assert "completed" in result.output
+    assert json.loads((config.output / "creation.json").read_text())["cif_metadata_version"] == 1
+    assert before == {name: (config.output / name).read_bytes() for name in before}
+    target_fixtures.creation._verify_published(
+        config.output, json.loads((work / "creation.json").read_text()),
+    )
+    assert calls["msa"] == calls["submit"] == 1
+
+
+@pytest.mark.parametrize("change", ["sequence", "predictor", "artifact"])
+def test_replay_without_installed_assets_preserves_request_and_edit_protections(
+    legacy_publication, tmp_path, change,
+):
+    config, calls, _, _ = legacy_publication
+    config.runtime.container.unlink()
+    config.runtime.exec_wrapper.unlink()
+    values = config.model_dump(mode="json")
+    if change == "sequence":
+        values["sequence"] = "AG"
+    elif change == "predictor":
+        values["predictor"]["seed"] += 1
+    else:
+        path = config.output / "sample.cif"
+        path.write_text(path.read_text() + "\n# edited\n")
+    before = {path.name: path.read_bytes() for path in config.output.iterdir()}
+    source = tmp_path / "changed.yaml"
+    source.write_text(yaml.safe_dump(values))
+    app = typer.Typer()
+    target_cli.register(app)
+    result = CliRunner().invoke(app, ["sample", "--config", str(source)])
+    assert result.exit_code != 0
+    assert "changed" in result.output
+    assert before == {path.name: path.read_bytes() for path in config.output.iterdir()}
+    assert calls["msa"] == calls["submit"] == 1
 
 
 def test_editing_saved_target_settings_changes_submitted_prediction(target_command):

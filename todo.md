@@ -24,6 +24,9 @@ Develop and verify in isolated environments; publish repository changes only.
 - [x] Target predictors/configuration: offer installed scorers, retain an editable target-generation YAML before launch, and propagate recycling/sampling settings to prediction.
 - [x] Pasted target input: accept long/wrapped sequences and single-record FASTA text without treating them as filenames; publish matching FASTA, YAML, searched MSA, PDB and CIF.
 - [x] Target monitoring: use the live Slurm queue when accounting lags, tolerate temporary unknown status with a bounded wait, and resume the recorded job without duplicate submission or premature publication.
+- [x] Run authoring: make `new-run --tui` an actual terminal form with multi-select tools, binder length, editable errors and cancellation; retain text prompts as `--interactive`.
+- [x] Run scorer selection: show only installed models and exact weight variants, including campaign scorer overrides; keep built-in CPU metrics separately identifiable.
+- [x] Generated target compatibility: publish complete monomer entity/polymer metadata for PXDesign, preserve author numbering and coordinates, and safely repair previously generated targets without another prediction.
 
 ## Branch and environment
 

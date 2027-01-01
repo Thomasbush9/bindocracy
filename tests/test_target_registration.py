@@ -218,6 +218,7 @@ def test_optional_cif_author_fields_preserve_explicit_residue_numbers(project, i
     pdbx.set_structure(document, atoms)
     del document.block["atom_site"]["auth_atom_id"]
     del document.block["atom_site"]["auth_comp_id"]
+    document.block["atom_site"]["label_seq_id"] = [1, 2, 1]
     source = inputs / "partial-author.cif"
     document.write(source)
     original = source.read_bytes()

@@ -25,6 +25,7 @@ from bindocracy.launches.authoring import (
 )
 from bindocracy.launches.execution import completed_run
 from bindocracy.launches.models import LaunchConfig, safe_name
+from bindocracy.onboarding.model_inventory import scorer_models
 from bindocracy.onboarding.project import _model_paths, _read_yaml, validate_tool_settings
 from bindocracy.onboarding.scorers import PRESETS, preset_settings, validate_protocol
 from bindocracy.onboarding.templates import EVALUATOR_TOOLS, generator_tools, merge
@@ -93,12 +94,59 @@ def _directory(root, name):
 
 
 def installed_tools(directory):
-    campaign, _ = load_campaign(directory)
-    return {
-        role: [tool for tool in choices
-               if tool == "function" or not validate_tool_settings(tool, _inherited_settings(campaign, tool))]
-        for role, choices in (("generators", generator_tools()), ("scorers", EVALUATOR_TOOLS))
+    campaign, root = load_campaign(directory)
+    roles = {"generators": generator_tools(), "scorers": EVALUATOR_TOOLS}
+    inherited = {
+        tool: _inherited_settings(campaign, tool)
+        for tools in roles.values() for tool in tools
     }
+    result = {
+        role: [tool for tool in tools
+               if tool == "function" or not validate_tool_settings(tool, inherited[tool])]
+        for role, tools in roles.items()
+    }
+    inventories = {}
+
+    def models(settings):
+        runtime = settings.get("runtime", {})
+        weights = str(runtime.get("weights", ""))
+        if weights not in inventories:
+            inventories[weights] = {row["name"]: row for row in scorer_models(runtime)}
+        return inventories[weights]
+
+    def selectable(tool, settings):
+        if tool != "scorer":
+            return True
+        model = settings.get("model", {})
+        row = models(settings).get(model.get("name"))
+        # The scorer driver uses mini when a legacy Protenix protocol omits variant.
+        return row is not None and (
+            row["name"] != "protenix" or (model.get("variant") or "mini") in row["variants"]
+        )
+
+    result["scorer_models"] = (
+        list(models(inherited["scorer"]).values()) if "scorer" in result["scorers"] else []
+    )
+    choices = []
+    local_names = set()
+    for path in sorted((root / "scorers").glob("*/config.yaml")):
+        local_names.add(path.parent.name)
+        launch = LaunchConfig.model_validate(_read_yaml(path))
+        if launch.tool not in EVALUATOR_TOOLS or launch.stage != "score":
+            continue
+        settings = copy.deepcopy(launch.settings)
+        _model_paths(plugin_for(launch.tool).config_type, settings, path.parent)
+        settings = merge(inherited[launch.tool], settings)
+        if not validate_tool_settings(launch.tool, settings) and selectable(launch.tool, settings):
+            choices.append(path.parent.name)
+    for preset in PRESETS:
+        if preset in local_names:
+            continue
+        tool, settings = preset_settings(preset)
+        if tool in result["scorers"] and selectable(tool, merge(inherited[tool], settings)):
+            choices.append(preset)
+    result["scorer_choices"] = choices
+    return result
 
 
 def _launch(campaign, value, stage, base, *, binder_length=None):

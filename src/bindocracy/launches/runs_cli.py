@@ -7,7 +7,6 @@ import typer
 import yaml
 
 from bindocracy.cli_output import can_prompt, emit, fail
-from bindocracy.launches.authoring import load_campaign
 from bindocracy.launches.runs import (
     add_campaign_scorer,
     installed_tools,
@@ -15,7 +14,7 @@ from bindocracy.launches.runs import (
     run_campaign,
 )
 from bindocracy.launches.scoring import score_database
-from bindocracy.onboarding.scorers import PRESETS, preset_settings
+from bindocracy.onboarding.scorers import PRESETS
 
 _ERRORS = (OSError, ValueError, RuntimeError, KeyError, yaml.YAMLError, duckdb.Error)
 
@@ -27,36 +26,49 @@ def new_run_command(
     generator: Annotated[list[str] | None, typer.Option(help="Installed generator tool; repeat for parallel generators.")] = None,
     scorer: Annotated[list[str] | None, typer.Option(help="Campaign scorer name or explicit preset; repeat as needed.")] = None,
     binder_length: Annotated[int | None, typer.Option(min=1)] = None,
-    interactive: Annotated[bool, typer.Option("--interactive", "--tui", help="Use terminal prompts (never in JSON mode).")] = False,
+    interactive: Annotated[bool, typer.Option("--interactive", help="Use text prompts (never in JSON mode).")] = False,
+    tui: Annotated[bool, typer.Option("--tui", help="Open the terminal run editor (never in JSON mode).")] = False,
 ) -> None:
     """Author a generator+scorer run with independent editable tool YAML files."""
     try:
-        if interactive and not can_prompt():
+        if interactive and tui:
+            raise ValueError("Use --interactive or --tui, not both")
+        if config is not None and (interactive or tui):
+            raise ValueError("Use --config or an interactive editor, not both")
+        if (interactive or tui) and not can_prompt():
             raise ValueError("--interactive/--tui requires a terminal and cannot be used with --json")
         if config is not None and (generator or scorer or binder_length is not None):
             raise ValueError("Use --config or tool-selection flags, not both")
-        if config is None:
-            if not generator or not scorer:
+        if tui:
+            from bindocracy.launches.runs_tui import run_new_run_tui
+
+            result = run_new_run_tui(directory, name, generators=generator or (),
+                                     scorers=scorer or (), binder_length=binder_length)
+            if result is None:
+                return
+        else:
+            if config is None and (interactive or not generator or not scorer):
                 if not can_prompt():
                     raise ValueError("Supply --config RUN.yaml or both --generator TOOL and --scorer NAME")
                 choices = installed_tools(directory)
                 typer.echo("Installed generators: " + ", ".join(choices["generators"]))
-                typer.echo("Installed scorer plugins: " + ", ".join(choices["scorers"]))
+                models = [
+                    row["name"] + (f" ({', '.join(row['variants'])})" if row["variants"] else "")
+                    for row in choices["scorer_models"]
+                ]
+                typer.echo("Installed scorer models: " + (", ".join(models) or "none"))
+                typer.echo("Choose a campaign scorer or explicit preset: " + ", ".join(choices["scorer_choices"]))
                 if not generator:
-                    generator = [item.strip() for item in typer.prompt("Generators (comma-separated)").split(",")]
+                    generator = [item.strip() for item in typer.prompt("Generators (comma-separated)").split(",") if item.strip()]
                 if not scorer:
-                    _, root = load_campaign(directory)
-                    local = sorted(path.parent.name for path in (root / "scorers").glob("*/config.yaml"))
-                    presets = [preset for preset in PRESETS if preset_settings(preset)[0] in choices["scorers"]]
-                    typer.echo("Choose a campaign scorer or explicit preset: " + ", ".join(dict.fromkeys([*local, *presets])))
-                    scorer = [item.strip() for item in typer.prompt("Scorers (comma-separated)").split(",")]
-            if binder_length is None and can_prompt():
-                binder_length = typer.prompt("Binder length", type=int)
-        result = new_run(directory, name, config=config, generators=generator or (),
-                         scorers=scorer or (), binder_length=binder_length)
+                    scorer = [item.strip() for item in typer.prompt("Scorers (comma-separated)").split(",") if item.strip()]
+                if binder_length is None:
+                    binder_length = typer.prompt("Binder length", type=int)
+            result = new_run(directory, name, config=config, generators=generator or (),
+                             scorers=scorer or (), binder_length=binder_length)
     except _ERRORS as error:
         fail(error, code="run_config_error")
-    emit(result, text=f"Created {result['config']}\nEdit per-tool settings/resources there; launch with bindocracy run {name}.")
+    emit(result, text=f"Created {result['config']}\nEdit per-tool settings/resources there; launch with bindocracy run {result['name']}.")
 
 
 def run_command(

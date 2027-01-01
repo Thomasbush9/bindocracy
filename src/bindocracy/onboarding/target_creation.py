@@ -119,8 +119,88 @@ def _verify_published(destination: Path, record: dict) -> None:
     paths = list(destination.rglob("*"))
     if any(path.is_symlink() for path in paths) or {str(path.relative_to(destination)) for path in paths} != set(expected):
         raise ValueError("Published target has missing, extra, or symlinked files")
-    if any(_digest(destination / name) != digest for name, digest in expected.items()):
+    pending = record.get("cif_repair", {}).get("outputs", {})
+    if any(_digest(destination / name) not in (digest, pending.get(name))
+           for name, digest in expected.items()):
         raise ValueError("Published target changed since creation; refusing replay")
+
+
+def _finish_cif_repair(destination: Path, work: Path, record: dict) -> None:
+    """Finish the two-file metadata transaction after either replacement."""
+    repair = record["cif_repair"]
+    directory = work / repair["directory"]
+    if directory.parent != work or directory.is_symlink():
+        raise ValueError("Invalid target CIF repair staging directory")
+    for name, digest in repair["outputs"].items():
+        current = _digest(destination / name)
+        if current == digest:
+            continue
+        if current != record["outputs"][name]:
+            raise ValueError("Published target changed during CIF repair; refusing replay")
+        source = directory / name
+        if source.is_symlink() or _digest(source) != digest:
+            raise ValueError("Staged target CIF repair changed; refusing replay")
+        os.replace(source, destination / name)
+        native_msa._sync_directory(destination)
+        native_msa._sync_directory(directory)
+    record["outputs"].update(repair["outputs"])
+    del record["cif_repair"]
+    _receipt(work / "creation.json", record)
+    directory.rmdir()
+
+
+def _upgrade_published_cif(config: TargetCreationConfig, work: Path, record: dict, sequence: str) -> None:
+    """Repair only an unchanged legacy publication from its recorded prediction."""
+    destination = config.output
+    if "cif_repair" in record:
+        _finish_cif_repair(destination, work, record)
+        return
+    provenance = json.loads((destination / "creation.json").read_text())
+    if provenance.get("cif_metadata_version") == 1:
+        return
+    if (provenance.get("identity") != record["identity"]
+            or provenance.get("request") != record["request"]
+            or provenance.get("conversion") != "Native predicted PDB; lossless PDB-to-mmCIF conversion"):
+        raise ValueError("Published target has no matching generated CIF provenance")
+    name = record["request"]["name"]
+    source = Path(provenance["structure_source"])
+    if (source.is_symlink() or not source.resolve().is_relative_to((work / "prediction").resolve())
+            or source.suffix != ".pdb" or not source.is_file()
+            or provenance["structure_digest"] != record["outputs"][f"{name}.pdb"]
+            or _digest(source) != provenance["structure_digest"]):
+        raise ValueError("Recorded target prediction changed or is missing; refusing CIF repair")
+    _, chains = _chains(source)
+    if len(chains) != 1 or next(iter(chains.values()))[0] != sequence:
+        raise ValueError("Recorded target prediction does not match its monomer sequence")
+    chain = next(iter(chains))
+    directory = Path(tempfile.mkdtemp(prefix=".cif-repair-", dir=work))
+    try:
+        cif = directory / f"{name}.cif"
+        # Reproduce the old writer before changing anything: the receipt alone
+        # must not authorize normalizing an arbitrary, independently supplied CIF.
+        _structure(source, "pdb", cif, "cif", sequence, chain)
+        if _digest(cif) != record["outputs"][cif.name]:
+            raise ValueError("Published CIF does not match the legacy generated output; refusing repair")
+        _structure(source, "pdb", cif, "cif", sequence, chain, generated_monomer=True)
+        if _digest(source) != provenance["structure_digest"]:
+            raise ValueError("Recorded target prediction changed during CIF repair")
+        with cif.open("rb") as handle:
+            os.fsync(handle.fileno())
+        provenance["cif_metadata_version"] = 1
+        _receipt(directory / "creation.json", provenance)
+        native_msa._sync_directory(directory)
+        # Both old and new hashes remain acceptable only while this intent is
+        # durable, so replay can finish without accepting edits or resubmitting.
+        record["cif_repair"] = {
+            "directory": directory.name,
+            "outputs": {path.name: _digest(path) for path in directory.iterdir()},
+        }
+        _receipt(work / "creation.json", record)
+    finally:
+        if "cif_repair" not in record:
+            shutil.rmtree(directory)
+    _verify_published(destination, record)
+    _finish_cif_repair(destination, work, record)
 
 
 def _prediction_command(config: TargetCreationConfig, work: Path) -> list[str]:
@@ -225,12 +305,14 @@ def _publish(config: TargetCreationConfig, work: Path, record: dict, sequence: s
         (stage / f"{name}.fasta").write_text(f">{name}\n{sequence}\n")
         shutil.copyfile(work / "target.a3m", stage / f"{name}.a3m")
         for kind in ("pdb", "cif"):
-            _structure(source, "pdb", stage / f"{name}.{kind}", kind, sequence, chain)
+            _structure(source, "pdb", stage / f"{name}.{kind}", kind, sequence, chain,
+                       generated_monomer=kind == "cif")
         target = TargetConfig(name=name, sequence_fasta=Path(f"{name}.fasta"), chain_id=chain,
                               msa=Path(f"{name}.a3m"), structure_pdb=Path(f"{name}.pdb"),
                               structure_cif=Path(f"{name}.cif"))
         (stage / f"{name}.yaml").write_text(yaml.safe_dump(target.model_dump(mode="json"), sort_keys=False))
-        provenance = {"schema_version": 1, "identity": record["identity"], "request": record["request"],
+        provenance = {"schema_version": 1, "cif_metadata_version": 1,
+                      "identity": record["identity"], "request": record["request"],
                       "msa": record["msa_result"], "prediction": record["prediction"],
                       "task_status": status.model_dump(mode="json"),
                       "metrics": [metric.model_dump(mode="json") for metric in metrics],
@@ -279,6 +361,7 @@ def create_target(name: str, config: TargetCreationConfig) -> dict:
                 raise ValueError("Target request changed; choose a new output directory for new science")
             if destination.exists():
                 _verify_published(destination, record)
+                _upgrade_published_cif(config, work, record, sequence)
                 record.update(state="completed", stage="publication")
                 _receipt(journal, record)
                 return _result(record, work)

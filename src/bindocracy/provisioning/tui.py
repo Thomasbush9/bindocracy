@@ -215,6 +215,8 @@ class Box(ModalScreen):
                    border: round $secondary; background: $surface; padding: 1 2; }
     Box Input { margin-bottom: 1; }
     Form .frame Input { margin-bottom: 0; background: $field; }
+    Form .keys { dock: bottom; background: $surface; }
+    Form > .frame { padding: 1 2 0 2; }
     Box .label { color: $dim; }
     Box .keys { color: $dim; margin-top: 1; }
     Box OptionList { height: auto; max-height: 12; border: none; background: $surface; }
@@ -1375,11 +1377,13 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
 
 def run_setup_tui(config: Path | None = None, project_dir: Path | None = None,
-                  overrides: dict | None = None, section: str = "tools") -> tuple[Project, Path, list[dict]]:
+                  overrides: dict | None = None, section: str = "tools",
+                  welcome: bool = False) -> tuple[Project, Path, list[dict]]:
     """Open the terminal app: tools, targets and campaigns share one screen."""
     from bindocracy.workspace_tui import WorkspaceApp
 
-    result = WorkspaceApp(config=config, project_dir=project_dir, overrides=overrides, section=section).run()
+    result = WorkspaceApp(config=config, project_dir=project_dir, overrides=overrides, section=section,
+                          welcome=welcome).run()
     if result is None:
         raise ValueError("Setup cancelled before saving a project; no installation started")
     return result

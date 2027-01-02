@@ -90,9 +90,10 @@ live in a campaign-independent cache selected with `--cache` or `BINDOCRACY_CACH
 The [walkthrough](docs/library-quickstart.md) covers shared assets and editable
 protocols without a separate check/plan/approve sequence.
 
-`bindocracy tools` lists what is installed; `tools --tui` opens the full-screen
-manager, and `bindocracy tui` the same app with its targets and campaigns sections
-(create a target, a campaign and runs, start them and watch their state). `bindocracy tools list --all` shows every tool with its status and how
+Start with `bindocracy`: in a terminal it opens the app, with a welcome page on
+first use and three sections (tools, targets, campaigns) to install tools, create
+a target, a campaign and runs, start them and watch their state. `bindocracy tui`
+and `tools --tui` open the same app; `bindocracy tools` lists what is installed. `bindocracy tools list --all` shows every tool with its status and how
 to get it; `tools install TOOL` and `tools link TOOL --directory DIR` accept a
 plain tool ID, and `--dry-run` shows what they would do.
 A container alone may still require weights, wrappers or revision metadata.

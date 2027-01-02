@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import test_launch_execution as fixtures
@@ -225,3 +226,43 @@ def test_new_target_is_reviewed_then_runs_create_target_with_the_entered_science
                                      "use_target_msa": True, "sampling_steps": 25}
     assert document["sequence"].split() == [">my", "protein", "acde", "fghi"]
     assert document["output"] == str(tmp_path / "monomer") and not {"runtime", "msa", "cluster"} & document.keys()
+
+
+def test_first_run_welcome_tracks_setup_and_leads_to_settings(onboarded, campaign):
+    project = load_project(onboarded[0], validate_installation=False)[1]
+
+    async def exercise():
+        app = WorkspaceApp(config=project, welcome=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await until(pilot, lambda: isinstance(app.screen, workspace_tui.Welcome))
+            steps = {label: (done, state) for done, label, state in app.screen.steps}
+            assert steps["Slurm"][0] and steps["Target"] == (True, "target")
+            assert steps["Campaign"] == (False, "1 campaigns, 0 runs") and not steps["Tools"][0]
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, ModalScreen)
+            await pilot.press("question_mark")
+            await until(pilot, lambda: isinstance(app.screen, workspace_tui.Welcome))
+            await pilot.press("enter")
+            await until(pilot, lambda: isinstance(app.screen, tui.Form))
+            assert "Settings" in app.screen.heading
+
+    asyncio.run(exercise())
+
+
+def test_bare_command_opens_the_app_only_for_a_person_at_a_terminal(monkeypatch):
+    from typer.testing import CliRunner
+
+    from bindocracy import cli
+    from bindocracy.onboarding import environment_cli
+
+    opened = []
+    monkeypatch.setattr(environment_cli, "open_app", opened.append)
+    result = CliRunner().invoke(cli.app, [])
+    assert result.exit_code == 0 and "Usage" in result.output and not opened  # piped: help, as before
+    refused = CliRunner().invoke(cli.app, ["--json"])
+    assert refused.exit_code == 2 and "Missing command" in refused.output and not opened
+    monkeypatch.setattr(cli, "can_prompt", lambda: True)
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(stdout=SimpleNamespace(isatty=lambda: True)))
+    result = CliRunner().invoke(cli.app, [])
+    assert result.exit_code == 0 and opened == ["tools"] and "Usage" not in result.output

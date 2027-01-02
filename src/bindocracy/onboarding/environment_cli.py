@@ -125,11 +125,12 @@ def open_app(section: str) -> None:
     try:
         if not can_prompt() or not sys.stdout.isatty():
             raise ValueError("The terminal app requires an interactive terminal; do not combine it with --json")
-        if not user_config_path().exists():
+        first = not user_config_path().exists()
+        if first:
             initialize()
         from bindocracy.provisioning.tui import run_setup_tui
 
-        run_setup_tui(config=user_config_path(), section=section)
+        run_setup_tui(config=user_config_path(), section=section, welcome=first)
     except (OSError, ValueError) as error:
         fail(error)
 

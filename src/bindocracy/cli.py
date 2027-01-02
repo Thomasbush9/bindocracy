@@ -1,6 +1,7 @@
 """Project setup, campaign execution, scoring and maintenance commands."""
 
 import shutil
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import Annotated
@@ -16,7 +17,7 @@ from bindocracy.benchmark.cli import app as benchmark_app
 from bindocracy.benchmark.submission_cli import app as submission_app
 from bindocracy.benchmark.workspace_cli import app as workspace_app
 from bindocracy.campaign.cli import app as campaign_app
-from bindocracy.cli_output import OutputGroup, emit, fail
+from bindocracy.cli_output import OutputGroup, can_prompt, emit, fail
 from bindocracy.config import (
     ConfigLoadError,
     ConfigNotFoundError,
@@ -62,7 +63,7 @@ from bindocracy.tools.boltzgen.migrate import backfill_boltzgen_decisions
 app = typer.Typer(
     cls=OutputGroup,
     add_completion=False,
-    help="Run many binder-design models from one place.",
+    help="Run many binder-design models from one place. Start here: bindocracy (opens the terminal app).",
 )
 config_app = typer.Typer(help="Validate and load campaign configuration.")
 app.add_typer(config_app, name="config")
@@ -380,7 +381,7 @@ def function_plan(
     emit(plan, text=f"Plan: {plan['plan_dir']}/plan.json\nApprove digest: {plan['digest']}")
 
 
-@app.callback()
+@app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
     json_output: Annotated[
@@ -393,10 +394,16 @@ def main(
     command, so `bindocracy version` would be parsed as a stray argument.
     """
     if ctx.invoked_subcommand is None:
-        emit(
-            {"version": __version__, "commands": sorted(ctx.command.commands)},
-            text=ctx.get_help(),
-        )
+        if can_prompt() and sys.stdout.isatty():  # a person at a terminal: open the app
+            from bindocracy.onboarding.environment_cli import open_app
+
+            open_app("tools")
+            return
+        if json_output:
+            fail("Missing command.", code="invalid_arguments")
+        help_text = ctx.get_help()  # Rich help prints itself and returns nothing useful to echo
+        if help_text and "Usage" in help_text:
+            typer.echo(help_text)
 
 
 @app.command()

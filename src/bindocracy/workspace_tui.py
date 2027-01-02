@@ -166,6 +166,38 @@ class Report(Box):
             yield Static("esc close", classes="keys")
 
 
+class Welcome(Box):
+    """First-run page and ``?`` help: what the app is for and how far setup has got."""
+    BINDINGS = (Binding("enter", "dismiss('settings')", show=False),)
+    DEFAULT_CSS = """
+    Welcome .keys { dock: bottom; background: $surface; }
+    Welcome > .frame { padding: 1 2 0 2; }
+    """
+
+    def __init__(self, steps: list[tuple[bool, str, str]]):
+        super().__init__()
+        self.steps = steps
+
+    def compose(self) -> ComposeResult:
+        out = Text(no_wrap=True, overflow="ellipsis")
+        out.append("Design protein binders with many models, from one place.\n\n")
+        for key, name, what in (("1", "tools", "generators, scorers and model weights"),
+                                ("2", "targets", "your target: add its files or predict it"),
+                                ("3", "campaigns", "runs: generators + scorers, start, results")):
+            out.append(f"  {key} {name:<10}", style=f"bold {base.GREEN}")
+            out.append(f" {what}\n")
+        out.append("\nGetting started\n", style="bold")
+        for done, label, state in self.steps:
+            out.append(f"  {'✓' if done else '○'} ", style=base.GREEN if done else base.YELLOW)
+            out.append(f"{label:<10}")
+            out.append(f" {state}\n", style=base.DIM)
+        out.append("\nAnything that downloads, builds or submits shows a review first.\n", style=base.DIM)
+        with VerticalScroll(classes="frame") as frame:
+            frame.border_title = "Welcome to Bindocracy"
+            yield Static(out)
+            yield Static("enter set storage and Slurm   esc look around first   ? shows this again", classes="keys")
+
+
 class RunEditor(RunConfigurationScreen):
     """The per-tool run editor, returning to the workspace instead of ending the app."""
 
@@ -198,10 +230,11 @@ class WorkspaceApp(SetupApp):
         Binding("3", "section('campaigns')", show=False),
         Binding("n", "new", "New"), Binding("a", "add", "Add files"), Binding("c", "campaign", "Campaign"),
         Binding("e", "edit", "Edit"), Binding("s", "start", "Start"), Binding("v", "results", "Results"),
+        Binding("question_mark", "help", "Help", key_display="?"),
     )
 
     def __init__(self, config: Path | None = None, project_dir: Path | None = None,
-                 overrides: dict | None = None, section: str = "tools"):
+                 overrides: dict | None = None, section: str = "tools", welcome: bool = False):
         super().__init__(config=config, project_dir=project_dir, overrides=overrides)
         if section not in SECTIONS:
             raise ValueError(f"Unknown section {section!r}; choose from {', '.join(SECTIONS)}")
@@ -209,6 +242,7 @@ class WorkspaceApp(SetupApp):
         self.currents: dict[str, str | None] = {}
         self.workspace: dict | None = None
         self.wanted: str | None = None
+        self.welcome = welcome  # show the welcome page once, after the first load
 
     def on_mount(self) -> None:  # Textual also runs the tool manager's own on_mount
         self.set_interval(30, self.watch_runs)
@@ -253,6 +287,34 @@ class WorkspaceApp(SetupApp):
             self.fill()
         else:
             self.draw_top()
+        if self.welcome and not isinstance(self.screen, ModalScreen):
+            self.welcome = False
+            self.action_help()
+
+    def action_help(self) -> None:
+        project, workspace = self.project, self.workspace or {"targets": [], "campaigns": []}
+        if project is None:
+            return
+        installed = {category: [row["id"] for row in self.rows if row["category"] == category
+                                and row["state"] in {"installed", "ready"}]
+                     for category in ("Generation", "Scoring")}
+        runs = sum(len(campaign["runs"]) for campaign in workspace["campaigns"])
+        cluster = project.cluster
+        home = str(Path.home())
+        storage = str(project.images_dir)
+        steps = [
+            (True, "Storage", "~" + storage[len(home):] if storage.startswith(home + "/") else storage),
+            (cluster is not None, "Slurm", f"{cluster.account} on {cluster.default_partition}" if cluster
+             else "not set (only needed to build, test and run)"),
+            (bool(installed["Generation"] and installed["Scoring"]), "Tools",
+             (f"{len(installed['Generation'])} generators, {len(installed['Scoring'])} scorers installed"
+              if installed["Generation"] or installed["Scoring"] else "none yet: 1, then i installs, l links")),
+            (bool(workspace["targets"]), "Target",
+             ", ".join(target["id"] for target in workspace["targets"]) or "none yet: 2, then n predicts, a adds files"),
+            (runs > 0, "Campaign", f"{len(workspace['campaigns'])} campaigns, {runs} runs" if workspace["campaigns"]
+             else "none yet: 2, then c on a target"),
+        ]
+        self.push_screen(Welcome(steps), lambda choice: self.action_settings() if choice == "settings" else None)
 
     def watch_runs(self) -> None:
         """Submitted runs change without any job of ours finishing."""

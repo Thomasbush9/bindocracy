@@ -22,10 +22,12 @@ If the uv cache and environment are on different filesystems, add `--link-mode c
 ## 2. Select user storage and tools
 
 ```bash
-bindocracy tools --tui
+bindocracy
 ```
 
-The manager opens on your inventory: every tool, model-weight bundle and the MSA setup, each marked `✓` ready (GPU test passed), `●` installed, `▲` needs fix or `○` not installed. The right-hand pane explains the selected item and names the key for its next step; running work is always visible in the jobs strip at the bottom.
+In a terminal, `bindocracy` with no command opens the app (`bindocracy tui` and `bindocracy tools --tui` open the same one; in a script or with `--json` the bare command still prints help). The first time, a welcome page lists the three sections and a getting-started checklist: storage, Slurm, tools, target, campaign. `enter` opens the settings for the asset cache and your Slurm accounts; `esc` keeps the defaults so you can look around first. `?` shows the page again at any time, with each step ticked once it is done.
+
+The tools section opens on your inventory: every tool, model-weight bundle and the MSA setup, each marked `✓` ready (GPU test passed), `●` installed, `▲` needs fix or `○` not installed. The right-hand pane explains the selected item and names the key for its next step; running work is always visible in the jobs strip at the bottom.
 
 | Key | Action |
 | --- | --- |
@@ -44,7 +46,7 @@ Anything that downloads, builds, registers or submits shows one review first. Ap
 
 ### Targets, campaigns and runs in the same app
 
-`bindocracy tui` opens the same app (`bindocracy tui targets` or `campaigns` opens it on that section). Press `1`, `2` or `3` to switch between **tools**, **targets** and **campaigns**; the list, the detail pane and the jobs strip work the same way in each. Every action below runs the command named beside it, so the later sections of this guide describe the same steps.
+`bindocracy tui targets` or `bindocracy tui campaigns` opens the app on that section. Press `1`, `2` or `3` to switch between **tools**, **targets** and **campaigns**; the list, the detail pane and the jobs strip work the same way in each. Every action below runs the command named beside it, so the later sections of this guide describe the same steps.
 
 | Section | Key | Action |
 | --- | --- | --- |

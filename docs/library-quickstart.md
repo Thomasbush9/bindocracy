@@ -42,6 +42,22 @@ The manager opens on your inventory: every tool, model-weight bundle and the MSA
 
 Anything that downloads, builds, registers or submits shows one review first. Approve each listed item (`a`, `b`, …), then press `enter`; the job starts immediately and up to four run at once while you keep browsing. A Slurm build shows its job ID, whether it is still queued (with the scheduler's reason) or the node it runs on, and its downloads and build log as they happen. Quitting asks before cancelling unfinished jobs; completed assets remain. If `BINDOCRACY_CACHE` is set, the cache field in Settings is read-only. Changing the cache does not move existing assets or modify campaigns.
 
+### Targets, campaigns and runs in the same app
+
+`bindocracy tui` opens the same app (`bindocracy tui targets` or `campaigns` opens it on that section). Press `1`, `2` or `3` to switch between **tools**, **targets** and **campaigns**; the list, the detail pane and the jobs strip work the same way in each. Every action below runs the command named beside it, so the later sections of this guide describe the same steps.
+
+| Section | Key | Action |
+| --- | --- | --- |
+| targets | `n` | Predict a target from a pasted sequence or a FASTA file: choose an installed predictor, steps and resources, review, then submit (`create-target NAME --config … --wait`). The jobs strip shows the stage and the Slurm job |
+| targets | `a` | Register existing target files (`target-add`) |
+| targets | `c` / `enter` | New campaign for the selected target (`new-campaign`) |
+| campaigns | `n` / `enter` on a campaign | New run: name, binder length, generators and scorers chosen with `space` (`new-run`). A run starts as a draft; nothing is submitted |
+| campaigns | `e` / `enter` on a draft | Edit each tool's walltime, GPUs, sampling and native settings (the `edit-run --tui` editor) |
+| campaigns | `s` | Review, then submit the selected run, or every enabled run when a campaign is selected (`run NAME`); on a submitted run it attaches or resumes |
+| campaigns | `v` | Results of the campaign (`results`) |
+
+Run states are `○ draft`, `◷ queued`, `⟳ running`, `✓ done`, `✗` failed or blocked (with the reason) and `– disabled`; they refresh every 30 seconds while something is active. Predicting a target needs an installed scorer with weights, MSA setup and Slurm settings; the app says which one is missing. Closing the app does not cancel submitted Slurm jobs.
+
 The review shows estimated download bytes and cache-filesystem free space. Unknown image/build/extraction sizes stay explicitly unknown; overlapping model bundles may show only a lower bound. Free space is not a user-quota or peak-storage guarantee.
 
 For scripts, the equivalent initialization is `bindocracy tools init --cache /path/to/shared-or-private/cache`. `bindocracy tools list` shows the installed tools with their status (`✓ ready`, `● installed`, `▲ needs fix`), including MSA and, under the scorer, the models/Protenix variants whose required weight files are present; `--all` adds the tools you could install and `--paths` the configured locations. It uses the nearest project's configuration, falling back to your user configuration; the selected config is shown on the first line. Broken entries are listed as `▲ needs fix` with the reason. These are file checks, not proof of successful GPU inference.

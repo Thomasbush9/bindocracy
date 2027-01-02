@@ -53,6 +53,7 @@ def register(root: typer.Typer) -> None:
     tools.command("weights")(weights_install)
     tools.command("msa")(msa_setup)
     root.add_typer(tools, name="tools")
+    root.command("tui")(tui_command)
 
 
 def tools_init(
@@ -120,6 +121,26 @@ def tools_validate(
         fail(error)
 
 
+def open_app(section: str) -> None:
+    try:
+        if not can_prompt() or not sys.stdout.isatty():
+            raise ValueError("The terminal app requires an interactive terminal; do not combine it with --json")
+        if not user_config_path().exists():
+            initialize()
+        from bindocracy.provisioning.tui import run_setup_tui
+
+        run_setup_tui(config=user_config_path(), section=section)
+    except (OSError, ValueError) as error:
+        fail(error)
+
+
+def tui_command(
+    section: Annotated[str, typer.Argument(help="Where to open: tools, targets or campaigns.")] = "tools",
+) -> None:
+    """Open the terminal app: install tools, create targets and campaigns, author and start runs."""
+    open_app(section)
+
+
 def manage_tools(
     ctx: typer.Context,
     tui: Annotated[bool, typer.Option("--tui", help="Open the full-screen terminal tool manager using the persistent user environment.")] = False,
@@ -130,16 +151,7 @@ def manage_tools(
             fail("Use tools --tui without a subcommand")
         return
     if tui:
-        try:
-            if not can_prompt() or not sys.stdout.isatty():
-                raise ValueError("--tui requires an interactive terminal; do not combine it with --json")
-            if not user_config_path().exists():
-                initialize()
-            from bindocracy.provisioning.tui import run_setup_tui
-
-            run_setup_tui(config=user_config_path())
-        except (OSError, ValueError) as error:
-            fail(error)
+        open_app("tools")
         return
     try:
         if not user_config_path().exists():

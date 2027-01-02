@@ -260,11 +260,15 @@ class RunConfigurationScreen(Screen):
             return
         self._saved = True
         self.query_one("#save-configuration", Button).disabled = True
-        self.app.exit(result)
+        self.finish(result)
 
     @on(Button.Pressed, "#cancel-configuration")
     def action_cancel(self):
-        self.app.exit(None)
+        self.finish(None)
+
+    def finish(self, result):
+        """Standalone editors end their app; an embedding app overrides this to return to itself."""
+        self.app.exit(result)
 
 
 class EditRunApp(App[dict | None]):

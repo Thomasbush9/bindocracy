@@ -23,6 +23,7 @@ from bindocracy.onboarding.target_creation import (
 )
 from bindocracy.onboarding.targets import _manifest, add_target, load_target
 from bindocracy.onboarding.templates import merge
+from bindocracy.provisioning import events
 from bindocracy.tools.scorer.config import HAS_SAMPLER
 
 _UNKNOWN_GRACE_SECONDS = 60
@@ -208,6 +209,9 @@ def create_target_command(
         unknown_since = None
         while True:
             result = create_target(name, settings)
+            events.emit("step", step=f"{result.get('stage') or ''} {result['state']}".strip())
+            if result.get("job_id"):
+                events.emit("slurm", job=result["job_id"], state=result["state"])
             if not wait:
                 break
             if result["state"] == "unknown":

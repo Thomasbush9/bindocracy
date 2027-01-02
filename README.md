@@ -91,7 +91,8 @@ The [walkthrough](docs/library-quickstart.md) covers shared assets and editable
 protocols without a separate check/plan/approve sequence.
 
 `bindocracy tools` lists what is installed; `tools --tui` opens the full-screen
-manager. `bindocracy tools list --all` shows every tool with its status and how
+manager, and `bindocracy tui` the same app with its targets and campaigns sections
+(create a target, a campaign and runs, start them and watch their state). `bindocracy tools list --all` shows every tool with its status and how
 to get it; `tools install TOOL` and `tools link TOOL --directory DIR` accept a
 plain tool ID, and `--dry-run` shows what they would do.
 A container alone may still require weights, wrappers or revision metadata.

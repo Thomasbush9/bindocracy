@@ -658,7 +658,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
         yield Footer()
 
     async def on_mount(self) -> None:
-        self.query_one("#left").border_title = "tools"
+        self.query_one("#left").border_title = getattr(self, "section", "tools")
         self.query_one("#jobs").border_title = "jobs"
         self.query_one("#table").focus()
         self.set_interval(0.5, self.draw_jobs)
@@ -718,17 +718,27 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
     def draw_top(self) -> None:
         top = Text(" tools  ", style="bold")
+        top.append_text(self.top_counts())
+        top.append_text(self.top_tail())
+        self.query_one("#top", Static).update(top)
+
+    def top_counts(self) -> Text:
+        top = Text()
         wide = self.size.width >= 100
         for state, (glyph, label, style) in STATES.items():
             count = sum(row["state"] == state for row in self.rows)
             top.append(f"{glyph} {count}{' ' + label if wide else ''}  ", style=COLOURS[style])
         if self.marked:
             top.append(f"+ {len(self.marked)} selected: i install all, esc clear  ", style=f"bold {GREEN}")
+        return top
+
+    def top_tail(self) -> Text:
+        top = Text()
         active = [job for job in self.batch.jobs if job.state in {"queued", "running"}]
         if active:
             top.append(f"⟳ {len(active)} job{'s' if len(active) > 1 else ''}", style=GREEN)
         top.append(f"   {self.project_path or ''}", style=DIM)
-        self.query_one("#top", Static).update(top)
+        return top
 
     def draw_detail(self) -> None:
         row = self.row()
@@ -792,6 +802,10 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
     @on(DataTable.RowSelected, "#table")
     def selected(self) -> None:
+        self.activate()
+
+    def activate(self) -> None:
+        """Enter on a row: the most likely next step for its state."""
         row = self.row()
         if row is None:
             return
@@ -863,7 +877,7 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
             out.append_text(self.job_line(job, width))
             out.append("\n")
         if not self.batch.jobs:
-            out.append("No jobs. Installs, downloads and GPU tests show their progress here.", style=DIM)
+            out.append("No jobs. Anything you start shows its progress here.", style=DIM)
         self.query_one("#jobs", Static).update(out)
 
     async def poll_slurm(self) -> None:
@@ -1361,8 +1375,11 @@ class SetupApp(App[tuple[Project, Path, list[dict]] | None]):
 
 
 def run_setup_tui(config: Path | None = None, project_dir: Path | None = None,
-                  overrides: dict | None = None) -> tuple[Project, Path, list[dict]]:
-    result = SetupApp(config=config, project_dir=project_dir, overrides=overrides).run()
+                  overrides: dict | None = None, section: str = "tools") -> tuple[Project, Path, list[dict]]:
+    """Open the terminal app: tools, targets and campaigns share one screen."""
+    from bindocracy.workspace_tui import WorkspaceApp
+
+    result = WorkspaceApp(config=config, project_dir=project_dir, overrides=overrides, section=section).run()
     if result is None:
         raise ValueError("Setup cancelled before saving a project; no installation started")
     return result

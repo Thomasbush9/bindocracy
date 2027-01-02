@@ -58,8 +58,8 @@ class BindCraft2SamplingConfig(ConfigModel):
     # `number_of_final_designs`. ACCEPTED designs, after every filter -- a
     # stopping condition, not a table size. Several workers run concurrently
     # and each accepts independently, so a task OVERSHOOTS rather than stopping
-    # exactly: a budget of 10 returned 11 on the 2026-09-22 run. Never fewer
-    # than asked unless the trajectory budget ran out first.
+    # exactly: a budget of 10 returned 11 on the 2026-09-22 run. The attempt
+    # cap, walltime or execution failures can leave fewer accepted designs.
     designs_per_job: int = Field(gt=0)
     # `max_trajectories`. Trajectory ATTEMPTS, not designs and not successes:
     # a trajectory terminated at any design stage still counts against it. On

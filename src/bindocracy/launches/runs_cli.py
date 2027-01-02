@@ -7,6 +7,7 @@ import typer
 import yaml
 
 from bindocracy.cli_output import can_prompt, emit, fail
+from bindocracy.launches.campaign_settings import BUDGET_HELP, read_settings, save_settings
 from bindocracy.launches.run_configuration import read_configuration, save_configuration
 from bindocracy.launches.runs import (
     add_campaign_scorer,
@@ -150,9 +151,60 @@ def score_command(
     ))
 
 
+def campaign_settings_command(
+    directory: Annotated[Path, typer.Option(help="Campaign directory.")] = Path("."),
+    config: Annotated[Path | None, typer.Option(
+        help="Budget YAML: site.max_workers, site.max_total_gpus and optional site.controller.walltime.",
+    )] = None,
+    max_workers: Annotated[int | None, typer.Option(min=1, help="Explicit campaign-wide shared worker ceiling.")] = None,
+    max_total_gpus: Annotated[int | None, typer.Option(min=0, help="Explicit campaign-wide shared GPU ceiling.")] = None,
+    controller_walltime: Annotated[str | None, typer.Option(help="Controller Slurm walltime; not worker walltime.")] = None,
+    tui: Annotated[bool, typer.Option("--tui", help="Open the campaign budget form (never in JSON mode).")] = False,
+) -> None:
+    """Inspect or explicitly change shared campaign budgets; never submit jobs.
+
+    With no edit options, prints a config-compatible snapshot. Flags and --config
+    use the same validation and save service as --tui.
+    """
+    try:
+        flags = max_workers is not None or max_total_gpus is not None or controller_walltime is not None
+        if sum((tui, config is not None, flags)) > 1:
+            raise ValueError("Use --tui, --config, or budget flags, not a mixture")
+        if tui:
+            if not can_prompt():
+                raise ValueError("--tui requires a terminal and cannot be used with --json")
+            from bindocracy.launches.campaign_settings_tui import run_campaign_settings_tui
+
+            result = run_campaign_settings_tui(directory)
+            if result is None:
+                return
+        elif config is not None:
+            result = save_settings(directory, config)
+        elif flags:
+            original = read_settings(directory)
+            document = {"site": {
+                **original["site"], "controller": dict(original["site"]["controller"]),
+            }}
+            if max_workers is not None:
+                document["site"]["max_workers"] = max_workers
+            if max_total_gpus is not None:
+                document["site"]["max_total_gpus"] = max_total_gpus
+            if controller_walltime is not None:
+                document["site"]["controller"]["walltime"] = controller_walltime
+            result = save_settings(directory, document, original=original)
+        else:
+            result = read_settings(directory)
+    except _ERRORS as error:
+        fail(error, code="campaign_settings_error")
+    edited = tui or config is not None or flags
+    emit(result, text=("Saved campaign budgets. No jobs submitted.\n" if edited else "")
+         + yaml.safe_dump({"site": result["site"]}, sort_keys=False) + "\n" + BUDGET_HELP)
+
+
 def register(root: typer.Typer) -> None:
     root.command("new-run")(new_run_command)
     root.command("edit-run")(edit_run_command)
+    root.command("campaign-settings")(campaign_settings_command)
     root.command("run")(run_command)
     root.command("add-scorer")(add_scorer_command)
     root.command("score")(score_command)

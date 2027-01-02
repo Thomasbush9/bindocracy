@@ -30,6 +30,10 @@ Develop and verify in isolated environments; publish repository changes only.
 - [x] Per-tool run budgets: expose walltime, GPUs, CPUs, RAM and native design-count/attempt settings separately; explain accepted-design goals versus requested samples without estimating counts from walltime.
 - [x] Full run editing: configure each generator/scorer and orchestration before creation; reopen unsubmitted drafts through `edit-run --tui` or `--config`, preserving submitted runs and concurrent edits.
 - [x] Verify configuration editing through saved YAML, native tool inputs and actual terminal interaction; keep the installation under evaluation unchanged.
+- [x] Parallel execution: expose campaign worker/GPU ceilings, run-stage concurrency, generator jobs and scorer shards; show effective capacity and preserve active executions.
+- [x] Automatic deadlines: budget for worker durations, serial task waves and queue allowance instead of inheriting a controller shorter than the work.
+- [x] Sampling budgets: replace the default BindCraft2 one-attempt cap, retain explicit overrides, and explain accepted-design goals versus PXDesign requested sample counts.
+- [x] Verify parallel generators/scorers, intra-tool workers, deadline reconciliation and the terminal budget editors without changing the installation under evaluation.
 
 ## Branch and environment
 

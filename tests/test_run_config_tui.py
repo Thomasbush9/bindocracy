@@ -8,7 +8,7 @@ import test_run_configuration as configurations
 import yaml
 from test_onboarding_cli import invoke
 from test_run_inventory import configure_runtime, install_runtime
-from textual.widgets import Checkbox, Input, Select, Static, TextArea
+from textual.widgets import Checkbox, Input, Label, Select, Static, TabbedContent, TextArea
 from typer.testing import CliRunner
 
 from bindocracy.cli import app as cli_app
@@ -36,6 +36,14 @@ def feedback(app):
 
 def snapshot(root):
     return {str(path.relative_to(root)): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+async def wait_for_preview(pilot, predicate):
+    for _ in range(30):
+        await pilot.pause(0.1)
+        if predicate():
+            return
+    pytest.fail("Budget preview did not reach the expected state")
 
 
 def create_draft(campaign, name="draft"):
@@ -80,6 +88,7 @@ def test_configure_before_create_saves_native_budgets_without_time_conversion(na
             assert field(app, "resources", "walltime").value == "02:30:00"
             assert not (campaign / "runs/native").exists()
             await pilot.press("ctrl+s")
+            assert app.return_value is not None, feedback(app)
         assert app.return_value["submitted"] is False
 
     asyncio.run(exercise())
@@ -129,6 +138,10 @@ def test_yaml_and_fields_sync_with_invalid_yaml_recovery_and_named_lengths(campa
             app.screen.query_one("#configuration-stage", Select).value = "generators/custom-long"
             await pilot.pause()
             assert field(app, "binder_length").value == "34"
+            app.screen.query_one("#configuration-stage", Select).value = "scorers/sequence"
+            await pilot.pause()
+            assert "one task over actual available candidates; no scoring shards" in str(
+                app.screen.query_one("#sample-summary", Static).render())
             await pilot.click("#save-configuration")
         assert app.return_value["state"] == "DISABLED"
 
@@ -152,9 +165,14 @@ def test_failed_save_then_cancel_preserves_saved_files_and_form(campaign, cancel
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
             field(app, "resources", "cpus").value = "0"
+            app.screen.query_one("#configuration-concurrency", Input).value = "3"
+            app.screen.query_one("#configuration-queue-buffer", Input).value = "5400"
             await pilot.click("#save-configuration")
             assert feedback(app)
             assert field(app, "resources", "cpus").value == "0"
+            save_error = feedback(app)
+            await pilot.pause(0.35)
+            assert feedback(app) == save_error
             assert snapshot(campaign / "runs/draft") == before
             if cancel == "button":
                 await pilot.click("#cancel-configuration")
@@ -183,6 +201,7 @@ def test_invalid_native_scalar_can_be_corrected_before_switching(campaign):
             select.value = "generators/custom-long"
             await pilot.pause()
             await pilot.press("ctrl+s")
+            assert app.return_value is not None, feedback(app)
         assert app.return_value["submitted"] is False
 
     asyncio.run(exercise())
@@ -204,6 +223,7 @@ def test_scorer_native_model_fields_save_independently(campaign, tmp_path):
             field(app, "settings", "model", "recycling_steps").value = "4"
             field(app, "resources", "walltime").value = "00:45:00"
             await pilot.press("ctrl+s")
+            assert app.return_value is not None, feedback(app)
         assert app.return_value["submitted"] is False
 
     asyncio.run(exercise())
@@ -222,6 +242,8 @@ def test_new_configuration_cancel_discards_yaml_changes(campaign):
             await pilot.press("ctrl+e")
             await pilot.pause()
             field(app, "binder_length").value = "37"
+            app.screen.query_one("#configuration-concurrency", Input).value = "3"
+            app.screen.query_one("#configuration-queue-buffer", Input).value = "5400"
             await pilot.click("#show-yaml")
             editor = app.screen.query_one("#configuration-yaml", TextArea)
             document = yaml.safe_load(editor.text)
@@ -255,6 +277,232 @@ def test_edit_cli_noninteractive_errors_never_change_draft(campaign, options):
     result = invoke("edit-run", "draft", "--directory", campaign, *options)
     assert result.exit_code == 2
     assert snapshot(campaign / "runs/draft") == before
+
+
+def test_run_budget_preview_tracks_worker_waves_samples_and_scorer_shards(native_campaign, tmp_path):
+    campaign = native_campaign
+    configure_runtime(campaign, install_runtime(tmp_path / "budget-scorer", "boltz2"))
+    fixtures.change(campaign / "campaign.yaml", lambda raw: raw["site"].update(
+        max_workers=2, max_total_gpus=2))
+    campaign_before = (campaign / "campaign.yaml").read_bytes()
+
+    async def exercise():
+        app = NewRunApp(campaign, "budget", generators=["bindcraft2", "pxdesign"],
+                        scorers=["boltz2-smoke"], binder_length=18)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.press("ctrl+e")
+            await pilot.pause()
+            field(app, "resources", "walltime").value = "04:00:00"
+            field(app, "resources", "gpus").value = "1"
+            field(app, "settings", "sampling", "jobs").value = "3"
+            field(app, "settings", "sampling", "designs_per_job").value = "10"
+            field(app, "settings", "sampling", "max_trajectories").value = "1"
+            app.screen.query_one("#configuration-concurrency", Input).value = "2"
+            app.screen.query_one("#configuration-stage", Select).value = "generators/pxdesign"
+            await pilot.pause()
+            field(app, "resources", "walltime").value = "01:00:00"
+            field(app, "resources", "gpus").value = "1"
+            field(app, "settings", "sampling", "jobs").value = "3"
+            field(app, "settings", "sampling", "designs_per_job").value = "20"
+            await wait_for_preview(pilot, lambda: "60 requested samples" in str(
+                app.screen.query_one("#sample-summary", Static).render()))
+            summary = str(app.screen.query_one("#budget-summary", Static).render())
+            assert "2 workers, 2 GPUs" in summary
+            assert "bindcraft2: 1" in summary and "pxdesign: 1" in summary
+            assert "bindocracy campaign-settings --tui" in summary
+            assert "60 requested samples (failures possible)" in str(
+                app.screen.query_one("#sample-summary", Static).render())
+            app.screen.query_one("#configuration-tabs", TabbedContent).active = "run-budget"
+            before = int(app.screen.query_one("#configuration-deadline-seconds", Input).value)
+            app.screen.query_one("#configuration-queue-buffer", Input).value = "7200"
+            await wait_for_preview(pilot, lambda: int(
+                app.screen.query_one("#configuration-deadline-seconds", Input).value) > before)
+            assert int(app.screen.query_one("#configuration-deadline-seconds", Input).value) > before
+            preview = str(app.screen.query_one("#budget-preview", Static).render())
+            for stage, minimum in (("bindcraft2", 43200), ("pxdesign", 10800)):
+                seconds = preview.split(f"{stage}: 1 workers; deadline budget: ", 1)[1].split(" seconds", 1)[0]
+                assert int(seconds.replace(",", "")) >= minimum
+            assert "Controller walltime:" in preview
+            assert app.screen.query_one("#configuration-controller-walltime", Input).disabled
+            app.screen.query_one("#configuration-tabs", TabbedContent).active = "tool-settings"
+            app.screen.query_one("#configuration-stage", Select).value = "generators/bindcraft2"
+            await pilot.pause()
+            assert "Warning: accepted target 10 exceeds attempt cap 1" in str(
+                app.screen.query_one("#sample-summary", Static).render())
+            app.screen.query_one("#configuration-stage", Select).value = "scorers/boltz2-smoke"
+            await pilot.pause()
+            assert any("scoring jobs/shards" in str(label.render()) for label in app.screen.query(Label))
+            field(app, "settings", "sharding", "jobs").value = "5"
+            await wait_for_preview(pilot, lambda: "Scoring jobs/shards: 5" in str(
+                app.screen.query_one("#sample-summary", Static).render()))
+            assert "Scoring jobs/shards: 5; split actual candidates" in str(
+                app.screen.query_one("#sample-summary", Static).render())
+            await pilot.press("ctrl+s")
+            assert app.return_value is not None, feedback(app)
+        assert app.return_value["submitted"] is False
+
+    asyncio.run(exercise())
+    saved = read_configuration(campaign, "budget")
+    assert saved["orchestration"]["deadline_mode"] == "auto"
+    assert saved["orchestration"]["concurrency"] == 2
+    assert saved["orchestration"]["queue_buffer_seconds"] == 7200
+    assert saved["scorers"]["boltz2-smoke"]["settings"]["sharding"]["jobs"] == 5
+    assert saved["generators"]["bindcraft2"]["settings"]["sampling"]["max_trajectories"] == 1
+    assert (campaign / "campaign.yaml").read_bytes() == campaign_before
+    assert not (campaign / "runs/budget/execution.json").exists()
+
+
+def test_manual_budget_and_nested_yaml_roundtrip_then_save(campaign):
+    create_draft(campaign)
+    campaign_before = (campaign / "campaign.yaml").read_bytes()
+
+    async def exercise():
+        app = EditRunApp(campaign, "draft")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.click("#show-yaml")
+            editor = app.screen.query_one("#configuration-yaml", TextArea)
+            document = yaml.safe_load(editor.text)
+            document["orchestration"].update(
+                deadline_mode="manual", queue_buffer_seconds=1800, concurrency=2,
+                deadline_seconds=160000, poll_seconds=19)
+            document["orchestration"]["controller"]["walltime"] = "2-00:00:00"
+            document["generators"]["custom-long"]["hotspots"] = ["A4"]
+            editor.load_text(yaml.safe_dump(document, sort_keys=False))
+            await pilot.click("#show-fields")
+            await pilot.pause()
+            assert app.screen.query_one("#configuration-deadline-mode", Select).value == "manual"
+            assert not app.screen.query_one("#configuration-controller-walltime", Input).disabled
+            assert app.screen.query_one("#configuration-concurrency", Input).value == "2"
+            await pilot.click("#show-yaml")
+            assert yaml.safe_load(editor.text) == document
+            await pilot.pause(0.25)
+            await pilot.click("#show-fields")
+            await pilot.pause()
+            app.screen.query_one("#configuration-tabs", TabbedContent).active = "run-budget"
+            app.screen.query_one("#configuration-controller-walltime", Input).value = "3-00:00:00"
+            app.screen.query_one("#configuration-deadline-seconds", Input).value = "250000"
+            await pilot.press("ctrl+s")
+            assert app.return_value is not None, feedback(app)
+        assert app.return_value["submitted"] is False
+
+    asyncio.run(exercise())
+    saved = read_configuration(campaign, "draft")
+    assert saved["orchestration"]["deadline_mode"] == "manual"
+    assert saved["orchestration"]["queue_buffer_seconds"] == 1800
+    assert saved["orchestration"]["deadline_seconds"] == 250000
+    assert saved["orchestration"]["controller"]["walltime"] == "3-00:00:00"
+    assert saved["orchestration"]["poll_seconds"] == 19
+    assert saved["generators"]["custom-long"]["hotspots"] == ["A4"]
+    assert (campaign / "campaign.yaml").read_bytes() == campaign_before
+
+
+@pytest.mark.parametrize("selector, invalid, corrected", [
+    ("configuration-concurrency", "not a number", "2"),
+    ("configuration-queue-buffer", "-1", "1800"),
+    ("configuration-deadline-seconds", "0", "250000"),
+    ("configuration-controller-walltime", "not a time", "3-00:00:00"),
+])
+def test_invalid_run_budget_input_remains_editable_until_corrected(campaign, selector, invalid, corrected):
+    create_draft(campaign)
+    before = snapshot(campaign)
+
+    async def exercise():
+        app = EditRunApp(campaign, "draft")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            app.screen.query_one("#configuration-tabs", TabbedContent).active = "run-budget"
+            app.screen.query_one("#configuration-deadline-mode", Select).value = "manual"
+            await pilot.pause()
+            app.screen.query_one("#configuration-controller-walltime", Input).value = "3-00:00:00"
+            app.screen.query_one("#configuration-deadline-seconds", Input).value = "250000"
+            control = app.screen.query_one(f"#{selector}", Input)
+            control.value = invalid
+            await wait_for_preview(pilot, lambda: "Budget unavailable" in str(
+                app.screen.query_one("#budget-preview", Static).render()))
+            assert "Budget unavailable" in str(app.screen.query_one("#budget-preview", Static).render())
+            await pilot.press("ctrl+s")
+            assert feedback(app)
+            assert control.value == invalid
+            assert snapshot(campaign) == before
+            control.value = corrected
+            await wait_for_preview(pilot, lambda: "Budget unavailable" not in str(
+                app.screen.query_one("#budget-preview", Static).render()))
+            assert "Budget unavailable" not in str(app.screen.query_one("#budget-preview", Static).render())
+            await pilot.press("ctrl+s")
+            assert app.return_value is not None, feedback(app)
+        assert app.return_value["submitted"] is False
+
+    asyncio.run(exercise())
+    assert read_configuration(campaign, "draft")["orchestration"]["deadline_mode"] == "manual"
+
+
+def test_short_manual_deadline_warns_and_can_be_repaired_with_automatic_mode(campaign):
+    create_draft(campaign)
+    before = snapshot(campaign)
+
+    async def exercise():
+        app = EditRunApp(campaign, "draft")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            app.screen.query_one("#configuration-tabs", TabbedContent).active = "run-budget"
+            mode = app.screen.query_one("#configuration-deadline-mode", Select)
+            mode.value = "manual"
+            await pilot.pause()
+            app.screen.query_one("#configuration-controller-walltime", Input).value = "00:02:00"
+            app.screen.query_one("#configuration-deadline-seconds", Input).value = "60"
+            await wait_for_preview(pilot, lambda: "Run deadline: 60 seconds" in str(
+                app.screen.query_one("#budget-preview", Static).render()))
+            assert "Warning:" in str(app.screen.query_one("#budget-preview", Static).render())
+            await pilot.press("ctrl+s")
+            assert feedback(app)
+            assert snapshot(campaign) == before
+            mode.value = "auto"
+            await wait_for_preview(pilot, lambda: int(
+                app.screen.query_one("#configuration-deadline-seconds", Input).value) > 60)
+            assert int(app.screen.query_one("#configuration-deadline-seconds", Input).value) > 60
+            await pilot.press("ctrl+s")
+            assert app.return_value is not None, feedback(app)
+        assert app.return_value["submitted"] is False
+
+    asyncio.run(exercise())
+    assert read_configuration(campaign, "draft")["orchestration"]["deadline_mode"] == "auto"
+
+
+def test_invalid_yaml_deadline_mode_recovers_without_losing_edits(campaign):
+    create_draft(campaign)
+
+    async def exercise():
+        app = EditRunApp(campaign, "draft")
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.click("#show-yaml")
+            editor = app.screen.query_one("#configuration-yaml", TextArea)
+            document = yaml.safe_load(editor.text)
+            document["orchestration"]["deadline_mode"] = "sometimes"
+            document["generators"]["custom-long"]["binder_length"] = 31
+            editor.load_text(yaml.safe_dump(document))
+            await pilot.click("#show-fields")
+            assert "deadline_mode must be auto or manual" in feedback(app)
+            assert yaml.safe_load(editor.text) == document
+            document["orchestration"].update(deadline_mode="auto", queue_buffer_seconds=5400)
+            editor.load_text(yaml.safe_dump(document))
+            await pilot.pause(0.25)
+            await pilot.click("#show-fields")
+            await pilot.pause()
+            assert app.screen.query_one("#configuration-queue-buffer", Input).value == "5400"
+            app.screen.query_one("#configuration-stage", Select).value = "generators/custom-long"
+            await pilot.pause()
+            assert field(app, "binder_length").value == "31"
+            await pilot.press("ctrl+s")
+            assert app.return_value is not None, feedback(app)
+        assert app.return_value["submitted"] is False
+
+    asyncio.run(exercise())
+    saved = read_configuration(campaign, "draft")
+    assert saved["orchestration"]["deadline_mode"] == "auto"
+    assert saved["orchestration"]["queue_buffer_seconds"] == 5400
+    assert saved["generators"]["custom-long"]["binder_length"] == 31
 
 
 def test_submitted_run_editor_refuses_without_touching_files(campaign, tmp_path, monkeypatch):

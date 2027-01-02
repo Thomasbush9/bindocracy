@@ -137,6 +137,7 @@ def new_configuration(directory, name, *, generators=(), scorers=(), binder_leng
             document[role][label] = _default_launch(campaign, root, value, stage, binder_length)
     document["orchestration"] = {key: value for key, value in _document(campaign, name, []).items()
                                  if key not in {"name", "source_run", "stages"}}
+    document["orchestration"].update(deadline_mode="auto", queue_buffer_seconds=3600)
     return document
 
 

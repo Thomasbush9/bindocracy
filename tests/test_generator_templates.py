@@ -207,6 +207,7 @@ def test_native_scientific_overrides_are_retained_in_authored_copy(tmp_path: Pat
     source = tmp_path / "user-settings.json"
     source.write_text(json.dumps({"min_hotspot_contact_final": 0.75}))
     settings["settings"] = {"template": str(source), "contents": {"max_off_epitope_contact_final": 0.4}}
+    settings["sampling"] = {"designs_per_job": 10, "max_trajectories": 1}
     directory = tmp_path / "campaign"
     config, files, _ = render_template("bindcraft2", target, settings, directory, RESOURCES, 12)
     materialize(directory, files)
@@ -214,6 +215,8 @@ def test_native_scientific_overrides_are_retained_in_authored_copy(tmp_path: Pat
     native = json.loads(Path(config["settings"]["template"]).read_text())
     assert native == {"binder_lengths": [12], "min_hotspot_contact_final": 0.75, "max_off_epitope_contact_final": 0.4}
     assert checked.binder_lengths == (12,)
+    assert config["sampling"]["max_trajectories"] == 1
+    assert config["sampling"]["designs_per_job"] == 10
     assert json.loads(source.read_text()) == {"min_hotspot_contact_final": 0.75}
 
 

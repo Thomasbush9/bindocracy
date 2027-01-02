@@ -58,6 +58,8 @@ class Pipeline(ConfigModel):
     source_run: str | None = Field(default=None, pattern=r"^r[0-9]{4,}$")
     selection_name: str | None = None
     concurrency: int = Field(default=1, gt=0, strict=True)
+    deadline_mode: Literal["auto", "manual"] = "manual"
+    queue_buffer_seconds: int = Field(default=3600, ge=0, strict=True)
     deadline_seconds: int = Field(gt=0, strict=True)
     poll_seconds: int = Field(default=15, ge=1, le=300, strict=True)
     controller: Controller
@@ -76,7 +78,7 @@ class Pipeline(ConfigModel):
                 raise ValueError("Choose source_run or selection_name, not both")
         if self.controller.gpus:
             raise ValueError("The persistent pipeline controller must request zero GPUs")
-        if self.deadline_seconds >= slurm_walltime_seconds(self.controller.walltime):
+        if self.deadline_mode == "manual" and self.deadline_seconds >= slurm_walltime_seconds(self.controller.walltime):
             raise ValueError("Pipeline deadline_seconds must be shorter than controller.walltime")
         seen = {"source"}
         for stage in self.stages:
@@ -86,7 +88,7 @@ class Pipeline(ConfigModel):
                           *(item.stage for item in stage.metric_inputs.values())]
             if any(reference is not None and reference not in seen for reference in references):
                 raise ValueError(f"Stage {stage.name}: dependencies must name an earlier stage or source")
-            if stage.deadline_seconds > self.deadline_seconds:
+            if self.deadline_mode == "manual" and stage.deadline_seconds > self.deadline_seconds:
                 raise ValueError(f"Stage {stage.name}: deadline exceeds the pipeline deadline")
             seen.add(stage.name)
         return self

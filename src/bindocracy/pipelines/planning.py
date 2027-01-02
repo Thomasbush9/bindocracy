@@ -25,6 +25,7 @@ from bindocracy.launches.authoring import (
 )
 from bindocracy.launches.execution import check_launch
 from bindocracy.launches.models import LaunchConfig, safe_name
+from bindocracy.launches.run_budget import allocate_workers, resolve_budget
 from bindocracy.onboarding.project import load_project, validate_tool_settings
 from bindocracy.onboarding.scorers import (
     PRESETS,
@@ -311,7 +312,6 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
         source_target = selection_target(selection)
     targets = {}
     task_counts = {}
-    levels = {}
     stages_by_name = {stage.name: stage for stage in document.stages}
     for stage in document.stages:
         if not (root / "launches" / stage.launch / "config.yaml").exists():
@@ -401,26 +401,18 @@ def _plan_pipeline(directory: Path, name: str, *, source_run: str | None = None)
                         "all structure/metric inputs must score the exact same frozen source selection"
                     )
         by_name[stage.name] = launch
-        dependencies = {stage.source, *stage.sources, *stage.after, stage.structures_from,
-                        *(binding.stage for binding in stage.metric_inputs.values())} - {None, "source"}
-        levels[stage.name] = 1 + max((levels[value] for value in dependencies), default=-1)
-    # Freeze fair worker shares by dependency layer. Admission still accounts for
-    # all active campaign work, including other pipelines and standalone runs.
-    stage_workers = {}
-    for stage in document.stages:
-        peers = [other for other in document.stages if levels[other.name] == levels[stage.name]]
-        simultaneous = min(document.concurrency, len(peers), campaign.site.max_workers)
-        share = max(1, campaign.site.max_workers // simultaneous)
-        launch = by_name[stage.name]
-        if launch.resources.gpus:
-            # A common worker share must fit heterogeneous GPU costs too:
-            # a 3-GPU launch plus a 1-GPU launch fits a four-GPU budget at
-            # one worker each, not one and two workers respectively.
-            gpu_cost = sum(sorted(
-                (by_name[other.name].resources.gpus for other in peers), reverse=True,
-            )[:simultaneous])
-            share = min(share, max(1, campaign.site.max_total_gpus // gpu_cost))
-        stage_workers[stage.name] = min(share, task_counts.get(stage.name, share))
+    # Preview and execution must use identical worker allocations, including
+    # scorer shard counts and heterogeneous GPU admission limits.
+    if document.deadline_mode == "auto":
+        resolved, budget = resolve_budget(campaign, document.model_dump(mode="json"), by_name,
+                                          task_counts=task_counts)
+        document = Pipeline.model_validate(resolved)
+        stage_workers = budget["stage_workers"]
+    else:
+        stage_workers = allocate_workers(
+            [stage.model_dump(mode="json") for stage in document.stages],
+            by_name, campaign.site, document.concurrency, task_counts=task_counts,
+        )
     # Every revision has a distinct directory. An old approval never addresses a
     # newly authored revision, even if another terminal plans at the same time.
     revision = base / "plans" / uuid4().hex

@@ -134,6 +134,20 @@ bindocracy results
 
 Creation immediately initializes `campaign.yaml`, `campaign.duckdb` and `runs/`. The empty database is valid. The campaign has one target; importing another target means creating another campaign. A YAML input can select the target and override defaults: `bindocracy new-campaign campaign --config campaign-input.yaml` with `target: monomer`.
 
+### Choose parallel capacity
+
+From the campaign directory:
+
+```bash
+bindocracy campaign-settings --tui
+```
+
+Set the **campaign-wide worker and GPU limits** before submitting work. For example, six workers and six GPUs allow two generators to each use three simultaneous one-GPU workers. These are shared ceilings across all runs, not extra GPUs allocated to the controller. Slurm may still queue jobs when resources are unavailable.
+
+The run editor separately controls **simultaneous stages**, and each tool controls its **job count**. For the example above, select two simultaneous stages and three jobs in each generator. Independent scorers can also run together after their input designs have been collected. Scorer jobs divide the candidate collection; they do not create extra designs. A stage with scientific dependencies waits for those dependencies.
+
+Campaign settings are saved only when you confirm. Active or uncertain executions prevent changes to their shared settings; finish or resolve them first. Changing tool-manager defaults does not update an existing campaign.
+
 ## 5. Author a run
 
 ```bash
@@ -151,7 +165,15 @@ bindocracy new-run screen --generator boltzgen --scorer sequence --binder-length
 | BindCraft2 | `sampling.jobs`, `sampling.designs_per_job`, `sampling.max_trajectories` | Independent jobs, accepted-design goal per job, and trajectory-attempt cap per job. Filters, the attempt cap or walltime can prevent reaching the goal; concurrent workers can overshoot it. |
 | PXDesign | `sampling.jobs`, `sampling.designs_per_job` | Independent jobs and requested samples per job. Its result table can include failed samples, so requested count is not successful-binder count. |
 
+**PXDesign example:** three jobs with `designs_per_job: 20` request **60 samples total**. Increase that field to request more samples per job, or increase jobs to split work into more tasks. Increasing jobs only increases simultaneous execution when the campaign has enough worker/GPU capacity.
+
+**BindCraft2 example:** three jobs with `designs_per_job: 10` aim for 30 accepted designs. New configurations default to a cap of **100 trajectory attempts per job**, not 100 accepted designs. Increase `max_trajectories` if you want more chances to reach the acceptance goal. An explicitly configured cap of one remains one; existing runs are never silently rewritten. The goal, attempt cap or job walltime can stop a job first, and filters can leave no accepted designs.
+
 Other native controls, such as PXDesign diffusion steps/preset and scorer recycling steps, remain independent of walltime and count.
+
+The editor shows requested versus effective parallelism, including campaign limits. For the structural scorer, `settings.sharding.jobs` controls scoring jobs. It is independent of the generators' job counts.
+
+New authored runs use **automatic deadlines**: controller and stage budgets account for worker walltimes, task waves under the parallel limits, and a configurable queue allowance. Changing worker durations recalculates those budgets; a four-hour worker is no longer silently paired with an inherited two-hour controller. Queue allowance is not a guarantee of scheduler availability. Manual deadline mode remains available for deliberate limits; controller requests must still fit the cluster's partition policy.
 
 Scorer choices reflect installed model weights and their exact variants, not every backend supported by the scorer runtime. Named campaign scorers use their own effective runtime paths. `sequence`, `epitope` and `weighted-objective` are bundled CPU metrics, not downloaded prediction models. `sequence` is not a binding-quality score; smoke presets are lightweight test protocols, not scientific recommendations.
 
@@ -166,6 +188,8 @@ scorers:
   sequence: sequence
 orchestration:
   concurrency: 2
+  deadline_mode: auto
+  queue_buffer_seconds: 3600
 ```
 
 Paths inside a referenced tool YAML resolve beside that YAML. The generated files contain the complete editable configuration, including inherited resources.

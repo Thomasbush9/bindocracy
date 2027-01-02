@@ -62,6 +62,11 @@ def submit_pipeline(plan_path: Path, approve: str, *, resume=False, scheduler=No
         raise ValueError("--approve must exactly match the frozen pipeline digest")
     scheduler = scheduler or control.Slurm(timeout=10)
     with control._locked(plan):
+        # Campaign settings can change while waiting for this lock. Verify the
+        # frozen inputs again inside the transaction, before any scheduler IO.
+        plan = load_pipeline(plan_path)
+        if approve != plan["digest"]:
+            raise ValueError("--approve must exactly match the frozen pipeline digest")
         journal = _initial(plan, control._read(plan))
         if journal["attempts"]:
             control._reconcile(plan, journal, scheduler)

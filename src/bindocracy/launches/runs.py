@@ -25,6 +25,7 @@ from bindocracy.launches.authoring import (
 )
 from bindocracy.launches.execution import completed_run
 from bindocracy.launches.models import LaunchConfig, safe_name
+from bindocracy.launches.run_budget import resolve_budget
 from bindocracy.onboarding.model_inventory import scorer_models
 from bindocracy.onboarding.project import _model_paths, _read_yaml, validate_tool_settings
 from bindocracy.onboarding.scorers import PRESETS, preset_settings, validate_protocol
@@ -266,13 +267,22 @@ def _pipeline(campaign, document, launches, name):
                            "sources": sources if len(sources) > 1 else [],
                            "after": list(document.generators)})
     native = _document(campaign, name, stages)
-    native.update(document.orchestration)
+    native.update(copy.deepcopy(document.orchestration))
+    native.setdefault("deadline_mode", "auto")
+    native.setdefault("queue_buffer_seconds", 3600)
     native["name"] = name
     if native.get("source_run") or native.get("selection_name"):
         raise ValueError("Authored generator/scorer runs cannot replace their candidate sources")
     if {stage["launch"] for stage in native["stages"]} != launches.keys():
         raise ValueError("Orchestration must use every configured generator and scorer")
-    return wire(native, {stage["name"]: launches[stage["launch"]] for stage in native["stages"]})
+    by_name = {stage["name"]: launches[stage["launch"]] for stage in native["stages"]}
+    if native["deadline_mode"] == "auto":
+        # Editor stages need not carry stale, manually copied deadline fields.
+        native, _ = resolve_budget(campaign, native, by_name)
+    wired = wire(native, by_name)
+    resolved, _ = resolve_budget(campaign, wired, by_name)
+    Pipeline.model_validate(resolved)
+    return resolved
 
 
 def load_run(directory, name):

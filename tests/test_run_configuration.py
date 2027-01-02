@@ -62,7 +62,6 @@ def test_defaults_expose_native_science_before_preflight(native_campaign, monkey
     raw = new_configuration(native_campaign, "preview", generators=["bindcraft2", "pxdesign"],
                             scorers=["sequence", "af2-smoke"], binder_length=12)
     bc, px = (raw["generators"][tool] for tool in ("bindcraft2", "pxdesign"))
-    assert bc["settings"]["sampling"]["max_trajectories"] == 1
     assert bc["resources"]["cpus"] == 6
     assert px["settings"]["sampling"]["diffusion_steps"] == -1
     assert px["settings"]["sampling"]["eta_type"] == "piecewise_65"
@@ -146,7 +145,13 @@ def test_edit_persists_and_preserves_unrelated_files(campaign):
     updated["orchestration"]["poll_seconds"] = 23
     result = save_configuration(campaign, "draft", updated, original=original)
     assert result["state"] == "DISABLED" and result["submitted"] is False
-    assert read_configuration(campaign, "draft") == updated
+    reopened = read_configuration(campaign, "draft")
+    assert {key: value for key, value in reopened.items() if key != "orchestration"} == {
+        key: value for key, value in updated.items() if key != "orchestration"
+    }
+    assert reopened["orchestration"]["poll_seconds"] == 23
+    assert reopened["orchestration"]["deadline_mode"] == "auto"
+    assert reopened["orchestration"]["deadline_seconds"] != original["orchestration"]["deadline_seconds"]
     assert (base / "notes.txt").read_text() == "keep this user file\n"
     assert not (base / "execution.json").exists()
     assert not (campaign / "pipelines").exists()

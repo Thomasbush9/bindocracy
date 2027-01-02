@@ -1,12 +1,10 @@
 """Resource recommendations and actionable failures, without container builds."""
-import asyncio
 import json
-import sys
 
 import pytest
 from test_provisioning import project as project  # noqa: PLC0414
 
-from bindocracy.provisioning import compute, service, tui
+from bindocracy.provisioning import compute, service
 from bindocracy.provisioning.cli import _recipe
 from bindocracy.provisioning.resources import build_resources
 
@@ -48,40 +46,24 @@ def test_service_uses_recommendations_for_managed_build(project, monkeypatch):
     assert calls[0]["build_walltime"] == "04:00:00"
 
 
-def test_default_tui_build_resources_match_recipe_without_manual_edit(project):
-    from textual.widgets import Input, Select
+def test_default_plan_build_resources_match_recipe_and_accept_overrides(project):
+    from bindocracy.provisioning.plan import ToolRequest, plan_tool
 
-    async def exercise():
-        instance = tui.SetupApp(config=project)
-        async with instance.run_test(size=(80, 24)) as pilot:
-            await instance.select_tool("freebindcraft")
-            instance.query_one("#mode", Select).value = "install"
-            await pilot.pause()
-            assert instance.recipe.id == "freebindcraft-cu12"
-            assert instance.query_one("#build-memory", Input).value == "32"
-            assert instance.query_one("#build-walltime", Input).value == "04:00:00"
-            instance.query_one("#build-memory", Input).value = "48"
-            await instance._recipe_options()
-            assert instance.query_one("#build-memory", Input).value == "48"
-            await instance.select_tool("boltzgen")
-            await pilot.pause()
-            assert instance.query_one("#build-memory", Input).value == "64"
-
-    asyncio.run(exercise())
+    plan = plan_tool(ToolRequest(recipe="freebindcraft-cu12", project=project, link=False))
+    assert plan["build"]["memory_gb"] == 32 and plan["build"]["walltime"] == "04:00:00"
+    assert "--build-memory-gb" in plan["command"] and "32" in plan["command"]
+    plan = plan_tool(ToolRequest(recipe="freebindcraft-cu12", project=project, link=False, build_memory_gb=48))
+    assert plan["build"]["memory_gb"] == 48
+    assert plan_tool(ToolRequest(recipe="boltzgen-source", project=project, link=False))["build"]["memory_gb"] == 64
 
 
-def test_tui_reports_final_cli_failure_not_slurm_banner(project):
+def test_job_reports_final_cli_failure_not_slurm_banner():
+    from bindocracy.provisioning.batch import command_result
+
     message = "Build failed: out of memory. Log: /project/build.log"
     payload = {"schema_version": 1, "ok": False, "error": {"code": "validation_error", "message": message}}
-    program = ("import sys; print('CPU source build: lab/cpu, 8 CPUs, 16 GiB', file=sys.stderr); "
-               f"print({json.dumps(json.dumps(payload))}, file=sys.stderr); sys.exit(2)")
-
-    async def exercise():
-        instance = tui.SetupApp(config=project)
-        async with instance.run_test(size=(80, 24)):
-            with pytest.raises(ValueError, match="CLI exited 2: Build failed: out of memory") as error:
-                await instance._run_command([sys.executable, "-c", program])
-            assert "CPU source build" not in str(error.value)
-            assert "/project/build.log" in str(error.value)
-
-    asyncio.run(exercise())
+    stderr = "CPU source build: lab/cpu, 8 CPUs, 16 GiB\n" + json.dumps(payload) + "\n"
+    with pytest.raises(ValueError, match="CLI exited 2: Build failed: out of memory") as error:
+        command_result(2, b"", stderr)
+    assert "CPU source build" not in str(error.value)
+    assert "/project/build.log" in str(error.value)

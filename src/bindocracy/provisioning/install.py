@@ -23,6 +23,7 @@ from bindocracy import __version__
 from bindocracy.assets import _check_sif
 from bindocracy.paths import bundled_asset
 
+from . import events
 from .archives import directory_digest, extract_tar
 from .discovery import resolve_bundled_assets
 from .layout import installation_root, managed_content
@@ -102,10 +103,13 @@ def _download_file(asset: DownloadAsset | ArchiveAsset, destination: Path) -> No
             size = 0
             with destination.open("xb") as output:
                 created = True
+                name = asset.path.rsplit("/", 1)[-1]
                 while block := source.read(1024 * 1024):
                     output.write(block)
                     digest.update(block)
                     size += len(block)
+                    events.emit("progress", throttle=True, step=f"download {name}", done=size, total=length)
+                events.emit("progress", step=f"download {name}", done=size, total=length)
                 output.flush()
                 os.fsync(output.fileno())
             if size == 0 or (length is not None and size != length):
@@ -126,6 +130,7 @@ def _run(args: list[str], *, cwd: Path, env: dict[str, str], capture: bool = Fal
 
 def build(asset: BuildAsset, destination: Path, *, builder: str, fakeroot: bool) -> str:
     """Run only a full pinned checkout; container definitions are trusted code."""
+    events.emit("step", step=f"build {asset.path.rsplit('/', 1)[-1]}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".checkout-", dir=destination.parent) as temporary:
         work = Path(temporary)
@@ -472,3 +477,8 @@ def provision(recipe: Recipe, *, project_path: Path | None, local_assets: dict[s
             "installation": str(target), "receipt": str(receipt_path), "adapter": adapter,
             "license": recipe.license.model_dump(), "runtime_qualified": False,
             "qualification": qualification}
+
+
+def registration_lock(directory: Path, *, wait: bool = False):
+    """The lock every writer of a project's tool registrations must hold."""
+    return _lock(directory, ".tools-install.lock", wait=wait)

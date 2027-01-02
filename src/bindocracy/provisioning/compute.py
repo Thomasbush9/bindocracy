@@ -23,6 +23,7 @@ from bindocracy.config.models import slurm_walltime_seconds
 from bindocracy.onboarding.project import CONFIG_NAME, load_project
 from bindocracy.onboarding.templates import runtime_fields
 
+from . import events
 from .install import _check_asset, provision
 from .schema import Recipe, RecipeModel
 
@@ -192,6 +193,7 @@ def _worker(request_path: Path, request_sha256: str) -> int:
     try:
         if not result["slurm_job_id"]:
             raise ValueError("Compute installation worker requires a Slurm allocation; no local fallback")
+        events.emit("slurm", job=result["slurm_job_id"], state="running", node=os.uname().nodename)
         data = _private_bytes(request_path)
         if hashlib.sha256(data).hexdigest() != request_sha256:
             raise ValueError("Installation request digest mismatch; approved snapshot changed")
@@ -294,8 +296,9 @@ def install_on_compute(recipe: Recipe, *, project_path: Path, local_assets: dict
                "-m", "bindocracy.provisioning.compute", "--request", str(request_path),
                "--request-sha256", digest]
     try:
-        completed = subprocess.run(command, cwd=config.parent, env=env, stdin=subprocess.DEVNULL,
-                                   stdout=sys.stderr, stderr=sys.stderr, check=False)
+        with events.follow(directory / "build.log"):  # live remote log and progress for a supervising UI
+            completed = subprocess.run(command, cwd=config.parent, env=env, stdin=subprocess.DEVNULL,
+                                       stdout=sys.stderr, stderr=sys.stderr, check=False)
     except OSError as error:
         raise ValueError(f"Could not launch compute installation: {error}. {_paths(directory)}") from error
     except KeyboardInterrupt:

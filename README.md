@@ -90,9 +90,10 @@ live in a campaign-independent cache selected with `--cache` or `BINDOCRACY_CACH
 The [walkthrough](docs/library-quickstart.md) covers shared assets and editable
 protocols without a separate check/plan/approve sequence.
 
-`bindocracy tools` opens the terminal tool manager; `tools --tui` selects its
-full-screen view. `bindocracy tools list`
-shows one row per tool, with installation health and acquisition availability.
+`bindocracy tools` lists what is installed; `tools --tui` opens the full-screen
+manager. `bindocracy tools list --all` shows every tool with its status and how
+to get it; `tools install TOOL` and `tools link TOOL --directory DIR` accept a
+plain tool ID, and `--dry-run` shows what they would do.
 A container alone may still require weights, wrappers or revision metadata.
 For example, `bindocracy tools describe rfdiffusion` identifies the
 historical `rfd.sif`; that listing does not check local installation or enable

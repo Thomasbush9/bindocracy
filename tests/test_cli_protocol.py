@@ -120,7 +120,7 @@ def test_legacy_image_is_discoverable_but_not_a_campaign_tool():
 def test_human_tool_description_explains_fields_without_dumping_schema():
     human = CliRunner().invoke(app, ["tools", "describe", "rfd4_proteina"])
     assert human.exit_code == 0, human.output
-    assert "Installation: not checked" in human.stdout
+    assert "Installation status: bindocracy tools list" in human.stdout
     assert "$defs" not in human.stdout and "\x1b[" not in human.stdout
     rows = {
         line.split()[0]: line for line in human.stdout.splitlines()
@@ -130,7 +130,7 @@ def test_human_tool_description_explains_fields_without_dumping_schema():
     assert "required" in rows["spec.template"]
     assert "required" in rows["sampling.seed_base"]
     assert "default:" in rows["runtime.node_tmp_root"]
-    assert "bindocracy launch-check" in human.stdout
+    assert "bindocracy new-run NAME" in human.stdout
 
 
 @pytest.mark.parametrize("no_color", [None, "", "1"])
@@ -156,7 +156,7 @@ def test_every_registered_tool_has_a_readable_description():
         assert human.exit_code == 0, (tool, human.output)
         assert "Configuration fields" in human.stdout
         assert "$defs" not in human.stdout
-        assert "bindocracy launch-check" in human.stdout
+        assert "bindocracy new-run NAME" in human.stdout
 
 
 def test_cpu_experiment_creates_valid_configs_and_refuses_overwrite(tmp_path):

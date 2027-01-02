@@ -23,6 +23,7 @@ from bindocracy.cli_output import emit, fail
 from bindocracy.onboarding.project import load_project, validate_tool_settings
 from bindocracy.onboarding.templates import lookup
 
+from . import events
 from .compute import _private_bytes, _publish
 from .readiness import SCOPE, Receipt, receipt_path, save_receipt, snapshot
 from .schema import RecipeModel
@@ -117,7 +118,7 @@ def gpu_test_plan(tool: str, project_path: Path | None = None) -> dict:
         raise ValueError(f"No GPU runtime check is provided for {tool}; nothing submitted")
     project, config = load_project(project_path, validate_installation=False)
     if tool not in project.tools:
-        raise ValueError(f"{tool} is not registered; use bindocracy setup first")
+        raise ValueError(f"{tool} is not installed; use bindocracy tools install {tool} or tools link {tool} first")
     issues = validate_tool_settings(tool, project.tools[tool])
     if issues:
         raise ValueError("Fix this tool's installation first:\n" + "\n".join(issues))
@@ -264,7 +265,7 @@ def run_gpu_test(plan_data: dict) -> dict:
         old_handler = signal.signal(signal.SIGTERM, _interrupt)
         process = None
         try:
-            with log.open("wb") as output:
+            with log.open("wb") as output, events.follow(log):
                 process = subprocess.Popen(command, cwd=Path(plan.project).parent, env=environment,
                                            stdin=subprocess.DEVNULL, stdout=output, stderr=output)
                 code = process.wait(timeout=plan.client_timeout_seconds)

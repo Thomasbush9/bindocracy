@@ -73,23 +73,24 @@ For an optional full-screen interface, use:
 bindocracy setup --tui
 ```
 
-The TUI guides you through **Choose tool → Locate/install → Check → Confirm**:
+The manager opens on an inventory of every tool, weight bundle and the MSA setup
+(`✓` ready, `●` installed, `▲` needs fix, `○` not installed). Select an item and:
 
-1. Search for a tool and choose **Continue**.
-2. Choose **Link existing installation** and enter the `.sif` file, its directory,
-   or a previous Bindocracy project's directory. Choose **Check installation**: the required
-   files are discovered automatically. Only missing, ambiguous or invalid inputs
-   open editable fields, with an explanation beside each field.
-3. Alternatively, choose **Install new**, select an installation option and set
-   its destination. **Review install** checks local prerequisites without
-   downloading or building anything.
-4. Review the paths, license and build resources. Choose **Register tool** or
-   **Install and register**. Required license/build approvals appear here only.
-5. The confirmation names the project where the registration was saved.
-   Optionally choose **GPU test**, review its allocation, check approval and
-   choose **Run GPU test**. This is a separate opt-in step, never part of setup
-   or a CPU build. You can also select an existing tool and choose **GPU test**
-   from the tool list later. Choose **Add another tool** or **Done** to finish.
+1. Press `l` to **link** existing files. Type the `.sif` file, its directory or a
+   previous Bindocracy project's directory; the checklist re-checks as you type.
+   Fields for individual paths are only needed for anything it could not find.
+   Press `enter` to register.
+2. Or press `i` to **install**. One review lists what is downloaded or built, the
+   destination, free space and the build allocation. Nothing has started yet.
+3. Approve each listed item (licence, source build, replacing a registration)
+   with `a`/`b`/`c`, then `enter`. The job appears in the jobs strip with its
+   progress; `j` opens its log and `x` cancels it.
+4. Optionally press `t` on an installed tool to review and submit the **GPU
+   test**. This is a separate opt-in step, never part of setup or a CPU build.
+
+`enter` always does the obvious next step for the selected item; `,` opens
+settings, `/` searches and `q` quits. See the
+[quickstart](library-quickstart.md#2-select-user-storage-and-tools) for all keys.
 
 For RFD4, a `.sif` alone is insufficient: linking also needs its checkpoint
 directory and actual checkpoint revision. A registered project or managed
@@ -98,8 +99,8 @@ filename cannot. Missing inputs appear in the requirements checklist.
 
 ### Readiness and the optional GPU test
 
-`tools catalog` and the setup TUI distinguish **available**, **files valid** and
-**GPU runtime OK**. Invalid assets, failed/cancelled tests and stale test receipts
+`tools list` and the tool manager distinguish **not installed**, **installed** (files
+checked), **needs fix** and **ready** (GPU runtime test passed). Invalid assets, failed/cancelled tests and stale test receipts
 are shown separately. Merely linking or building a container never grants GPU
 readiness.
 
@@ -115,7 +116,7 @@ queueing. It performs synchronized Torch/JAX GPU arithmetic inside the registere
 image and checks the result; a visible GPU or successful import is not enough.
 There are no downloads, binder generation, model-weight loading or campaign DB
 writes. Run it from the login node; the command obtains its own Slurm allocation.
-Cancel with Ctrl-C (or **Cancel** in the TUI). No local execution fallback is used.
+Cancel with Ctrl-C (or `x` in the manager's Jobs view). No local execution fallback is used.
 
 This qualifies only the tested GPU runtime, not inference, model/weight compatibility,
 custom kernels, memory needed for your target or binder quality. A small campaign
@@ -129,9 +130,9 @@ repeat an interrupted test.
 ### Linking a shared image directory
 
 No recipe YAML is needed: a **recipe** is the shipped installation specification,
-not your campaign configuration. Select a tool, choose **Link existing installation**,
-and point to the `.sif` file or its directory. A directory may contain many tools;
-**Check installation** uses the selected tool's declared filenames.
+not your campaign configuration. Select a tool, press `l`, and point to the `.sif`
+file or its directory. A directory may contain many tools; the check uses the
+selected tool's declared filenames.
 Bindocracy supplies its bundled drivers and default profiles automatically.
 Only external model assets or ambiguous installations require further input.
 
@@ -172,25 +173,17 @@ Bundled scripts do not make an arbitrary upstream image compatible: its executab
 paths, model APIs and runtime libraries must match the selected adapter.
 Bundled defaults are starting configurations, not evidence of binder quality.
 
-The interface follows the [btop reference](https://github.com/cola-runner/awesome-tui-design/tree/master/designs/btop):
-rounded panels, muted green/olive/purple borders, black backgrounds, light text
-and semantic status colors. Wide terminals show tool details beside the list;
-narrow terminals stack them. No decorative animations or background model
-operations run while browsing.
-
-Advanced settings and technical logs start collapsed. **Esc** goes back or
-cancels an active operation; **Ctrl+F** returns to search; **Ctrl+Q** exits
-(cancelling first if necessary). The interface works in an 80×24 terminal.
-Browsing does not launch a container, load a model or poll Slurm. Approved source
-builds run in CPU Slurm allocations, not on the login node unless explicitly
-overridden under Advanced settings. File validation is **not** GPU/model
-qualification. An interactive terminal is required; scripts and agents should
-keep using explicit flags and `--json`.
+The manager works in an 80×24 terminal. Browsing does not launch a container,
+load a model or poll Slurm. Approved source builds run in CPU Slurm allocations;
+the review offers `o` to build on the current machine instead. File validation
+is **not** GPU/model qualification. An interactive terminal is required; scripts
+and agents should keep using explicit flags and `--json`. Every review is also
+available without the manager: add `--dry-run` to `tools link` or `tools install`.
 
 After initial setup, open either manager from the project directory:
 
 ```bash
-bindocracy tools          # Rich prompts; add tools or review registrations
+bindocracy tools          # what is installed, and its status
 bindocracy tools --tui    # optional full-screen tool manager
 bindocracy tools list    # compact read-only inventory, no prompts
 ```
@@ -352,19 +345,14 @@ are separate registrations from the `scorer` used for Boltz2 prediction.
 From your project directory, open `bindocracy tools --tui` (or `setup --tui`
 during initial setup):
 
-1. Select **Structure scorer (Mosaic)** (`scorer`; older wheels call it
-   **Structure scorer**), then **Continue**.
-2. Choose **Install new**. The shipped option is **Boltz2 scorer — build Mosaic
-   runtime** (`scorer-mosaic-boltz2`). No recipe file or separate weight download
+1. Select **Structure scorer (Mosaic)** (`scorer`) and press `i`. The shipped
+   option is `scorer-mosaic-boltz2`; no recipe file or separate weight download
    is needed.
-3. Set **Install into** to a writable tools directory. In **Advanced settings**,
-   select the container builder and fakeroot if required by your cluster, and
-   review build CPU, RAM and walltime. Leave **Build on THIS machine** unchecked
-   on a login node.
-4. Choose **Review install**. Review the CPU Slurm allocation, build source,
-   downloads and destination, approve the source build, then choose **Install
-   and register**. Builds use the saved CPU controller account/partition, not
-   the GPU worker partition.
+2. Review the CPU Slurm allocation, build source, downloads and destination.
+   Builds use the saved CPU controller account/partition, not the GPU worker
+   partition; add them under `,` settings if the review says they are missing.
+3. Approve the source build (and licence, if listed) and press `enter`.
+4. Follow the job in the jobs strip, or press `j` for its log.
 5. After success, run `bindocracy tools list` and `bindocracy check-install`.
    These check registration and paths, not GPU inference.
 
@@ -413,20 +401,19 @@ directory passing a path check is not a usable scoring installation.
 
 #### Add model weights without rebuilding an image
 
-Open `bindocracy tools --tui` and choose **Model weights**. Select the model,
-review the download size, runtime requirements and license, choose a writable
-weights directory and choose **Download weights**. This downloads data on the
-current node; it does not build a container or reserve GPUs. Allow temporary
-space for downloads and archive extraction. Cancellation stops the owned process;
-retry re-verifies completed assets rather than downloading them again.
+Open `bindocracy tools --tui`. Weight bundles are listed with the tools (search
+`weights`). Select one and press `enter`: choose a writable weights directory,
+review the download size, destination and licence, approve and start. This
+downloads data on the current node; it does not build a container or reserve
+GPUs. Allow temporary space for downloads and archive extraction. Cancelling
+stops the owned process; a retry re-verifies completed assets rather than
+downloading them again.
 
-The selected model shows **Already downloaded**, **Not downloaded**,
-**Incomplete download**, or **Files found** for the chosen directory. This refreshes
-when you change models or directories and after a download finishes. Browsing uses
-download receipts and quick file checks, not multi-gigabyte checksum scans.
-**Verify / register** runs full verification and reuses matching files; it still
-requires any applicable license approval. A recorded download is not GPU/runtime
-qualification.
+Each bundle shows **installed** (downloaded, or files found without a receipt),
+**needs fix** (incomplete download) or **not installed** for its directory.
+Browsing uses download receipts and quick file checks, not multi-gigabyte
+checksum scans; running the download again performs full verification and reuses
+matching files. A recorded download is not GPU/runtime qualification.
 
 The same interface is available to scripts and agents:
 
@@ -632,9 +619,9 @@ linking does not rename, move or copy them. Missing provenance is never invented
 If the default shared library is read-only, linking saves its record in the
 project instead; `--root` explicitly selects another writable library.
 
-Replacing a project's registered tool requires explicit approval. In the TUI,
-select the replacement option, check the new installation, and review the old
-and proposed settings before confirming. For scripts, use
+Replacing a project's registered tool requires explicit approval. In the tool
+manager the review lists each changed setting (old → new) and a separate
+"replace registration" approval. For scripts, use
 `tools install RECIPE --replace-registration` or
 `tools link RECIPE --directory DIRECTORY --replace-registration`.
 This changes future project defaults only: old assets and frozen run inputs are
@@ -713,15 +700,14 @@ An existing target registration is never silently overwritten.
 ### Optional: generate or reuse the target MSA
 
 Configure once per project, using existing cluster assets. Run
-`bindocracy setup --tui` (or `bindocracy tools --tui` in an existing project),
-choose **MSA setup**, and enter the container image, GPU-prepared database
-directory and existing alignment cache directory. **Search resources and database
-options** contains CPU/RAM/time, database prefixes, runtime and environmental-search
-settings. Account and GPU partition are inherited from your project.
+`bindocracy tools --tui`, press `m`, and enter the container image, GPU-prepared
+database directory and existing alignment cache directory; the remaining fields
+hold search CPU/RAM/time and database prefixes. Account and GPU partition are
+inherited from your settings.
 
-Choose **Check and save** to validate and persist the settings. Missing or
-incomplete assets are explained in the form; nothing is downloaded or submitted.
-Reopening the page loads your saved settings. **Back** leaves unsaved edits behind.
+Press `enter` to check and save. Missing or incomplete assets are reported by the
+job (`j` shows the message); nothing is downloaded or submitted. Pressing `m`
+again loads your saved settings.
 Then run `target-msa` for a registered target as shown below.
 
 The equivalent non-TUI setup is:

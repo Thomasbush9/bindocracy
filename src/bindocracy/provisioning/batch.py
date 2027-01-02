@@ -4,13 +4,18 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import signal
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import events
 from .schema import Recipe
+
+_SRUN = re.compile(r"srun: job (\d+) (queued and waiting for resources|has been allocated resources)")
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,8 @@ class JobSpec:
     directory: Path | None = None
     review: str = ""
     controller: dict | None = None
+    kind: str = ""                 # link | install | weights | gpu-test | msa
+    plan: dict | None = None       # the reviewed plan this command came from
 
 
 @dataclass
@@ -36,6 +43,13 @@ class Job:
     result: dict | None = None
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=256))
     log_version: int = 0
+    step: str = ""                 # latest progress event: what, and how far
+    slurm_id: str = ""             # scheduler job behind this job, once known
+    slurm_state: str = ""          # queued (reason) | running on NODE
+    done: int | None = None
+    total: int | None = None
+    started: float | None = None
+    finished: float | None = None
     cancel_requested: bool = False
     process: asyncio.subprocess.Process | None = None
     task: asyncio.Task | None = None
@@ -146,9 +160,23 @@ class Batch:
             self.changed(job)
 
     async def _stderr(self, job: Job) -> None:
-        while chunk := await job.process.stderr.read(4096):
-            job.logs.append(chunk.decode(errors="replace"))
-            job.log_version += 1
+        # Progress events are whole lines; everything else is kept as log text.
+        while line := await job.process.stderr.readline():
+            text = line.decode(errors="replace")
+            event = events.parse(text)
+            if event is None:
+                job.logs.append(text)
+                job.log_version += 1
+                if match := _SRUN.match(text):  # srun announces the allocation's queue state
+                    job.slurm_id = match[1]
+                    job.slurm_state = "queued" if match[2].startswith("queued") else "running"
+            elif event["event"] == "slurm":
+                job.slurm_id = str(event.get("job", job.slurm_id))
+                job.slurm_state = f"{event.get('state', 'running')} on {event['node']}" if event.get("node") \
+                    else str(event.get("state", ""))
+            elif event["event"] in {"progress", "step"}:
+                job.step = str(event.get("step", job.step))
+                job.done, job.total = event.get("done"), event.get("total")
             self.changed(job)
 
     async def _run(self, job: Job) -> None:
@@ -158,10 +186,12 @@ class Batch:
                 await self.prepare(job)
             if job.cancel_requested:
                 return
+            job.started = time.monotonic()
             job.process = await asyncio.create_subprocess_exec(
                 *job.spec.command, stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                start_new_session=True)
+                start_new_session=True, limit=1024 * 1024,
+                env={**os.environ, "BINDOCRACY_EVENTS": "1"})
             readers = [asyncio.create_task(job.process.stdout.read()),
                        asyncio.create_task(self._stderr(job))]
             job.io = asyncio.gather(*readers)
@@ -192,6 +222,7 @@ class Batch:
                 job.state = "cancelled"
                 job.result = None
                 job.error = "Cancelled; completed assets or registrations may remain. No success reported."
+            job.finished = time.monotonic()
             self.changed(job)
             self._pump()
 

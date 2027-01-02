@@ -84,8 +84,8 @@ def test_empty_inventory_has_no_catalog_rows_or_side_effects(tmp_path, configure
     assert listed["project"] == (str(tmp_path / "bindocracy.yaml") if configured else None)
     text = invoke("list", machine=False)
     assert text.exit_code == 0, text.output
-    assert "No configured tools passed filesystem validation" in text.output
-    assert "bindocracy tools catalog" in text.output
+    assert "No tools installed yet" in text.output
+    assert "bindocracy tools list --all" in text.output
     assert "rfd4_proteina" not in text.output
     assert "Historical images" not in text.output
     for name in ("home", "private", "cache", "uncreated-assets"):
@@ -133,11 +133,13 @@ def test_valid_bindcraft_scorer_and_msa_inventory_is_bounded_and_honest(tmp_path
     assert config.read_bytes() == before
     text = invoke("list", machine=False)
     assert text.exit_code == 0, text.output
-    assert "Tool" in text.output and "Local scorer weights" in text.output
-    assert "INSTALLED" in text.output and "model inference" in text.output
-    assert "mosaic.sif" not in text.output and "bindcraft2.sif" not in text.output
-    assert "Configured locations" not in text.output
-    assert "rfd4_proteina" not in text.output
+    assert "installed · GPU untested" in text.output and "model inference" in text.output
+    assert "mosaic.sif" not in text.output and "rfd4_proteina" not in text.output
+    assert "weights: no complete model assets" in text.output
+    text = invoke("list", "--paths", machine=False)
+    assert "mosaic.sif" in text.output and "bindcraft2.sif" in text.output
+    text = invoke("list", "--all", machine=False)
+    assert "rfd4_proteina" in text.output and "install " in text.output
     assert not (tmp_path / "uncreated-scratch").exists()
     assert not (tmp_path / "cache").exists()
 
@@ -164,8 +166,10 @@ def test_invalid_entries_are_warned_not_presented_as_valid(tmp_path, damage, mix
     assert "tools validate --project" in result["warnings"][0]
     text = invoke("list", "--project", config, machine=False)
     assert text.exit_code == 0, text.output
-    assert "Warning: 1 configured" in text.output
-    assert "bindcraft2" not in text.output.split("Warning:")[0]
+    assert "needs fix" in text.output and "1 needs fix" in text.output
+    assert "bindocracy tools validate" in text.output
+    assert "bindcraft2" in text.output and "▲" in text.output
+    assert "installed · GPU" not in next(line for line in text.output.splitlines() if "bindcraft2" in line)
     assert config.read_bytes() == before
     validation = invoke("validate", "--project", config)
     assert validation.exit_code == 2 and "bindcraft2" in validation.output
@@ -420,7 +424,7 @@ def test_inventory_is_green_and_fits_narrow_terminal(tmp_path, monkeypatch):
     monkeypatch.setenv("TERM", "xterm")
     monkeypatch.setenv("COLUMNS", "60")
     rendered = render_inventory(inventory_report())
-    assert "\x1b[1;32mINSTALLED\x1b[0m" in rendered
+    assert "\x1b[32minstalled\x1b[0m" in rendered
     plain = re.sub(r"\x1b\[[0-9;]*m", "", rendered)
     assert max(map(len, plain.splitlines())) <= 60
     assert "runtime.weights" not in plain and "mosaic.sif" not in plain

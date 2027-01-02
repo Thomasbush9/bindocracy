@@ -1,5 +1,4 @@
 """GPU checks use a synthetic scheduler boundary here, never a real container/GPU."""
-import asyncio
 import hashlib
 import io
 import json
@@ -262,66 +261,3 @@ def test_worker_refuses_changed_request_and_replay(project, scheduler, monkeypat
     request.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="changed after approval"):
         gpu_test._worker(request, hashlib.sha256(request.read_bytes()).hexdigest())
-
-
-def test_tui_failed_retest_removes_previous_green_status(project, scheduler, monkeypatch):
-    from test_setup_tui import press_button
-    from textual.widgets import Checkbox, Static
-
-    from bindocracy.provisioning import tui
-
-    gpu_test.run_gpu_test(gpu_test.gpu_test_plan("chai1", project))
-    scheduler[1]["exit"] = 1
-
-    async def run_command(instance, command):
-        return gpu_test.run_gpu_test(instance.gpu_plan)
-
-    monkeypatch.setattr(tui.SetupApp, "_run_command", run_command)
-
-    async def exercise():
-        instance = tui.SetupApp(config=project)
-        async with instance.run_test(size=(80, 24)) as pilot:
-            await instance.select_tool("chai1")
-            await press_button(instance, pilot, "gpu-test")
-            instance.query_one("#gpu-approve", Checkbox).value = True
-            await press_button(instance, pilot, "gpu-run")
-            await instance.operation
-            row = next(row for row in instance.report["tools"] if row["id"] == "chai1")
-            assert row["status"] == "GPU failed" and not row["runtime_qualified"]
-            assert "CUDA driver incompatible" in str(instance.query_one("#gpu-feedback", Static).render())
-            assert not instance.query_one("#gpu-approve", Checkbox).value
-
-    asyncio.run(exercise())
-
-
-@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
-def test_tui_gpu_review_requires_approval_and_has_visible_controls(project, size, monkeypatch):
-    from test_setup_tui import press_button
-    from textual.widgets import Checkbox, Static
-
-    from bindocracy.provisioning import tui
-
-    async def exercise():
-        instance = tui.SetupApp(config=project)
-        async with instance.run_test(size=size) as pilot:
-            await instance.select_tool("chai1")
-            await pilot.pause()
-            assert instance.query_one("#gpu-test").region.right <= size[0]
-            await press_button(instance, pilot, "gpu-test")
-            assert instance.step == "gpu"
-            text = str(instance.query_one("#gpu-preview", Static).render())
-            assert "lab/gpu" in text and "1 GPU, 2 CPUs, 8 GiB" in text
-            assert "model inference" in text
-            assert not instance.query_one("#gpu-approve", Checkbox).value
-            await press_button(instance, pilot, "gpu-run")
-            assert instance.operation is None
-            assert "Approval required" in instance.status_text
-            assert not readiness.receipt_path(project, "chai1").parent.exists()
-            await press_button(instance, pilot, "back")
-            assert instance.step == "browse"
-            await instance.select_tool("boltzgen")
-            await press_button(instance, pilot, "gpu-test")
-            assert "not registered" in str(instance.query_one("#gpu-preview", Static).render())
-            assert instance.query_one("#gpu-run").disabled
-
-    asyncio.run(exercise())

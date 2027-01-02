@@ -25,13 +25,26 @@ If the uv cache and environment are on different filesystems, add `--link-mode c
 bindocracy tools --tui
 ```
 
-Start in **General configuration**: choose the shared asset cache and **Save settings**. The config location is shown, and optional scheduler defaults are grouped separately. Open **Tools** to manage installations; return to General configuration whenever you need to change the defaults. Changing the cache does not move existing assets or modify campaigns. If `BINDOCRACY_CACHE` is set, its override is shown and the cache field is read-only.
+The manager opens on your inventory: every tool, model-weight bundle and the MSA setup, each marked `✓` ready (GPU test passed), `●` installed, `▲` needs fix or `○` not installed. The right-hand pane explains the selected item and names the key for its next step; running work is always visible in the jobs strip at the bottom.
 
-To install several tools, review each tool's recipe and settings, then choose **Add reviewed tool to queue**. For model weights, open **Select multiple models**, select the models, and choose **Review selected models**; approve each model's terms before adding it. Nothing starts until you open **Queue** and choose **Start queue / apply limit**. Set the maximum concurrent jobs there; you can keep browsing while they run. Select a queue row for its settings, logs or error, or cancel individual/all jobs. Quitting stops queued/running jobs; completed assets remain.
+| Key | Action |
+| --- | --- |
+| `enter` | The obvious next step for the selected item (install, fix, GPU test, download) |
+| `l` | Link existing files: type a `.sif`, a folder or a previous Bindocracy directory; the checklist re-checks as you type |
+| `i` | Install (download/build) or download weights, after one review of what is fetched, where it goes and what it costs. In the review, `e` edits the tool library, build CPUs/RAM/walltime, builder and fakeroot; `o` switches the build between Slurm and this machine |
+| `space` | Select several tools and weight bundles; `i` then shows one combined review and starts them all (`esc` clears the selection) |
+| `t` | Review and submit the one-GPU runtime test |
+| `m` | MSA setup from existing files |
+| `j` | Jobs: log, error and reviewed command of each job; `x` cancels one, `X` all; `+`/`-` change how many run at once (default 4) |
+| `T` | Theme picker: moving through forest, ocean, amber, mono and paper previews each one; `enter` keeps it, `esc` restores the previous theme (remembered; `BINDOCRACY_THEME` overrides) |
+| `,` | Settings: asset cache and optional Slurm accounts |
+| `/` `o` `r` `q` | Search · open a reviewed recipe file · refresh · quit |
 
-The queue shows estimated download bytes and cache-filesystem free space. Unknown image/build/extraction sizes stay explicitly unknown; overlapping model bundles may show only a lower bound. Free space is not a user-quota or peak-storage guarantee.
+Anything that downloads, builds, registers or submits shows one review first. Approve each listed item (`a`, `b`, …), then press `enter`; the job starts immediately and up to four run at once while you keep browsing. A Slurm build shows its job ID, whether it is still queued (with the scheduler's reason) or the node it runs on, and its downloads and build log as they happen. Quitting asks before cancelling unfinished jobs; completed assets remain. If `BINDOCRACY_CACHE` is set, the cache field in Settings is read-only. Changing the cache does not move existing assets or modify campaigns.
 
-For scripts, the equivalent initialization is `bindocracy tools init --cache /path/to/shared-or-private/cache`. `bindocracy tools list` shows a compact table of installed tools marked **INSTALLED** in green, including MSA and the scorer models/Protenix variants whose required weight files are present. It uses the nearest project's configuration, falling back to your user configuration; the selected config is shown above the table. Missing/broken entries are reported separately, not mixed with installable tools. These are file checks, not proof of successful GPU inference. Use `bindocracy tools catalog` only to discover tools you could install.
+The review shows estimated download bytes and cache-filesystem free space. Unknown image/build/extraction sizes stay explicitly unknown; overlapping model bundles may show only a lower bound. Free space is not a user-quota or peak-storage guarantee.
+
+For scripts, the equivalent initialization is `bindocracy tools init --cache /path/to/shared-or-private/cache`. `bindocracy tools list` shows the installed tools with their status (`✓ ready`, `● installed`, `▲ needs fix`), including MSA and, under the scorer, the models/Protenix variants whose required weight files are present; `--all` adds the tools you could install and `--paths` the configured locations. It uses the nearest project's configuration, falling back to your user configuration; the selected config is shown on the first line. Broken entries are listed as `▲ needs fix` with the reason. These are file checks, not proof of successful GPU inference.
 
 Configuration lives at `$HOME/.bindocracy/config.yaml`; installations are independent of campaigns. `BINDOCRACY_CONFIG` selects a different user config. `BINDOCRACY_CACHE` overrides the asset-cache location without changing registered external paths. A shared cache is storage, not a shared user identity: other users' configuration and campaigns must not be modified.
 
@@ -60,7 +73,7 @@ Recipe linking also accepts an existing user environment directory (`config.yaml
 
 Only pass `--accept-license` after reviewing the recipe's license. Builds require a supported container builder and the appropriate site permissions. `tools validate` checks assets, not scientific execution or GPU compatibility. It is an optional diagnostic; do not put it before every run.
 
-`bindocracy tools` opens a terminal menu; `bindocracy tools --tui` opens the full-screen manager. Subcommands and `--config` inputs work without terminal prompts. Put `--json` before the command for machine-readable results and errors.
+`bindocracy tools` lists what is installed; `bindocracy tools --tui` opens the full-screen manager. `tools install TOOL` and `tools link TOOL --directory DIR` accept a tool ID (or a recipe ID when a tool has several), and `--dry-run` shows the plan without changing anything. `tools weights MODEL` and `tools msa` are the same commands as `weights-install` and `msa-setup`. Subcommands and `--config` inputs work without terminal prompts. Put `--json` before the command for machine-readable results and errors.
 
 ### Scheduler defaults
 

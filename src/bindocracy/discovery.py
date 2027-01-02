@@ -75,14 +75,16 @@ _LEGACY_IMAGES = {"rfdiffusion": "rfd.sif"}
 
 def list_tools(
     project: Annotated[Path | None, typer.Option(help="Project directory or config; otherwise discover from here.")] = None,
+    show_all: Annotated[bool, typer.Option("--all", "-a", help="Also show tools that are not installed, with how to get them.")] = False,
+    paths: Annotated[bool, typer.Option("--paths", help="Show each installed tool's configured file locations.")] = False,
 ) -> None:
-    """Show installed tools and local scorer weights for this project."""
+    """Show installed tools, their status and local scorer weights; --all adds everything available."""
     try:
         report = inventory_report(project)
     except (ValueError, OSError, KeyError) as error:
         fail(f"{error}\nInspect configured entries with bindocracy tools validate.",
              code="project_error")
-    emit(report, text=render_inventory(report))
+    emit(report, text=render_inventory(report, show_all=show_all, paths=paths))
 
 
 def describe_tool(tool: str) -> None:
@@ -151,7 +153,7 @@ def _describe_text(tool: str, schema: dict) -> str:
     lines = [
         human_style(tool, bold=True),
         human_style("Registered plugin", fg=typer.colors.GREEN),
-        "Installation: not checked. Validate your config before submitting a job.",
+        f"Installation status: bindocracy tools list   ·   get it: bindocracy tools install {tool}",
         "",
         human_style("Configuration fields", bold=True),
         "Required/optional applies within each section; defaults are not a runnable config.",
@@ -160,9 +162,9 @@ def _describe_text(tool: str, schema: dict) -> str:
         *(f"{name:<{width}}  {kind:<{type_width}}  {value}" for name, kind, value in rows),
         "",
         human_style("Next steps", bold=True),
-        "  Create a target-scoped campaign with new-campaign.",
-        "  Edit launches/NAME/config.yaml; target and campaign budgets are in campaign.yaml.",
-        "  bindocracy launch-check NAME",
+        "  bindocracy new-campaign DIRECTORY      # one target and its results",
+        "  bindocracy new-run NAME --generator GENERATOR --scorer SCORER",
+        "  Edit runs/NAME/ (one YAML per tool), then:",
         "  bindocracy run NAME",
         "",
         f"Full schema:  bindocracy config schema --tool {tool}",

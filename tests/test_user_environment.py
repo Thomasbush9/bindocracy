@@ -7,7 +7,12 @@ import yaml
 from typer.testing import CliRunner
 
 from bindocracy.cli import app
-from bindocracy.onboarding.environment import initialize, link_environment, user_config_path
+from bindocracy.onboarding.environment import (
+    cache_path,
+    initialize,
+    link_environment,
+    user_config_path,
+)
 from bindocracy.onboarding.project import find_project, load_project
 from bindocracy.provisioning.gpu_test import gpu_test_plan
 
@@ -212,18 +217,13 @@ def test_recipe_link_registers_globally_preserving_cache_override_and_license(tm
     assert json.loads(repeated.stdout)["result"]["reused"]
 
 
-def test_terminal_menu_uses_persistent_initialization_and_listing(tmp_path, monkeypatch):
-    from bindocracy.onboarding import environment_cli
-
-    # Only the terminal capability is simulated, not the services or public CLI.
-    monkeypatch.setattr(environment_cli, "can_prompt", lambda: True)
-    cache = tmp_path / "menu-cache"
-    result = CliRunner().invoke(app, ["tools"], input=f"{cache}\nlist\nquit\n")
+def test_bare_tools_initializes_and_lists_without_prompting(tmp_path, monkeypatch):
+    result = CliRunner().invoke(app, ["tools"])
     assert result.exit_code == 0, result.output
     project, config = load_project()
-    assert config == user_config_path() and project.images_dir == cache
+    assert config == user_config_path() and project.images_dir == cache_path()
     assert project.cluster is None and project.site is None
-    assert "No configured tools passed filesystem validation." in result.output
+    assert "No tools installed yet." in result.output
 
 
 @pytest.mark.parametrize("operation", ["initialize", "link"])

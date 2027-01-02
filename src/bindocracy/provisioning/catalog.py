@@ -149,7 +149,7 @@ def _console() -> tuple[Console, StringIO]:
                    markup=False, highlight=False), stream
 
 
-def _requirements_text(requirements: dict) -> str:
+def requirements_text(requirements: dict) -> str:
     values = []
     for key, label in (("cpu_ram", "CPU RAM"), ("gpu_vram", "GPU VRAM"), ("storage", "Storage")):
         requirement = requirements[key]
@@ -187,8 +187,8 @@ def render_catalog(report: dict) -> str:
     console.print(report["adapter_compatibility"]["note"], soft_wrap=True)
     console.print(report["note"], soft_wrap=True)
     console.print("Resources: unknown unless a tested profile is documented in tool details.", soft_wrap=True)
-    console.print("Next: bindocracy setup; select a tool to review its details and acquisition recipes.",
-                  soft_wrap=True)
+    console.print("Next: bindocracy tools install TOOL · bindocracy tools link TOOL --directory DIR · "
+                  "bindocracy tools --tui", soft_wrap=True)
     return stream.getvalue().rstrip()
 
 
@@ -224,7 +224,7 @@ def render_tool_details(report: dict, tool_id: str) -> str:
         console.print(f"Error: {issue}", style="red", soft_wrap=True)
     requirements = tool.get("requirements")
     if requirements:
-        console.print(_requirements_text(requirements), soft_wrap=True)
+        console.print(requirements_text(requirements), soft_wrap=True)
     links = set()
     for key, label in (("repository_url", "Repository"), ("documentation_url", "Docs")):
         if tool.get(key):
@@ -237,7 +237,7 @@ def render_tool_details(report: dict, tool_id: str) -> str:
         console.print(recipe["description"], soft_wrap=True)
         console.print(f"Methods: {', '.join(recipe['install_methods'])}. Link uses existing assets.",
                       soft_wrap=True)
-        console.print(_requirements_text(recipe["requirements"]), soft_wrap=True)
+        console.print(requirements_text(recipe["requirements"]), soft_wrap=True)
         console.print(format_storage_estimate(recipe["storage_estimate"]), soft_wrap=True)
         license_info = recipe["license"]
         approval = " (acknowledgment required)" if license_info["acceptance_required"] else ""

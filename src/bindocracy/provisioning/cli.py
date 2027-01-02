@@ -22,6 +22,7 @@ Assets = Annotated[list[str] | None, typer.Option("--asset", help="Repeat ID=PAT
 Settings = Annotated[list[str] | None, typer.Option("--set", help="Repeat RUNTIME.FIELD=TEXT for declared runtime text settings (for example runtime.scratch=/scratch).")]
 Root = Annotated[Path | None, typer.Option("--root", envvar="BINDOCRACY_IMAGE_ROOT", help="Installation library root (default: project images_dir/tools); link records reference external assets without changing them.")]
 Replace = Annotated[bool, typer.Option("--replace-registration", help="Replace this tool's installation settings only; preserve scientific defaults, other tools and all existing assets.")]
+DryRun = Annotated[bool, typer.Option("--dry-run", help="Show what would be used, downloaded, built and changed; do nothing.")]
 Accept = Annotated[bool, typer.Option("--accept-license", help="Acknowledge the recipe's license terms; does not grant authorization or bypass restricted access.")]
 
 
@@ -37,8 +38,26 @@ def _recipe(value: str) -> Recipe:
         return load_recipe(path)
     recipes = _recipes()
     if value not in recipes:
-        raise ValueError("Recipe must name a local YAML file or an ID from tools catalog; URLs are not accepted")
+        raise ValueError("Recipe must name a local YAML file or an ID from tools catalog "
+                         "(see bindocracy tools list --all); URLs are not accepted")
     return recipes[value]
+
+
+def resolve_recipe(value: str, *, link: bool) -> tuple[str, Recipe]:
+    """Accept a recipe ID, a recipe YAML or simply a tool ID with one suitable recipe."""
+    recipes = _recipes()
+    if Path(value).expanduser().is_file() or value in recipes:
+        return value, _recipe(value)
+    matches = [key for key, recipe in recipes.items() if recipe.tool == value
+               and (link or any(asset.type != "local" for asset in recipe.assets))]
+    if link:
+        matches = [key for key in matches
+                   if all(asset.type == "local" for asset in recipes[key].assets)] or matches
+    if len(matches) == 1:
+        return matches[0], recipes[matches[0]]
+    if matches:
+        raise ValueError(f"{value} has several recipes; name one: " + ", ".join(sorted(matches)))
+    return value, _recipe(value)  # the standard "unknown recipe" error
 
 
 def _pairs(values: list[str] | None) -> dict[str, str]:
@@ -96,10 +115,20 @@ def _execute(recipe: str, project: Path | None, asset: list[str] | None, setting
              allow_build: bool = False, builder: str = "singularity", fakeroot: bool = False,
              local_build: bool = False, directory: Path | None = None,
              build_cpus: int | None = None, build_memory_gb: int | None = None,
-             build_walltime: str | None = None, replace: bool = False) -> None:
+             build_walltime: str | None = None, replace: bool = False, dry_run: bool = False) -> None:
     try:
-        selected = _recipe(recipe)
+        recipe, selected = resolve_recipe(recipe, link=link_only)
         supplied = {key: Path(value) for key, value in _pairs(asset).items()}
+        if dry_run:
+            from .plan import ToolRequest, plan_tool, render_plan
+
+            plan = plan_tool(ToolRequest(
+                recipe=recipe, project=project, link=link_only, directory=directory, assets=supplied,
+                settings=_pairs(settings), root=root, replace=replace, builder=builder, fakeroot=fakeroot,
+                local_build=local_build, build_cpus=build_cpus, build_memory_gb=build_memory_gb,
+                build_walltime=build_walltime), selected)
+            emit(plan, text=render_plan(plan))
+            return
         result = install_recipe(selected, project_path=project, local_assets=supplied,
                                 text_settings=_pairs(settings), root=root, link_only=link_only,
                                 directory=directory, accept_license=accept_license, allow_build=allow_build,
@@ -116,7 +145,7 @@ def _execute(recipe: str, project: Path | None, asset: list[str] | None, setting
 
 
 def tools_install(
-    recipe: Annotated[str, typer.Argument(help="Reviewed local recipe YAML or shipped tools catalog ID.")],
+    recipe: Annotated[str, typer.Argument(help="Tool ID, shipped recipe ID (tools list --all) or reviewed local recipe YAML.")],
     project: Project = None, asset: Assets = None, settings: Settings = None, root: Root = None,
     accept_license: Accept = False,
     replace_registration: Replace = False,
@@ -127,6 +156,7 @@ def tools_install(
     build_cpus: Annotated[int | None, typer.Option(min=1, help="Build CPUs; default: recipe recommendation.")] = None,
     build_memory_gb: Annotated[int | None, typer.Option(min=1, help="Build RAM in GiB; default: recipe recommendation.")] = None,
     build_walltime: Annotated[str | None, typer.Option(help="Build time limit; default: recipe recommendation.")] = None,
+    dry_run: DryRun = False,
 ) -> None:
     """Verify assets, then register; replacing tool settings requires explicit approval.
 
@@ -143,15 +173,16 @@ def tools_install(
     _execute(recipe, project, asset, settings, root, accept_license,
              allow_build=allow_build, builder=builder, fakeroot=fakeroot, local_build=local_build,
              build_cpus=build_cpus, build_memory_gb=build_memory_gb, build_walltime=build_walltime,
-             replace=replace_registration)
+             replace=replace_registration, dry_run=dry_run)
 
 
 def tools_link(
-    recipe: Annotated[str, typer.Argument(help="Reviewed recipe YAML or shipped tools catalog ID.")],
+    recipe: Annotated[str, typer.Argument(help="Tool ID, shipped recipe ID or reviewed recipe YAML.")],
     project: Project = None, asset: Assets = None, settings: Settings = None, root: Root = None,
     directory: Annotated[Path | None, typer.Option(help="Exact SIF file, installation library, tool/version directory, asset directory or previous project; defaults to images_dir when no --asset is supplied. Bundled companions are supplied automatically.")] = None,
     accept_license: Accept = False,
     replace_registration: Replace = False,
+    dry_run: DryRun = False,
 ) -> None:
     """Link declared asset paths without copying, downloading or recursively searching.
 
@@ -163,4 +194,14 @@ def tools_link(
     verify an existing image's model provenance or runtime compatibility.
     """
     _execute(recipe, project, asset, settings, root, accept_license, link_only=True,
-             directory=directory, replace=replace_registration)
+             directory=directory, replace=replace_registration, dry_run=dry_run)
+
+
+def shipped_recipes() -> dict[str, Recipe]:
+    """Every recipe shipped with this version, by ID."""
+    return _recipes()
+
+
+def load_recipe_choice(value: str) -> Recipe:
+    """A shipped recipe ID or a reviewed local recipe YAML; never a URL."""
+    return _recipe(value)

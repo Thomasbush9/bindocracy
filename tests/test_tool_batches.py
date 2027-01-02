@@ -14,12 +14,11 @@ import pytest
 import yaml
 from test_provisioning import SIF
 from test_provisioning import project as project  # noqa: PLC0414
-from test_setup_tui import load_recipe, local_recipe, press_button, set_input
+from test_tools_tui import local_recipe
 from test_weights import bundle
-from textual.widgets import Checkbox, Collapsible, Input, Select, SelectionList, Static
 
 from bindocracy.onboarding.project import load_project
-from bindocracy.provisioning import install, tui, weights
+from bindocracy.provisioning import install, weights
 from bindocracy.provisioning.batch import Batch, JobSpec
 
 
@@ -254,112 +253,5 @@ def test_real_cli_batch_registers_two_tools_and_preserves_success_after_failure(
             assert all(Path(job.result["receipt"]).is_file() for job in queue.jobs[:2])
         finally:
             await queue.close()
-
-    asyncio.run(exercise())
-
-
-@pytest.mark.parametrize("size", [(80, 24), (120, 40)])
-def test_tui_bulk_weight_review_preserves_individual_licenses_and_commands(project, tmp_path, size):
-    async def exercise():
-        app = tui.SetupApp(config=project)
-        async with app.run_test(size=size) as pilot:
-            await press_button(app, pilot, "weights")
-            bulk = app.query_one("#weight-bulk", Collapsible)
-            viewport = app.query_one("#weights-form").content_region
-            assert bulk.region.y >= viewport.y
-            assert bulk.region.y + bulk.region.height <= viewport.y + viewport.height
-            await pilot.click("#weight-bulk CollapsibleTitle")
-            assert not bulk.collapsed
-            selection = app.query_one("#weight-selection", SelectionList)
-            selection.select("boltz1").select("boltz2")
-            await press_button(app, pilot, "weights-review-selected")
-            assert app.query_one("#weight-model", Select).value == "boltz1"
-            await press_button(app, pilot, "queue-weight")
-            assert not app.batch.jobs and "license acceptance" in app.status_text
-            set_input(app, "weight-directory", tmp_path / "models")
-            app.query_one("#weight-license", Checkbox).value = True
-            await press_button(app, pilot, "queue-weight")
-            assert app.query_one("#weight-model", Select).value == "boltz2"
-            assert not app.query_one("#weight-license", Checkbox).value
-            set_input(app, "weight-directory", tmp_path / "models")
-            app.query_one("#weight-license", Checkbox).value = True
-            await press_button(app, pilot, "queue-weight")
-            assert [job.spec.weight_id for job in app.batch.jobs] == ["boltz1", "boltz2"]
-            assert all(job.process is None and "--accept-license" in job.spec.command for job in app.batch.jobs)
-            await press_button(app, pilot, "show-queue")
-            await app.workers.wait_for_complete()
-            summary = str(app.query_one("#batch-summary", Static).render())
-            assert "unknown" in summary.lower() and str(tmp_path / "models") in summary
-            set_input(app, "batch-concurrency", "3")
-            await press_button(app, pilot, "batch-browse")
-            assert app.step == "browse" and not app.busy
-            await press_button(app, pilot, "show-queue")
-            await press_button(app, pilot, "batch-cancel-all")
-            assert all(job.state == "cancelled" and job.process is None for job in app.batch.jobs)
-
-    asyncio.run(exercise())
-
-
-def test_tui_queue_reviews_source_build_and_stays_usable_during_job(project, tmp_path, monkeypatch):
-    path = local_recipe(tmp_path, build=True)
-    real_spawn = asyncio.create_subprocess_exec
-
-    async def exercise():
-        ready = asyncio.Event()
-        child = None
-
-        async def spawn(*args, **kwargs):
-            nonlocal child
-            assert "--allow-build" in args and "--local-build" not in args
-            controlled = controlled_spec(tmp_path, "build")
-            child = await real_spawn(*controlled.command, **kwargs)
-            ready.set()
-            return child
-
-        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-        app = tui.SetupApp(config=project)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await load_recipe(app, pilot, path, install=True)
-            await press_button(app, pilot, "preview-inputs")
-            await press_button(app, pilot, "queue-tool")
-            assert not app.batch.jobs and "Build approval required" in app.status_text
-            app.query_one("#allow-build", Checkbox).value = True
-            await press_button(app, pilot, "queue-tool")
-            assert app.step == "browse" and app.batch.jobs[0].state == "queued"
-            assert app.batch.jobs[0].spec.controller["partition"] == "cpu"
-            await press_button(app, pilot, "show-queue")
-            await press_button(app, pilot, "batch-start")
-            await asyncio.wait_for(ready.wait(), 5)
-            await press_button(app, pilot, "batch-browse")
-            assert not app.busy and not app.query_one("#search", Input).disabled
-            set_input(app, "search", "rfd4")
-            await pilot.pause()
-            assert app.selected_tool == "rfd4_proteina"
-            await app.action_quit()
-        assert child.returncode is not None
-        assert app.batch.jobs[0].state == "cancelled" and not app.completed
-
-    asyncio.run(exercise())
-
-
-def test_tui_changed_recipe_is_refused_before_spawn(project, tmp_path):
-    path = local_recipe(tmp_path)
-    (tmp_path / "model.sif").write_bytes(SIF)
-
-    async def exercise():
-        app = tui.SetupApp(config=project)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await load_recipe(app, pilot, path)
-            set_input(app, "directory", tmp_path)
-            await press_button(app, pilot, "preview-inputs")
-            await press_button(app, pilot, "queue-tool")
-            content = yaml.safe_load(path.read_text())
-            content["description"] = "changed after approval"
-            path.write_text(yaml.safe_dump(content))
-            app.batch.start(1)
-            await asyncio.wait_for(app.batch.wait(), 5)
-            job = app.batch.jobs[0]
-            assert job.state == "failed" and "Recipe changed" in job.error
-            assert job.process is None and not load_project(project)[0].tools
 
     asyncio.run(exercise())
